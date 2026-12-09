@@ -422,10 +422,6 @@ function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | n
     updated_at: string;
   }>;
 
-  const latestNoteAt = notes.reduce(
-    (latest, note) => note.updated_at > latest ? note.updated_at : latest,
-    "",
-  );
   if (!force && campaign.notes_dirty === 0) {
     return null;
   }
