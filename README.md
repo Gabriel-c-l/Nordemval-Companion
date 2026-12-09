@@ -2,55 +2,68 @@
 
 [English](README.md) | [Português](README.pt-BR.md)
 
-**An interactive platform for tabletop RPG campaigns.**
+**A browser-based workspace for tabletop RPG campaigns.**
 
-Nordemval Companion is a personal software project designed to enhance the connection between Game Masters and players through campaign management, interactive investigations, and real-time communication.
+Nordemval Companion connects Game Masters and players through campaign management, shared investigations, and real-time communication.
 
-## 🎯 Project Goals
+## Current Platform
 
-Build a responsive web application that provides tools for both Game Masters and players, improving campaign organization and creating a more immersive narrative experience.
+The first version runs on the Game Master's computer and is accessed through a web browser on the same local network (LAN). Players do not need to install an application or create a paid hosting account.
 
-## ✨ Planned Features
+The host computer must remain on while the group is using the platform. Internet access from outside the local network is not part of the first release.
 
-### Game Master Dashboard
-- Real-time player activity monitoring.
-- Content library for documents, images, letters, characters, and items.
-- Content distribution to individual players or the entire group.
-- Private campaign notes and story organization.
-- Access to player notes and investigation boards.
-- Item shop and campaign economy management.
+## Planned Product Areas
 
-### Player Dashboard
-- Digital character sheets.
-- Character stories and personal journals.
-- Inventory and equipment management.
-- Interactive investigation boards with draggable images, documents, notes, and connections.
-- Known characters catalog with personal observations and discoveries.
+### Game Master
+- Monitor connected players and their current activities.
+- Organize campaign content in a private library.
+- Distribute documents, images, letters, characters, and items to selected players.
+- Maintain private notes and campaign secrets.
+- Review player notes and investigation boards according to permissions.
+- Manage the campaign shop and economy.
 
-## 🛠️ Technology Stack
+### Players
+- View and update digital character sheets.
+- Write character stories and personal journals.
+- Manage inventory and currency.
+- Build visual investigation boards with text, images, documents, and connections.
+- Keep personal notes about discovered characters.
+- Receive content from the Game Master in real time.
 
-The technology stack and architecture will be defined during the planning and development stages.
+## Technology
 
-## 📱 Platform
+The initial implementation uses:
+- React and TypeScript for the web client.
+- Node.js, Express, and Socket.IO for the local server and real-time events.
+- Vite for the development environment.
 
-The initial goal is to build a responsive web application for desktop and mobile devices, with support for Progressive Web App (PWA) installation.
+Persistent storage, access control, and collaborative editing will be added in later implementation steps.
 
-## 📂 Project Structure
+## Project Structure
 
-The repository is organized to support future development, documentation, testing, and shared code.
+```text
+apps/
+  web/       React browser client
+  server/    Local API and real-time server
+packages/
+  shared/    Shared types and utilities (planned)
+docs/
+  product/
+  architecture/
+  design/
+  development/
+```
 
-## 🚧 Project Status
+## Development Status
 
-**Planning and early development.**
+**Early implementation.** The current branch contains the first local real-time presence prototype. The test interface is intentionally basic and temporary; the final visual design will be implemented from the Figma work.
 
-The architecture, visual identity, and core features are still being planned. Features will be implemented incrementally.
+See [Local Development and LAN Testing](docs/development/local-testing.md) for setup instructions.
 
-## 🎨 Design Philosophy
+## Design Direction
 
-The application will have a distinctive visual identity inspired by its fantasy and investigative themes.
+The visual design is being developed separately in Figma. The application structure and functionality will be implemented incrementally, then aligned with the approved design.
 
-Before interface implementation, three different visual directions will be explored and evaluated to establish the project's design system.
+## Author
 
-## 👨‍💻 Author
-
-Developed as a personal software engineering and portfolio project, inspired by the Nordemval tabletop RPG campaign.
+A personal software engineering project inspired by the Nordemval tabletop RPG campaign.
