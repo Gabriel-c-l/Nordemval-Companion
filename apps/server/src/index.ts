@@ -480,7 +480,7 @@ function normalizeCharacterSheet(value: unknown): CharacterSheetData | null {
     experience: numeric(raw.experience, 0, 0, 99999999),
     hitPoints: {
       current: numeric(hitPoints.current, 0, 0, 9999),
-      maximum: numeric(hitPoints.maximum, 1, 1, 9999),
+      maximum: numeric(hitPoints.maximum, 0, 0, 9999),
       temporary: numeric(hitPoints.temporary, 0, 0, 9999),
     },
     resource: {
