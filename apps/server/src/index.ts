@@ -615,7 +615,7 @@ app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => 
     notes: rows.map(campaignNoteFromRow),
     autosaveIntervalMinutes: isMasterOwner ? campaign.notes_autosave_minutes : null,
     lastSavedAt: campaign.notes_last_saved_at,
-    storagePath: isMasterOwner ? getCampaignFolderPath(campaign) : null,
+    notesFilePath: isMasterOwner ? join(getCampaignFolderPath(campaign), "documents", "notes.md") : null,
   });
 });
 
