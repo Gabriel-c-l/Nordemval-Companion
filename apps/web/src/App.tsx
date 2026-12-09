@@ -158,6 +158,7 @@ export default function App() {
         });
         setAccount(response.account);
         setHasMaster(true);
+        setRole("player");
       } else {
         const response = await apiRequest<{ account: Account }>("/api/auth/login", {
           method: "POST",
