@@ -4,45 +4,55 @@
 
 ## Requisitos
 
-- Node.js 22.12 ou superior (Node.js 26 LTS também é compatível).
+- Node.js 22.12 ou superior.
 - npm 10 ou superior.
 - Dispositivos conectados à mesma rede Wi-Fi ou LAN cabeada.
 
-## Instalar dependências
+## Instalar dependências e iniciar
 
 Na pasta raiz do repositório, abra o PowerShell e execute:
 
-```powershell
-npm install
-```
+    npm install
+    npm run dev
 
-## Iniciar o ambiente de desenvolvimento
+A aplicação web ficará disponível em http://localhost:5173. A API e o Socket.IO serão executados na porta 3001.
 
-```powershell
-npm run dev
-```
+## Primeiro acesso ao servidor
 
-A aplicação web ficará disponível em `http://localhost:5173` no computador anfitrião. A API e o servidor Socket.IO serão executados na porta `3001`.
+1. Abra o site no computador que hospedará as campanhas.
+2. Crie a primeira conta. Ela será a conta Mestre do servidor.
+3. Informe um nome de conta e uma senha com pelo menos 8 caracteres. O nome do personagem é opcional para o Mestre.
+4. Compartilhe o endereço LAN do computador com os jogadores.
+5. Cada jogador cria uma conta com nome de conta, nome do personagem e senha.
+6. Depois que a conta Mestre existe, novos cadastros são contas de jogadores.
+7. Os jogadores que fizerem login aparecem na lista de usuários online do Mestre.
 
-## Abrir em um celular
+Não é necessário e-mail. Os nomes de conta são únicos dentro daquele servidor local.
 
-1. Descubra o endereço IPv4 local do computador anfitrião.
-   - No Windows, execute `ipconfig` no PowerShell e procure o endereço IPv4 do adaptador Wi-Fi ou Ethernet que está em uso.
-2. Mantenha o servidor de desenvolvimento em execução.
-3. No celular conectado à mesma rede, abra `http://IP-LOCAL-DO-PC:5173`, substituindo o texto de exemplo pelo endereço real do computador.
-4. Caso a página não abra, verifique o Firewall do Windows e confirme que o roteador não está isolando os dispositivos Wi-Fi uns dos outros.
+## Criar uma campanha e convidar jogadores
 
-## Primeiro teste
+1. No painel do Mestre, crie uma campanha.
+2. O servidor cria uma pasta própria em data/campaigns/<campaign-id>.
+3. A pasta começa com subpastas para assets, documents, exports e backups.
+4. Jogadores conectados aparecem na lista do Mestre.
+5. Escolha uma campanha e envie o convite.
+6. O jogador aceita ou recusa no próprio painel. Ao aceitar, a campanha aparece em sua lista.
 
-1. Abra a página no computador anfitrião e entre como mestre.
-2. Abra o mesmo endereço em outro dispositivo e entre como jogador.
-3. Altere a atividade do jogador e verifique se a lista de participantes é atualizada nos dois dispositivos.
-4. Feche a aba do navegador e verifique se o participante desaparece da lista.
+## Armazenamento local
 
-## Limitações atuais
+Por padrão, os dados ficam na pasta data/ na raiz do repositório:
 
-- A presença existe somente na memória do servidor e é apagada quando ele reinicia.
-- Ainda não existe autenticação de usuários nem um modelo de permissões por campanha.
-- Ainda não existe biblioteca persistente de conteúdo, ficha de personagem, inventário ou mural de investigação.
-- O seletor de atividade apenas simula a atividade; funcionalidades futuras atualizarão esse estado automaticamente.
-- A interface atual é temporária e será substituída pelo design aprovado no Figma.
+- data/nordemval.sqlite: contas, sessões de login, campanhas, membros e convites.
+- data/campaigns/<campaign-id>/: arquivos e dados de cada campanha.
+
+A pasta data/ é ignorada pelo Git. Faça backup dela para preservar contas e campanhas. É possível definir outro local com a variável de ambiente NORDEMVAL_DATA_DIR.
+
+## Limitações e segurança
+
+- O computador Mestre precisa permanecer ligado e com o servidor em execução.
+- Todos os participantes devem conseguir acessar o computador pela rede local.
+- O primeiro protótipo suporta uma conta Mestre por servidor; os cadastros seguintes são de jogadores.
+- As senhas são derivadas com scrypt e nunca são armazenadas em texto puro. A autenticação do navegador usa cookies HttpOnly.
+- O servidor usa HTTP na LAN de desenvolvimento; não use redes públicas ou não confiáveis para dados sensíveis. HTTPS será necessário antes de qualquer exposição fora de uma rede confiável.
+- A presença em tempo real é mantida em memória. Se a conexão cair, o participante permanece como reconectando por até dois minutos e volta automaticamente quando o navegador se reconectar.
+- O servidor não consegue impedir que o sistema operacional suspenda a conexão durante o standby do celular; ele recupera a sessão quando o navegador retorna.
