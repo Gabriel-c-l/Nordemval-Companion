@@ -87,6 +87,8 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
 .notes-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 14px; padding: 14px 0 10px; border-top: 1px solid #eceee8; }
 .autosave-setting { display: flex; width: min(260px, 100%); flex-direction: column; gap: 7px; }
 .notes-save-status { margin: 4px 0 14px; color: #777d72; font-size: 11px; line-height: 1.5; }
+.notes-storage-path { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 5px; color: #555b51; font-size: 11px; line-height: 1.45; }
+.notes-storage-path code { display: block; width: 100%; overflow-wrap: anywhere; padding: 9px 10px; border: 1px solid #e0e3d9; color: #394638; background: #f3f4ef; font-size: 11px; user-select: text; }
 .campaign-notes-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
 .campaign-note-card { min-width: 0; padding: 14px; border: 1px solid #e0e3d9; background: #fdfdfa; }
 .campaign-note-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }

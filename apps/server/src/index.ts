@@ -572,10 +572,12 @@ response.json({ ok: true });
 app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => {
   const account = getAccount(request);
   const campaign = database.prepare(
-    "SELECT id, owner_user_id, notes_autosave_minutes, notes_last_saved_at FROM campaigns WHERE id = ?",
+    "SELECT id, owner_user_id, folder_name, storage_path, notes_autosave_minutes, notes_last_saved_at FROM campaigns WHERE id = ?",
   ).get(String(request.params.campaignId)) as {
     id: string;
     owner_user_id: string;
+    folder_name: string;
+    storage_path: string | null;
     notes_autosave_minutes: number;
     notes_last_saved_at: string | null;
   } | undefined;
@@ -613,6 +615,7 @@ app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => 
     notes: rows.map(campaignNoteFromRow),
     autosaveIntervalMinutes: isMasterOwner ? campaign.notes_autosave_minutes : null,
     lastSavedAt: campaign.notes_last_saved_at,
+    notesFilePath: isMasterOwner ? join(getCampaignFolderPath(campaign), "documents", "notes.md") : null,
   });
 });
 
