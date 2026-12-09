@@ -61,7 +61,7 @@ O computador que hospeda a aplicação precisa permanecer ligado enquanto o grup
       design/
       development/
 
-Os dados locais ficam em data/ na raiz do repositório. Cada campanha recebe uma pasta em data/campaigns/. Essa pasta é ignorada pelo Git e deve ser incluída nos backups do computador anfitrião.
+O banco de dados local fica em data/nordemval.sqlite na raiz do repositório. As pastas das campanhas ficam nos locais escolhidos pelo Mestre e devem ser incluídas nos backups do computador anfitrião.
 
 ## Status do Desenvolvimento
 
