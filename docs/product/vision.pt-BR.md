@@ -78,11 +78,11 @@ As compras deverão atualizar os inventários e o dinheiro dos jogadores de mane
 
 ## 5. Estratégia da Plataforma
 
-A plataforma inicial será uma aplicação web responsiva.
+A primeira versão será uma aplicação web responsiva, hospedada no computador do mestre e acessada pelos demais participantes por meio da mesma rede local (LAN).
 
-Está previsto suporte a Progressive Web App (PWA), permitindo sua instalação em dispositivos móveis compatíveis sem a necessidade de desenvolver um aplicativo nativo separado.
+Os jogadores não precisarão instalar um aplicativo. O computador que hospeda a aplicação deverá permanecer ligado enquanto o grupo estiver usando a plataforma. O acesso de fora da rede local não faz parte da primeira versão.
 
-A hospedagem local no computador do mestre e o acesso remoto seguro serão avaliados durante o planejamento da arquitetura.
+As camadas de hospedagem e armazenamento deverão permanecer separadas das funcionalidades centrais do produto, permitindo avaliar uma hospedagem remota no futuro sem precisar reconstruir toda a aplicação.
 
 ## 6. Prioridades de Desenvolvimento
 
@@ -107,4 +107,4 @@ Uma mesa virtual completa com mapas táticos, comunicação por voz e sistemas a
 
 Este documento descreve a visão pretendida para o produto. A arquitetura, os detalhes de implementação e as funcionalidades individuais ainda estão sujeitos a avaliação durante o desenvolvimento.
 
-**Status:** Planejamento
+**Status:** Implementação inicial
