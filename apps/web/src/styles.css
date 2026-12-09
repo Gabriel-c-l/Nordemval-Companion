@@ -420,3 +420,82 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
   .journal-editor-footer .primary-button { width: 100%; }
   .journal-shared-list { grid-template-columns: 1fr; }
 }
+
+
+/* Campaign quests and objective tracking */
+.quests-panel { margin-top: 16px; }
+.quests-message { margin: -7px 0 16px; }
+.quest-create-form { display: flex; flex-direction: column; gap: 11px; padding: 17px; border: 1px solid #dfe3d8; background: #fdfdfa; }
+.quest-create-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid #e8eae3; }
+.quest-create-heading .eyebrow { margin: 0 0 4px; }
+.quest-create-heading h3 { margin: 0; color: #3d4d38; font-size: 14px; }
+.quest-create-heading > span { color: #838a7c; font-size: 10px; }
+.quest-create-form > label, .quest-master-form > label, .quest-objective-fields > label, .quest-add-objective > label, .quest-add-objective-row > label { display: flex; min-width: 0; flex-direction: column; gap: 6px; margin: 0; }
+.quest-create-form input, .quest-create-form select, .quest-master-form input, .quest-master-form select, .quest-master-form textarea, .quest-objective-edit input, .quest-objective-edit select, .quest-add-objective input, .quest-add-objective select { min-height: 36px; font-size: 11px; }
+.quest-create-form textarea, .quest-master-form textarea { min-height: 70px; font-size: 11px; line-height: 1.55; }
+.quest-settings-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.quest-settings-row > label { display: flex; min-width: 0; flex-direction: column; gap: 6px; margin: 0; }
+.quest-recipient-list { display: flex; flex-wrap: wrap; gap: 7px 14px; padding: 10px; border: 1px solid #e1e4dc; background: #f7f8f4; }
+.quest-recipient-option { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px !important; margin: 0 !important; color: #596351; font-size: 10px; }
+.quest-recipient-option input { width: 14px; min-height: 14px; margin: 0; accent-color: #536a50; }
+.quest-create-form > button { align-self: flex-start; }
+.quest-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 22px 0 10px; padding-bottom: 9px; border-bottom: 1px solid #e7e9e1; color: #465240; font-size: 12px; }
+.quest-list-heading span { color: #858c7e; font-size: 10px; }
+.quest-master-list, .quest-player-list { display: flex; flex-direction: column; gap: 12px; }
+.quest-master-card, .quest-player-card { min-width: 0; padding: 15px; border: 1px solid #e0e3d9; background: #fdfdfa; }
+.quest-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.quest-card-heading > div { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.quest-card-heading small { color: #7d8577; font-size: 9px; }
+.quest-status-pill { display: inline-flex; width: fit-content; align-items: center; padding: 4px 8px; border-radius: 2px; color: #626b5c; background: #eef0e9; font-size: 9px; font-weight: 700; letter-spacing: .02em; }
+.quest-active { color: #3d6244; background: #e8efe6; }
+.quest-draft { color: #6f705e; background: #f0efe7; }
+.quest-completed { color: #48614d; background: #e8efe6; }
+.quest-archived { color: #7a7c78; background: #efefed; }
+.objective-pending { color: #6d705f; background: #f0efe7; }
+.objective-in_progress { color: #765f36; background: #f4eddf; }
+.objective-completed { color: #42634b; background: #e6eee4; }
+.quest-master-card .danger-button { min-height: 30px; padding: 0 9px; font-size: 9px; }
+.quest-master-form { display: flex; flex-direction: column; gap: 10px; }
+.quest-save-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.quest-save-row > span { color: #858a80; font-size: 10px; }
+.quest-objectives-section { margin-top: 15px; padding-top: 13px; border-top: 1px solid #e6e9e1; }
+.quest-section-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; color: #465240; font-size: 11px; }
+.quest-section-heading span { display: grid; min-width: 19px; height: 19px; place-items: center; border-radius: 50%; color: #6b7563; background: #edf0e8; font-size: 9px; }
+.quest-objectives-list, .quest-player-objectives { display: flex; flex-direction: column; gap: 7px; }
+.quest-objective { display: flex; min-width: 0; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid #e6e8e1; background: #fff; }
+.quest-objective-symbol { display: grid; width: 22px; height: 22px; flex: 0 0 22px; place-items: center; border: 1px solid #dfe3d8; border-radius: 50%; color: #697660; font-size: 12px; }
+.quest-objective-edit, .quest-objective-player { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 8px; }
+.quest-objective-fields { display: grid; grid-template-columns: minmax(180px, 1.3fr) minmax(130px, .8fr) minmax(160px, 1fr) minmax(125px, .7fr); gap: 8px; }
+.quest-objective-fields > label, .quest-progress-control { color: #727a6d; font-size: 9px; }
+.quest-objective-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.quest-objective-actions .secondary-button { min-height: 29px; padding: 0 9px; font-size: 9px; }
+.quest-objective-copy { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.quest-objective-copy strong { color: #3e4b39; font-size: 11px; }
+.quest-objective-copy p { margin: 0; color: #697163; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quest-objective-copy small { color: #858c80; font-size: 9px; }
+.quest-progress-control { display: flex; width: min(100%, 200px); flex-direction: column; gap: 5px; }
+.quest-progress-control select { min-height: 32px; font-size: 10px; }
+.quest-objective-player > .quest-status-pill { align-self: flex-start; }
+.quest-add-objective { display: flex; flex-direction: column; gap: 9px; margin-top: 12px; padding: 12px; background: #f5f6f1; }
+.quest-add-objective > strong { color: #4c5946; font-size: 10px; }
+.quest-add-objective-row { display: grid; grid-template-columns: 1.2fr 1fr; gap: 9px; }
+.quest-add-objective > button { align-self: flex-start; }
+.quest-inline-empty { padding: 12px; color: #848b7e; font-size: 10px; background: #f7f8f4; }
+.quest-player-card h3 { margin: 0 0 7px; color: #384735; font-size: 15px; }
+.quest-player-description { margin: 0 0 12px; color: #646d5e; font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
+.quest-progress-count { color: #5d6c55; font-size: 11px; font-variant-numeric: tabular-nums; }
+.quest-progress-track { height: 5px; overflow: hidden; margin: 0 0 13px; background: #e9ece5; }
+.quest-progress-track span { display: block; height: 100%; background: #73866b; transition: width .2s ease; }
+@media (max-width: 820px) {
+  .quest-objective-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .quest-create-heading { flex-direction: column; }
+  .quest-settings-row, .quest-add-objective-row, .quest-objective-fields { grid-template-columns: 1fr; }
+  .quest-save-row { align-items: stretch; flex-direction: column; }
+  .quest-save-row .primary-button { width: 100%; }
+  .quest-card-heading { align-items: flex-start; }
+  .quest-master-card, .quest-player-card { padding: 11px; }
+  .quest-objective { padding: 8px; }
+  .quest-objective-actions { justify-content: flex-start; flex-wrap: wrap; }
+}
