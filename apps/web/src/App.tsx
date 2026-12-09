@@ -3,6 +3,7 @@ import { io, type Socket } from "socket.io-client";
 import { CampaignEconomy } from "./CampaignEconomy";
 import { CampaignLibrary } from "./CampaignLibrary";
 import { CharacterJournal } from "./CharacterJournal";
+import { Quests } from "./Quests";
 
 type AccountRole = "master" | "player";
 type PresenceStatus = "online" | "reconnecting";
@@ -1286,6 +1287,14 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
         <CampaignEconomy
+          campaignId={selectedCampaignId}
+          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
+          isMaster={isMaster}
+        />
+      )}
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
+        <Quests
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
