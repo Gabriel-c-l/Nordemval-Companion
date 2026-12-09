@@ -1,0 +1,20 @@
+{
+  "name": "nordemval-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c green,cyan \"npm run dev --workspace @nordemval/server\" \"npm run dev --workspace @nordemval/web\"",
+    "dev:server": "npm run dev --workspace @nordemval/server",
+    "dev:web": "npm run dev --workspace @nordemval/web",
+    "build": "npm run build --workspace @nordemval/web",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
