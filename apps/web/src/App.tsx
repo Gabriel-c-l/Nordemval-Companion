@@ -20,12 +20,19 @@ type Participant = Account & {
   pendingCampaignIds: string[];
 };
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
+type CampaignNote = { authorId: string; authorName: string; content: string; updatedAt: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
   "campaign:invitation": (invitation: Invitation) => void;
+  "campaign:note:update": (note: CampaignNote) => void;
+  "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
+  "campaign:deleted": (campaignId: string) => void;
 };
-type ClientToServerEvents = { "activity:update": (activity: Activity) => void };
+type ClientToServerEvents = {
+  "activity:update": (activity: Activity) => void;
+  "campaign:note:update": (payload: { campaignId: string; content: string }) => void;
+};
 type ApiError = { error?: string };
 
 const activityLabels: Record<Activity, string> = {
@@ -79,6 +86,13 @@ export default function App() {
   const [campaignName, setCampaignName] = useState("");
   const [selectedCampaignByPlayer, setSelectedCampaignByPlayer] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<Activity>("idle");
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [campaignNotes, setCampaignNotes] = useState<CampaignNote[]>([]);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [notesReady, setNotesReady] = useState(false);
+  const [autosaveIntervalMinutes, setAutosaveIntervalMinutes] = useState<5 | 10 | 20>(10);
+  const [notesLastSavedAt, setNotesLastSavedAt] = useState<string | null>(null);
+  const [notesBusy, setNotesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -114,6 +128,28 @@ export default function App() {
         ? current
         : [invitation, ...current]);
     });
+    socket.on("campaign:note:update", (note: CampaignNote) => {
+      setCampaignNotes((current) => [
+        ...current.filter((item) => item.authorId !== note.authorId),
+        note,
+      ].sort((a, b) => a.authorName.localeCompare(b.authorName, "pt-BR")));
+    });
+    socket.on("campaign:notes:saved", ({ savedAt }: { campaignId: string; savedAt: string }) => {
+      setNotesLastSavedAt(savedAt);
+    });
+    socket.on("campaign:deleted", (campaignId: string) => {
+      setCampaigns((current) => current.filter((item) => item.id !== campaignId));
+      setSelectedCampaignId((current) => {
+        if (current === campaignId) {
+          setCampaignNotes([]);
+          setNoteDraft("");
+          setNotesReady(false);
+          return null;
+        }
+        return current;
+      });
+      setOperationMessage("A campanha e sua pasta foram excluídas.");
+    });
 
     socket.connect();
     return () => {
@@ -145,6 +181,52 @@ export default function App() {
 
     return () => { cancelled = true; };
   }, [account?.id]);
+
+
+  useEffect(() => {
+    if (!account || !selectedCampaignId) {
+      setCampaignNotes([]);
+      setNoteDraft("");
+      setNotesReady(false);
+      setNotesLastSavedAt(null);
+      return;
+    }
+
+    let cancelled = false;
+    setNotesReady(false);
+    apiRequest<{
+      notes: CampaignNote[];
+      autosaveIntervalMinutes: 5 | 10 | 20 | null;
+      lastSavedAt: string | null;
+    }>("/api/campaigns/" + selectedCampaignId + "/notes")
+      .then((response) => {
+        if (cancelled) return;
+        setCampaignNotes(response.notes);
+        setNoteDraft(response.notes.find((note) => note.authorId === account.id)?.content ?? "");
+        if (response.autosaveIntervalMinutes !== null) {
+          setAutosaveIntervalMinutes(response.autosaveIntervalMinutes);
+        }
+        setNotesLastSavedAt(response.lastSavedAt);
+        setNotesReady(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setNotesReady(false);
+          setOperationMessage(error instanceof Error ? error.message : "Não foi possível abrir as anotações.");
+        }
+      });
+
+    return () => { cancelled = true; };
+  }, [account?.id, selectedCampaignId]);
+
+  useEffect(() => {
+    if (!account || account.role !== "player" || !selectedCampaignId || !notesReady) return;
+    const campaignId = selectedCampaignId;
+    const timeout = window.setTimeout(() => {
+      socket.emit("campaign:note:update", { campaignId, content: noteDraft });
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [account?.id, account?.role, selectedCampaignId, noteDraft, notesReady, socket]);
 
   async function submitAuthentication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -206,6 +288,64 @@ export default function App() {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível criar a campanha.");
     } finally {
       setBusy(false);
+    }
+  }
+
+
+  async function deleteCampaign(campaign: Campaign) {
+    const confirmed = window.confirm(
+      "Excluir a campanha “" + campaign.name + "”?\n\nA pasta da campanha e todos os arquivos dentro dela serão apagados permanentemente. Esta ação não pode ser desfeita.",
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    setOperationMessage("");
+    try {
+      await apiRequest<{ ok: true }>("/api/campaigns/" + campaign.id, { method: "DELETE" });
+      setCampaigns((current) => current.filter((item) => item.id !== campaign.id));
+      if (selectedCampaignId === campaign.id) setSelectedCampaignId(null);
+      setOperationMessage("Campanha e pasta excluídas com sucesso.");
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível excluir a campanha.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCampaignNotes() {
+    if (!selectedCampaignId) return;
+    setNotesBusy(true);
+    try {
+      const response = await apiRequest<{ savedAt: string | null; message: string }>(
+        "/api/campaigns/" + selectedCampaignId + "/notes/save",
+        { method: "POST" },
+      );
+      setNotesLastSavedAt(response.savedAt);
+      setOperationMessage(response.message);
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível salvar as anotações.");
+    } finally {
+      setNotesBusy(false);
+    }
+  }
+
+  async function changeAutosaveInterval(value: string) {
+    if (!selectedCampaignId) return;
+    const nextInterval = Number(value) as 5 | 10 | 20;
+    const previousInterval = autosaveIntervalMinutes;
+    setAutosaveIntervalMinutes(nextInterval);
+    try {
+      await apiRequest<{ intervalMinutes: number }>(
+        "/api/campaigns/" + selectedCampaignId + "/notes/autosave",
+        {
+          method: "PUT",
+          body: JSON.stringify({ intervalMinutes: nextInterval }),
+        },
+      );
+      setOperationMessage("Salvamento automático configurado para cada " + nextInterval + " minutos.");
+    } catch (error) {
+      setAutosaveIntervalMinutes(previousInterval);
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível alterar o intervalo.");
     }
   }
 
@@ -370,12 +510,20 @@ export default function App() {
           ) : (
             <ul className="record-list">
               {campaigns.map((campaign) => (
-                <li className="record-row" key={campaign.id}>
-                  <span className="record-icon">▣</span>
-                  <div className="record-info">
-                    <strong>{campaign.name}</strong>
-                    <span>{isMaster ? "Criada por você" : "Mestre: " + campaign.ownerName} · {formatDate(campaign.createdAt)}</span>
-                  </div>
+                <li className="record-row campaign-row" key={campaign.id}>
+                  <button className="campaign-open-button" type="button" onClick={() => setSelectedCampaignId(campaign.id)}>
+                    <span className="record-icon">▣</span>
+                    <span className="record-info">
+                      <strong>{campaign.name}</strong>
+                      <span>{isMaster ? "Criada por você" : "Mestre: " + campaign.ownerName} · {formatDate(campaign.createdAt)}</span>
+                    </span>
+                    <span className="campaign-open-hint">Abrir →</span>
+                  </button>
+                  {isMaster && (
+                    <button className="danger-button" type="button" onClick={() => deleteCampaign(campaign)} disabled={busy}>
+                      Excluir
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -505,6 +653,92 @@ export default function App() {
           </div>
         </div>
       </section>
+
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
+        <section className="panel notes-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">CAMPAIGN NOTES</p>
+              <h2>{campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name}</h2>
+              <p className="notes-subtitle">{isMaster ? "Anotações dos jogadores, atualizadas em tempo real." : "Suas anotações para esta campanha."}</p>
+            </div>
+            <button className="secondary-button compact-button" type="button" onClick={() => setSelectedCampaignId(null)}>
+              Fechar
+            </button>
+          </div>
+
+          {!notesReady ? (
+            <div className="empty-state compact-empty"><p>Carregando anotações…</p></div>
+          ) : isMaster ? (
+            <>
+              <div className="notes-toolbar">
+                <div className="autosave-setting">
+                  <label htmlFor="notes-autosave-interval">Salvamento automático</label>
+                  <select
+                    id="notes-autosave-interval"
+                    value={autosaveIntervalMinutes}
+                    onChange={(event) => void changeAutosaveInterval(event.target.value)}
+                  >
+                    <option value={5}>A cada 5 minutos</option>
+                    <option value={10}>A cada 10 minutos</option>
+                    <option value={20}>A cada 20 minutos</option>
+                  </select>
+                </div>
+                <button className="primary-button" type="button" onClick={() => void saveCampaignNotes()} disabled={notesBusy}>
+                  {notesBusy ? "Salvando…" : "Salvar agora"}
+                </button>
+              </div>
+              <p className="notes-save-status">
+                {notesLastSavedAt ? "Último salvamento: " + formatDate(notesLastSavedAt) : "As anotações ainda não foram salvas em arquivo."}
+                {" · "}O salvamento automático atualiza o mesmo arquivo notes.md.
+              </p>
+              {campaignNotes.length === 0 ? (
+                <div className="empty-state compact-empty">
+                  <strong>Nenhuma anotação recebida</strong>
+                  <p>Quando os jogadores escreverem nesta campanha, as anotações aparecerão aqui em tempo real.</p>
+                </div>
+              ) : (
+                <div className="campaign-notes-list">
+                  {campaignNotes.map((note) => {
+                    const online = participants.some((participant) =>
+                      participant.id === note.authorId && participant.status === "online" &&
+                      participant.campaignIds.includes(selectedCampaignId),
+                    );
+                    return (
+                      <article className="campaign-note-card" key={note.authorId}>
+                        <div className="campaign-note-heading">
+                          <strong>{note.authorName}</strong>
+                          <span className={online ? "note-presence is-online" : "note-presence"}>
+                            {online ? "Online · ao vivo" : "Última anotação"}
+                          </span>
+                        </div>
+                        <textarea className="campaign-note-text" value={note.content} readOnly rows={5} />
+                        <span className="note-updated-at">Atualizado em {formatDate(note.updatedAt)}</span>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="player-note-editor">
+              <label htmlFor="player-campaign-note">Sua anotação</label>
+              <textarea
+                id="player-campaign-note"
+                className="campaign-note-text player-note-text"
+                value={noteDraft}
+                onChange={(event) => setNoteDraft(event.target.value)}
+                onBlur={() => socket.emit("campaign:note:update", { campaignId: selectedCampaignId, content: noteDraft })}
+                placeholder="Escreva aqui uma observação, pista, resumo ou qualquer anotação da sessão…"
+                maxLength={100000}
+                rows={10}
+              />
+              <p className="notes-save-status">Seu rascunho é atualizado para o Mestre enquanto você escreve. O salvamento em arquivo é controlado pelo Mestre.</p>
+            </div>
+          )}
+        </section>
+      )}
 
       <footer className="dev-footer">
         <span>Nordemval Companion · Local prototype</span>
