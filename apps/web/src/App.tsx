@@ -701,7 +701,8 @@ export default function App() {
                 </button>
               </div>
               <p className="notes-storage-path">
-                **Local da campanha no computador do Mestre:** <code>{campaignStoragePath || "Caminho não informado"}</code>
+                <strong>Local da campanha no computador do Mestre:</strong>
+                <code>{campaignStoragePath || "Caminho não informado"}</code>
               </p>
               <p className="notes-save-status">
                 {notesLastSavedAtByCampaign[selectedCampaignId] ? "Último salvamento: " + formatDate(notesLastSavedAtByCampaign[selectedCampaignId] as string) : "As anotações ainda não foram salvas em arquivo."}
