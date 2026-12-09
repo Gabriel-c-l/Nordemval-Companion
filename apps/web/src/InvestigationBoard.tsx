@@ -341,7 +341,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
                 {data.connections.map((connection) => {
                   const source = cardById.get(connection.sourceCardId);
                   const target = cardById.get(connection.targetCardId);
-                  if (!source || !target) return null;
+                  if (!source || !target || !visibleIds.has(source.id) || !visibleIds.has(target.id)) return null;
                   const x1 = source.x + 124;
                   const y1 = source.y + 82;
                   const x2 = target.x + 124;
