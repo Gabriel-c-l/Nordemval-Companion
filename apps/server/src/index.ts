@@ -566,6 +566,102 @@ clearAuthCookie(response);
 response.json({ ok: true });
 });
 
+
+app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id, notes_autosave_minutes, notes_last_saved_at FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as {
+    id: string;
+    owner_user_id: string;
+    notes_autosave_minutes: number;
+    notes_last_saved_at: string | null;
+  } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  const isMasterOwner = account.role === "master" && campaign.owner_user_id === account.id;
+  if (account.role === "master" && !isMasterOwner) {
+    response.status(403).json({ error: "Você não administra esta campanha." });
+    return;
+  }
+  if (account.role === "player") {
+    const membership = database.prepare(
+      "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+    ).get(campaign.id, account.id);
+    if (!membership) {
+      response.status(403).json({ error: "Você não participa desta campanha." });
+      return;
+    }
+  }
+
+  const rows = isMasterOwner
+    ? database.prepare(
+        "SELECT n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+        "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
+      ).all(campaign.id) as Array<{ author_user_id: string; display_name: string; content: string; updated_at: string }>
+    : database.prepare(
+        "SELECT n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+        "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? AND n.author_user_id = ?",
+      ).all(campaign.id, account.id) as Array<{ author_user_id: string; display_name: string; content: string; updated_at: string }>;
+
+  response.json({
+    notes: rows.map(campaignNoteFromRow),
+    autosaveIntervalMinutes: isMasterOwner ? campaign.notes_autosave_minutes : null,
+    lastSavedAt: campaign.notes_last_saved_at,
+  });
+});
+
+app.post("/api/campaigns/:campaignId/notes/save", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode salvar as anotações da campanha." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign || campaign.owner_user_id !== account.id) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  try {
+    const savedAt = saveCampaignNotesToDisk(campaign.id, true);
+    response.json({ savedAt, message: "Anotações salvas no arquivo da campanha." });
+  } catch (error) {
+    response.status(500).json({
+      error: error instanceof Error ? error.message : "Não foi possível salvar as anotações.",
+    });
+  }
+});
+
+app.put("/api/campaigns/:campaignId/notes/autosave", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode configurar o salvamento automático." });
+    return;
+  }
+  const intervalMinutes = request.body?.intervalMinutes;
+  if (![5, 10, 20].includes(intervalMinutes)) {
+    response.status(400).json({ error: "Escolha um intervalo de 5, 10 ou 20 minutos." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign || campaign.owner_user_id !== account.id) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  database.prepare("UPDATE campaigns SET notes_autosave_minutes = ? WHERE id = ?")
+    .run(intervalMinutes, campaign.id);
+  startCampaignAutosave(campaign.id, intervalMinutes);
+  response.json({ intervalMinutes });
+});
+
 app.get("/api/campaigns", requireAuth, (request, response) => {
 const account = getAccount(request);
 const rows = database.prepare(`
@@ -619,6 +715,7 @@ try {
   database.prepare("INSERT INTO campaign_members (campaign_id, user_id, joined_at) VALUES (?, ?, ?)")
     .run(id, account.id, createdAt);
   database.exec("COMMIT");
+  startCampaignAutosave(id, 10);
 
   const masterPresence = onlineParticipants.get(account.id);
   if (masterPresence && !masterPresence.campaignIds.includes(id)) {
@@ -639,6 +736,58 @@ try {
     error: error instanceof Error ? error.message : "Não foi possível criar a campanha no local escolhido.",
   });
 }
+});
+
+
+app.delete("/api/campaigns/:campaignId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode excluir campanhas." });
+    return;
+  }
+
+  const campaign = database.prepare(
+    "SELECT id, folder_name, storage_path FROM campaigns WHERE id = ? AND owner_user_id = ?",
+  ).get(String(request.params.campaignId), account.id) as {
+    id: string;
+    folder_name: string;
+    storage_path: string | null;
+  } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  const memberRows = database.prepare(
+    "SELECT user_id FROM campaign_members WHERE campaign_id = ?",
+  ).all(campaign.id) as Array<{ user_id: string }>;
+
+  try {
+    const folderPath = getCampaignFolderPath(campaign);
+    rmSync(folderPath, { recursive: true, force: true });
+    database.prepare("DELETE FROM campaigns WHERE id = ?").run(campaign.id);
+  } catch (error) {
+    response.status(500).json({
+      error: error instanceof Error ? error.message : "Não foi possível excluir a campanha e sua pasta.",
+    });
+    return;
+  }
+
+  const timer = campaignAutosaveTimers.get(campaign.id);
+  if (timer) {
+    clearInterval(timer);
+    campaignAutosaveTimers.delete(campaign.id);
+  }
+  for (const member of memberRows) {
+    const participant = onlineParticipants.get(member.user_id);
+    if (participant) {
+      participant.campaignIds = participant.campaignIds.filter((id) => id !== campaign.id);
+      participant.pendingCampaignIds = participant.pendingCampaignIds.filter((id) => id !== campaign.id);
+    }
+    io.to("account:" + member.user_id).emit("campaign:deleted", campaign.id);
+  }
+  broadcastPresence();
+  response.json({ ok: true, deletedCampaignId: campaign.id });
 });
 
 app.post("/api/campaigns/:campaignId/invitations", requireAuth, (request, response) => {
