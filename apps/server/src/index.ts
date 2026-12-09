@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS campaign_invitations (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_notes (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  author_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, author_user_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_notes_campaign_id_idx ON campaign_notes(campaign_id);
 CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS campaign_members_user_id_idx ON campaign_members(user_id);
 CREATE INDEX IF NOT EXISTS campaign_invitations_user_id_idx ON campaign_invitations(invited_user_id, status);
@@ -110,6 +118,12 @@ database.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(new Date
 const campaignColumns = database.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string }>;
 if (!campaignColumns.some((column) => column.name === "storage_path")) {
   database.exec("ALTER TABLE campaigns ADD COLUMN storage_path TEXT");
+}
+if (!campaignColumns.some((column) => column.name === "notes_autosave_minutes")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN notes_autosave_minutes INTEGER NOT NULL DEFAULT 10");
+}
+if (!campaignColumns.some((column) => column.name === "notes_last_saved_at")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN notes_last_saved_at TEXT");
 }
 
 const AUTH_COOKIE_NAME = "nordemval_session";
