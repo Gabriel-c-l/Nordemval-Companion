@@ -758,9 +758,10 @@ app.delete("/api/campaigns/:campaignId", requireAuth, (request, response) => {
     return;
   }
 
-  const memberRows = database.prepare(
-    "SELECT user_id FROM campaign_members WHERE campaign_id = ?",
-  ).all(campaign.id) as Array<{ user_id: string }>;
+  const affectedRows = database.prepare(
+    "SELECT user_id FROM campaign_members WHERE campaign_id = ? " +
+    "UNION SELECT invited_user_id AS user_id FROM campaign_invitations WHERE campaign_id = ? AND status = 'pending'",
+  ).all(campaign.id, campaign.id) as Array<{ user_id: string }>;
 
   try {
     const folderPath = getCampaignFolderPath(campaign);
@@ -778,7 +779,7 @@ app.delete("/api/campaigns/:campaignId", requireAuth, (request, response) => {
     clearInterval(timer);
     campaignAutosaveTimers.delete(campaign.id);
   }
-  for (const member of memberRows) {
+  for (const member of affectedRows) {
     const participant = onlineParticipants.get(member.user_id);
     if (participant) {
       participant.campaignIds = participant.campaignIds.filter((id) => id !== campaign.id);
