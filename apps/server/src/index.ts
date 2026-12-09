@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -56,6 +56,7 @@ type ServerToClientEvents = {
   "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheetData; updatedAt: string; levelUpRequested: boolean }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:economy:update": (payload: { campaignId: string; playerId: string }) => void;
+  "campaign:library:update": (payload: { campaignId: string; fileId: string; fileName: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
 type InterServerEvents = Record<string, never>;
@@ -179,6 +180,37 @@ CREATE TABLE IF NOT EXISTS campaign_economy_transactions (
   description TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS campaign_library_folders (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (campaign_id, name)
+);
+CREATE TABLE IF NOT EXISTS campaign_library_files (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  folder_id TEXT REFERENCES campaign_library_folders(id) ON DELETE SET NULL,
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  access_level TEXT NOT NULL DEFAULT 'private' CHECK (access_level IN ('private', 'all', 'selected')),
+  uploaded_by_user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (campaign_id, stored_name)
+);
+CREATE TABLE IF NOT EXISTS campaign_library_file_access (
+  file_id TEXT NOT NULL REFERENCES campaign_library_files(id) ON DELETE CASCADE,
+  player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (file_id, player_user_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_library_folder_idx ON campaign_library_folders(campaign_id, name);
+CREATE INDEX IF NOT EXISTS campaign_library_file_idx ON campaign_library_files(campaign_id, folder_id, created_at);
+CREATE INDEX IF NOT EXISTS campaign_library_access_player_idx ON campaign_library_file_access(player_user_id, file_id);
 CREATE INDEX IF NOT EXISTS campaign_wallets_campaign_id_idx ON campaign_wallets(campaign_id);
 CREATE INDEX IF NOT EXISTS campaign_inventory_player_idx ON campaign_inventory_items(campaign_id, player_user_id);
 CREATE INDEX IF NOT EXISTS campaign_shop_campaign_idx ON campaign_shop_items(campaign_id, enabled);
@@ -1140,6 +1172,393 @@ app.post("/api/campaigns/:campaignId/economy/shop/:itemId/purchase", requireAuth
     database.exec("ROLLBACK");
     response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível concluir a compra." });
   }
+});
+
+
+const LIBRARY_MAX_FILE_SIZE = 20 * 1024 * 1024;
+const LIBRARY_INLINE_MIME_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "text/plain",
+  "text/markdown",
+]);
+
+function normalizeLibraryFolder(value: unknown): string {
+  if (typeof value !== "string") return "Geral";
+  const cleaned = value.trim().normalize("NFC")
+    .replace(/[\\/:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\.{2,}/g, ".")
+    .slice(0, 60)
+    .trim();
+  return cleaned || "Geral";
+}
+
+function campaignForLibrary(campaignId: string, account: Account): { id: string; owner_user_id: string; folder_name: string; storage_path: string | null } | null {
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id, folder_name, storage_path FROM campaigns WHERE id = ?",
+  ).get(campaignId) as { id: string; owner_user_id: string; folder_name: string; storage_path: string | null } | undefined;
+  if (!campaign) return null;
+  if (account.role === "master") return campaign.owner_user_id === account.id ? campaign : null;
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  return membership ? campaign : null;
+}
+
+function getCampaignLibraryDirectory(campaign: { id: string; folder_name: string; storage_path: string | null }): string {
+  const directory = join(getCampaignFolderPath(campaign), "assets", "library");
+  mkdirSync(directory, { recursive: true });
+  return directory;
+}
+
+function emitLibraryChange(campaignId: string, fileId: string, fileName: string, playerIds: string[], ownerId: string): void {
+  const payload = { campaignId, fileId, fileName };
+  io.to("account:" + ownerId).emit("campaign:library:update", payload);
+  for (const playerId of new Set(playerIds)) {
+    io.to("account:" + playerId).emit("campaign:library:update", payload);
+  }
+}
+
+function getCampaignLibraryPlayers(campaignId: string): Array<{ id: string; name: string }> {
+  const rows = database.prepare(
+    "SELECT u.id, u.display_name FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
+    "WHERE m.campaign_id = ? AND u.role = 'player' ORDER BY u.display_name COLLATE NOCASE",
+  ).all(campaignId) as Array<{ id: string; display_name: string }>;
+  return rows.map((row) => ({ id: row.id, name: row.display_name }));
+}
+
+app.get("/api/campaigns/:campaignId/library", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = campaignForLibrary(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+    return;
+  }
+  const isMasterOwner = account.role === "master";
+  const folders = isMasterOwner
+    ? database.prepare("SELECT id, name, created_at FROM campaign_library_folders WHERE campaign_id = ? ORDER BY name COLLATE NOCASE")
+        .all(campaign.id) as Array<{ id: string; name: string; created_at: string }>
+    : database.prepare(
+        "SELECT DISTINCT f.id, f.name, f.created_at FROM campaign_library_folders f " +
+        "INNER JOIN campaign_library_files x ON x.folder_id = f.id " +
+        "WHERE f.campaign_id = ? AND (x.access_level = 'all' OR (x.access_level = 'selected' AND EXISTS (" +
+        "SELECT 1 FROM campaign_library_file_access a WHERE a.file_id = x.id AND a.player_user_id = ?))) " +
+        "ORDER BY f.name COLLATE NOCASE",
+      ).all(campaign.id, account.id) as Array<{ id: string; name: string; created_at: string }>;
+
+  const fileRows = isMasterOwner
+    ? database.prepare(
+        "SELECT x.id, x.folder_id, COALESCE(f.name, 'Sem pasta') AS folder_name, x.original_name, x.mime_type, " +
+        "x.size_bytes, x.description, x.access_level, x.uploaded_by_user_id, u.display_name AS uploaded_by_name, x.created_at, x.updated_at " +
+        "FROM campaign_library_files x LEFT JOIN campaign_library_folders f ON f.id = x.folder_id " +
+        "INNER JOIN users u ON u.id = x.uploaded_by_user_id WHERE x.campaign_id = ? ORDER BY x.created_at DESC",
+      ).all(campaign.id) as Array<Record<string, unknown> & { id: string; access_level: string }>
+    : database.prepare(
+        "SELECT x.id, x.folder_id, COALESCE(f.name, 'Sem pasta') AS folder_name, x.original_name, x.mime_type, " +
+        "x.size_bytes, x.description, x.access_level, x.uploaded_by_user_id, u.display_name AS uploaded_by_name, x.created_at, x.updated_at " +
+        "FROM campaign_library_files x LEFT JOIN campaign_library_folders f ON f.id = x.folder_id " +
+        "INNER JOIN users u ON u.id = x.uploaded_by_user_id WHERE x.campaign_id = ? AND " +
+        "(x.access_level = 'all' OR (x.access_level = 'selected' AND EXISTS (" +
+        "SELECT 1 FROM campaign_library_file_access a WHERE a.file_id = x.id AND a.player_user_id = ?))) " +
+        "ORDER BY x.created_at DESC",
+      ).all(campaign.id, account.id) as Array<Record<string, unknown> & { id: string; access_level: string }>;
+
+  const files = fileRows.map((row) => ({
+    id: row.id,
+    folderId: row.folder_id,
+    folderName: row.folder_name,
+    name: row.original_name,
+    mimeType: row.mime_type,
+    sizeBytes: row.size_bytes,
+    description: row.description,
+    accessLevel: row.access_level,
+    uploadedByName: row.uploaded_by_name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    accessPlayerIds: isMasterOwner
+      ? (database.prepare("SELECT player_user_id FROM campaign_library_file_access WHERE file_id = ?")
+          .all(String(row.id)) as Array<{ player_user_id: string }>).map((item) => item.player_user_id)
+      : [],
+  }));
+  response.json({
+    folders: folders.map((folder) => ({ id: folder.id, name: folder.name, createdAt: folder.created_at })),
+    files,
+    players: isMasterOwner ? getCampaignLibraryPlayers(campaign.id) : [],
+  });
+});
+
+app.post("/api/campaigns/:campaignId/library/folders", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode criar pastas na biblioteca." });
+    return;
+  }
+  const campaign = campaignForLibrary(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const name = normalizeLibraryFolder(request.body?.name);
+  const existing = database.prepare(
+    "SELECT id FROM campaign_library_folders WHERE campaign_id = ? AND name = ? COLLATE NOCASE",
+  ).get(campaign.id, name) as { id: string } | undefined;
+  if (existing) {
+    response.status(409).json({ error: "Já existe uma pasta com esse nome." });
+    return;
+  }
+  const id = randomUUID();
+  const createdAt = new Date().toISOString();
+  database.prepare(
+    "INSERT INTO campaign_library_folders (id, campaign_id, name, created_at) VALUES (?, ?, ?, ?)",
+  ).run(id, campaign.id, name, createdAt);
+  io.to("account:" + account.id).emit("campaign:library:update", { campaignId: campaign.id, fileId: "", fileName: "Pastas atualizadas" });
+  response.status(201).json({ folder: { id, name, createdAt } });
+});
+
+app.post(
+  "/api/campaigns/:campaignId/library/upload",
+  requireAuth,
+  express.raw({ type: "application/octet-stream", limit: LIBRARY_MAX_FILE_SIZE }),
+  (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "master") {
+      response.status(403).json({ error: "Somente o Mestre pode adicionar arquivos à biblioteca." });
+      return;
+    }
+    const campaign = campaignForLibrary(String(request.params.campaignId), account);
+    if (!campaign) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const buffer = Buffer.isBuffer(request.body) ? request.body : null;
+    if (!buffer || buffer.length === 0) {
+      response.status(400).json({ error: "Selecione um arquivo válido." });
+      return;
+    }
+    if (buffer.length > LIBRARY_MAX_FILE_SIZE) {
+      response.status(413).json({ error: "Cada arquivo pode ter no máximo 20 MB." });
+      return;
+    }
+    const rawName = typeof request.query.name === "string" ? request.query.name : "";
+    const originalName = rawName.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 180);
+    if (!originalName) {
+      response.status(400).json({ error: "O nome do arquivo é inválido." });
+      return;
+    }
+    const folderName = normalizeLibraryFolder(request.query.folder);
+    const description = typeof request.query.description === "string"
+      ? request.query.description.trim().slice(0, 1000) : "";
+    const accessLevel = request.query.accessLevel === "all" || request.query.accessLevel === "selected"
+      ? request.query.accessLevel : "private";
+    let playerIds: string[] = [];
+    if (accessLevel === "selected") {
+      try {
+        const parsed = JSON.parse(typeof request.query.playerIds === "string" ? request.query.playerIds : "[]");
+        if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) throw new Error("invalid");
+        playerIds = Array.from(new Set(parsed));
+      } catch {
+        response.status(400).json({ error: "Selecione os jogadores que poderão acessar o arquivo." });
+        return;
+      }
+      if (playerIds.length === 0 || playerIds.some((id) => !campaignPlayerExists(campaign.id, id))) {
+        response.status(400).json({ error: "A lista de jogadores autorizados é inválida." });
+        return;
+      }
+    }
+
+    const mimeType = typeof request.query.mimeType === "string" &&
+      /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(request.query.mimeType)
+      ? request.query.mimeType.toLowerCase() : "application/octet-stream";
+    const id = randomUUID();
+    const extensionMatch = originalName.match(/\.([a-zA-Z0-9]{1,10})$/);
+    const extension = extensionMatch ? "." + extensionMatch[1].toLowerCase() : "";
+    const storedName = id + extension;
+    const now = new Date().toISOString();
+    const folder = database.prepare(
+      "SELECT id FROM campaign_library_folders WHERE campaign_id = ? AND name = ? COLLATE NOCASE",
+    ).get(campaign.id, folderName) as { id: string } | undefined;
+    const folderId = folder?.id ?? randomUUID();
+    if (!folder) {
+      database.prepare(
+        "INSERT INTO campaign_library_folders (id, campaign_id, name, created_at) VALUES (?, ?, ?, ?)",
+      ).run(folderId, campaign.id, folderName, now);
+    }
+    const libraryDirectory = getCampaignLibraryDirectory(campaign);
+    const filePath = join(libraryDirectory, storedName);
+    try {
+      writeFileSync(filePath, buffer, { flag: "wx" });
+      database.exec("BEGIN IMMEDIATE");
+      database.prepare(
+        "INSERT INTO campaign_library_files (id, campaign_id, folder_id, original_name, stored_name, mime_type, size_bytes, description, access_level, uploaded_by_user_id, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(id, campaign.id, folderId, originalName, storedName, mimeType, buffer.length, description,
+        accessLevel, account.id, now, now);
+      const insertAccess = database.prepare(
+        "INSERT INTO campaign_library_file_access (file_id, player_user_id) VALUES (?, ?)",
+      );
+      for (const playerId of playerIds) insertAccess.run(id, playerId);
+      database.exec("COMMIT");
+    } catch (error) {
+      try { database.exec("ROLLBACK"); } catch { /* transaction did not start */ }
+      rmSync(filePath, { force: true });
+      response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível salvar o arquivo." });
+      return;
+    }
+    const recipients = accessLevel === "all" ? getCampaignLibraryPlayers(campaign.id).map((player) => player.id) : playerIds;
+    emitLibraryChange(campaign.id, id, originalName, recipients, account.id);
+    response.status(201).json({ file: { id, name: originalName, folderName, sizeBytes: buffer.length, accessLevel } });
+  },
+);
+
+app.patch("/api/campaigns/:campaignId/library/:fileId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode alterar o conteúdo da biblioteca." });
+    return;
+  }
+  const campaign = campaignForLibrary(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const fileId = String(request.params.fileId);
+  const file = database.prepare(
+    "SELECT id, original_name FROM campaign_library_files WHERE id = ? AND campaign_id = ?",
+  ).get(fileId, campaign.id) as { id: string; original_name: string } | undefined;
+  if (!file) {
+    response.status(404).json({ error: "Arquivo não encontrado." });
+    return;
+  }
+  const folderName = normalizeLibraryFolder(request.body?.folderName);
+  const folder = database.prepare(
+    "SELECT id FROM campaign_library_folders WHERE campaign_id = ? AND name = ? COLLATE NOCASE",
+  ).get(campaign.id, folderName) as { id: string } | undefined;
+  if (!folder) {
+    response.status(400).json({ error: "Crie a pasta antes de mover o arquivo." });
+    return;
+  }
+  const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 1000) : "";
+  const accessLevel = request.body?.accessLevel === "all" || request.body?.accessLevel === "selected"
+    ? request.body.accessLevel : "private";
+  const rawPlayerIds = request.body?.playerIds;
+  let playerIds: string[] = [];
+  if (accessLevel === "selected") {
+    if (!Array.isArray(rawPlayerIds) || !rawPlayerIds.every((id: unknown) => typeof id === "string")) {
+      response.status(400).json({ error: "Selecione os jogadores autorizados." });
+      return;
+    }
+    playerIds = Array.from(new Set(rawPlayerIds as string[]));
+    if (playerIds.length === 0 || playerIds.some((id) => !campaignPlayerExists(campaign.id, id))) {
+      response.status(400).json({ error: "A lista de jogadores autorizados é inválida." });
+      return;
+    }
+  }
+  const updatedAt = new Date().toISOString();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.prepare(
+      "UPDATE campaign_library_files SET folder_id = ?, description = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+    ).run(folder.id, description, accessLevel, updatedAt, fileId, campaign.id);
+    database.prepare("DELETE FROM campaign_library_file_access WHERE file_id = ?").run(fileId);
+    const insertAccess = database.prepare(
+      "INSERT INTO campaign_library_file_access (file_id, player_user_id) VALUES (?, ?)",
+    );
+    for (const playerId of playerIds) insertAccess.run(fileId, playerId);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível atualizar as permissões." });
+    return;
+  }
+  // Notify every campaign member so clients that just lost access refresh and remove the file from their lists.
+  const recipients = getCampaignLibraryPlayers(campaign.id).map((player) => player.id);
+  emitLibraryChange(campaign.id, fileId, file.original_name, recipients, account.id);
+  response.json({ ok: true });
+});
+
+app.delete("/api/campaigns/:campaignId/library/:fileId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode excluir arquivos da biblioteca." });
+    return;
+  }
+  const campaign = campaignForLibrary(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const file = database.prepare(
+    "SELECT id, stored_name, original_name FROM campaign_library_files WHERE id = ? AND campaign_id = ?",
+  ).get(String(request.params.fileId), campaign.id) as { id: string; stored_name: string; original_name: string } | undefined;
+  if (!file) {
+    response.status(404).json({ error: "Arquivo não encontrado." });
+    return;
+  }
+  const directory = getCampaignLibraryDirectory(campaign);
+  if (file.stored_name !== basename(file.stored_name)) {
+    response.status(500).json({ error: "O caminho do arquivo armazenado é inválido." });
+    return;
+  }
+  database.prepare("DELETE FROM campaign_library_files WHERE id = ? AND campaign_id = ?")
+    .run(file.id, campaign.id);
+  rmSync(join(directory, file.stored_name), { force: true });
+  emitLibraryChange(campaign.id, file.id, file.original_name, getCampaignLibraryPlayers(campaign.id).map((player) => player.id), account.id);
+  response.json({ ok: true });
+});
+
+app.get("/api/campaigns/:campaignId/library/:fileId/download", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = campaignForLibrary(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Arquivo não encontrado ou sem permissão." });
+    return;
+  }
+  const file = database.prepare(
+    "SELECT id, original_name, stored_name, mime_type, access_level FROM campaign_library_files WHERE id = ? AND campaign_id = ?",
+  ).get(String(request.params.fileId), campaign.id) as {
+    id: string; original_name: string; stored_name: string; mime_type: string; access_level: string;
+  } | undefined;
+  if (!file) {
+    response.status(404).json({ error: "Arquivo não encontrado ou sem permissão." });
+    return;
+  }
+  if (account.role === "player") {
+    const allowed = file.access_level === "all" || (file.access_level === "selected" && Boolean(database.prepare(
+      "SELECT 1 AS found FROM campaign_library_file_access WHERE file_id = ? AND player_user_id = ?",
+    ).get(file.id, account.id)));
+    if (!allowed) {
+      response.status(404).json({ error: "Arquivo não encontrado ou sem permissão." });
+      return;
+    }
+  }
+  if (file.stored_name !== basename(file.stored_name)) {
+    response.status(500).json({ error: "O caminho do arquivo armazenado é inválido." });
+    return;
+  }
+  const directory = getCampaignLibraryDirectory(campaign);
+  const filePath = join(directory, file.stored_name);
+  let content: Buffer;
+  try {
+    content = readFileSync(filePath);
+  } catch {
+    response.status(404).json({ error: "O arquivo não está mais disponível na pasta da campanha." });
+    return;
+  }
+  const safeMime = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.mime_type) ? file.mime_type : "application/octet-stream";
+  const inline = request.query.inline === "1" && LIBRARY_INLINE_MIME_TYPES.has(safeMime);
+  const encodedName = encodeURIComponent(file.original_name).replace(/['()*]/g, (character) =>
+    "%" + character.charCodeAt(0).toString(16).toUpperCase());
+  response.setHeader("Content-Type", safeMime);
+  response.setHeader("Content-Length", content.length);
+  response.setHeader("Content-Disposition", (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encodedName);
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Cache-Control", "private, no-store");
+  if (inline) response.setHeader("Content-Security-Policy", "sandbox");
+  response.send(content);
 });
 
 app.get("/api/campaigns/:campaignId/characters", requireAuth, (request, response) => {
