@@ -93,6 +93,7 @@ export default function App() {
   const [noteDraftDirty, setNoteDraftDirty] = useState(false);
   const [autosaveIntervalMinutes, setAutosaveIntervalMinutes] = useState<5 | 10 | 20>(10);
   const [notesLastSavedAtByCampaign, setNotesLastSavedAtByCampaign] = useState<Record<string, string | null>>({});
+  const [campaignStoragePath, setCampaignStoragePath] = useState<string | null>(null);
   const [notesBusy, setNotesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -202,6 +203,7 @@ export default function App() {
       notes: CampaignNote[];
       autosaveIntervalMinutes: 5 | 10 | 20 | null;
       lastSavedAt: string | null;
+      storagePath: string | null;
     }>("/api/campaigns/" + selectedCampaignId + "/notes")
       .then((response) => {
         if (cancelled) return;
@@ -212,6 +214,7 @@ export default function App() {
           setAutosaveIntervalMinutes(response.autosaveIntervalMinutes);
         }
         setNotesLastSavedAtByCampaign((current) => ({ ...current, [selectedCampaignId]: response.lastSavedAt }));
+        setCampaignStoragePath(response.storagePath);
         setNotesReady(true);
       })
       .catch((error: unknown) => {
@@ -697,6 +700,9 @@ export default function App() {
                   {notesBusy ? "Salvando…" : "Salvar agora"}
                 </button>
               </div>
+              <p className="notes-storage-path">
+                **Local da campanha no computador do Mestre:** <code>{campaignStoragePath || "Caminho não informado"}</code>
+              </p>
               <p className="notes-save-status">
                 {notesLastSavedAtByCampaign[selectedCampaignId] ? "Último salvamento: " + formatDate(notesLastSavedAtByCampaign[selectedCampaignId] as string) : "As anotações ainda não foram salvas em arquivo."}
                 {" · "}O salvamento automático atualiza o mesmo arquivo notes.md.
