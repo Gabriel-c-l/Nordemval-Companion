@@ -977,6 +977,34 @@ socket.on("activity:update", (activity) => {
   broadcastPresence();
 });
 
+socket.on("campaign:note:update", (payload) => {
+  if (account.role !== "player" || !payload || typeof payload.campaignId !== "string" ||
+      typeof payload.content !== "string" || payload.content.length > 100000) return;
+
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(payload.campaignId) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign) return;
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  if (!membership) return;
+
+  const updatedAt = new Date().toISOString();
+  database.prepare(
+    "INSERT INTO campaign_notes (campaign_id, author_user_id, content, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(campaign_id, author_user_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
+  ).run(campaign.id, account.id, payload.content, updatedAt);
+
+  const note: CampaignNote = {
+    authorId: account.id,
+    authorName: account.name,
+    content: payload.content,
+    updatedAt,
+  };
+  io.to("account:" + campaign.owner_user_id).emit("campaign:note:update", note);
+});
+
 socket.on("disconnect", () => {
   const mappedAccountId = participantIdBySocketId.get(socket.id);
   if (!mappedAccountId) return;
@@ -1007,6 +1035,13 @@ socket.on("disconnect", () => {
   broadcastPresence();
 });
 });
+
+const campaignsWithAutosave = database.prepare(
+  "SELECT id, notes_autosave_minutes FROM campaigns",
+).all() as Array<{ id: string; notes_autosave_minutes: number }>;
+for (const campaign of campaignsWithAutosave) {
+  startCampaignAutosave(campaign.id, campaign.notes_autosave_minutes);
+}
 
 const port = Number(process.env.PORT ?? 3001);
 const host = process.env.HOST ?? "0.0.0.0";
