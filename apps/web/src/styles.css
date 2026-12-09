@@ -101,9 +101,10 @@ h2 { margin: 0; font-size: 18px; letter-spacing: -.025em; }
   font-size: 11px;
 }
 .connection-pill.is-online { color: #426449; background: #e6eee4; }
+.connection-pill.is-reconnecting { color: #8a6838; background: #f2eadb; }
 .count-badge { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
 
-.join-form, .joined-state {
+.join-form, .joined-state, .restore-state {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -142,6 +143,8 @@ input:focus, select:focus { border-color: #788c70; box-shadow: 0 0 0 2px #788c70
 .secondary-button:hover { background: #e1e5dc; }
 .error-message, .help-text { margin: 0; color: #a3453b; font-size: 12px; }
 .help-text { color: #74796e; }
+.restore-state strong { font-size: 13px; }
+.restore-state p { margin: 0; color: #777d72; font-size: 12px; line-height: 1.6; }
 
 .joined-summary { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .joined-summary div, .participant-info { display: flex; flex-direction: column; gap: 4px; }
@@ -179,6 +182,7 @@ input:focus, select:focus { border-color: #788c70; box-shadow: 0 0 0 2px #788c70
 .participant-row { display: flex; align-items: center; gap: 11px; padding: 13px 0; border-top: 1px solid #eceee8; }
 .participant-info { min-width: 100px; }
 .activity-label { margin-left: auto; color: #5d6658; font-size: 11px; text-align: right; }
+.activity-label.is-reconnecting { color: #9b713b; font-weight: 650; }
 
 .dev-footer {
   display: flex;
