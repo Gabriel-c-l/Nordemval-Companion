@@ -1,271 +1,602 @@
-import { randomUUID } from "node:crypto";
-import express from "express";
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { Server, type Socket } from "socket.io";
 
-type ParticipantRole = "master" | "player";
+type AccountRole = "master" | "player";
 type PresenceStatus = "online" | "reconnecting";
-
-type Activity =
-  | "idle"
-  | "reading"
-  | "investigating"
-  | "editing-character"
-  | "managing-inventory"
-  | "browsing-content";
-
-type Participant = {
-  id: string;
-  name: string;
-  role: ParticipantRole;
-  activity: Activity;
-  status: PresenceStatus;
-  connectedAt: string;
-  lastActivityAt: string;
+type Activity = "idle" | "reading" | "investigating" | "editing-character" | "managing-inventory" | "browsing-content";
+type Account = { id: string; name: string; characterName: string | null; role: AccountRole; createdAt: string };
+type AccountRow = {
+id: string; display_name: string; character_name: string | null; role: AccountRole; created_at: string;
+password_hash?: string; password_salt?: string;
 };
-
-type StoredParticipant = Participant & {
-  resumeToken: string;
-  socketId: string | null;
+type OnlineParticipant = Account & {
+activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt: string; socketId: string | null;
 };
-
-type JoinPayload = {
-  name: string;
-  role: ParticipantRole;
-  resumeToken?: string;
-};
-
-type JoinResponse =
-  | { ok: true; participant: Participant; resumeToken: string }
-  | { ok: false; error: string };
-
-type LeaveResponse = { ok: true };
-
-type ClientToServerEvents = {
-  "session:join": (payload: JoinPayload, acknowledge: (response: JoinResponse) => void) => void;
-  "session:leave": (acknowledge: (response: LeaveResponse) => void) => void;
-  "activity:update": (activity: Activity) => void;
-};
-
+type PublicParticipant = Omit<OnlineParticipant, "socketId">;
+type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
+type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
+type ClientToServerEvents = { "activity:update": (activity: Activity) => void };
 type ServerToClientEvents = {
-  "presence:update": (participants: Participant[]) => void;
+"presence:update": (participants: PublicParticipant[]) => void;
+"campaign:invitation": (invitation: Invitation) => void;
 };
+type InterServerEvents = Record<string, never>;
+type SocketData = { account: Account };
+type SessionSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
-type SessionSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+declare global {
+namespace Express {
+  interface Request {
+    account?: Account;
+    authTokenHash?: string;
+  }
+}
+}
 
 const app = express();
 const httpServer = createServer(app);
-const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer);
+const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(httpServer);
 
-const participants = new Map<string, StoredParticipant>();
-const participantIdByResumeToken = new Map<string, string>();
-const participantIdBySocketId = new Map<string, string>();
-const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const projectRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const dataDirectory = resolve(process.env.NORDEMVAL_DATA_DIR ?? join(projectRoot, "data"));
+const campaignDirectory = join(dataDirectory, "campaigns");
+mkdirSync(dataDirectory, { recursive: true });
+mkdirSync(campaignDirectory, { recursive: true });
+
+const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+database.exec("PRAGMA foreign_keys = ON;");
+database.exec("PRAGMA journal_mode = WAL;");
+database.exec(` 
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL UNIQUE,
+  character_name TEXT,
+  role TEXT NOT NULL CHECK (role IN ('master', 'player')),
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL REFERENCES users(id),
+  folder_name TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_members (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS campaign_invitations (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  invited_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  invited_by_user_id TEXT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'declined')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx ON auth_sessions(user_id);
+CREATE INDEX IF NOT EXISTS campaign_members_user_id_idx ON campaign_members(user_id);
+CREATE INDEX IF NOT EXISTS campaign_invitations_user_id_idx ON campaign_invitations(invited_user_id, status);
+`.replace(/^ /gm, ""));
+
+database.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(new Date().toISOString());
+
+const AUTH_COOKIE_NAME = "nordemval_session";
+const AUTH_SESSION_DAYS = 30;
 const RECONNECT_GRACE_PERIOD_MS = 2 * 60 * 1000;
+const onlineParticipants = new Map<string, OnlineParticipant>();
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const participantIdBySocketId = new Map<string, string>();
 
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
-app.get("/api/health", (_request, response) => {
-  response.json({
-    status: "ok",
-    service: "nordemval-local-server",
-    timestamp: new Date().toISOString(),
-  });
-});
-
-app.get("/api/presence", (_request, response) => {
-  response.json({
-    participants: getPublicParticipants(),
-  });
-});
-
-function toPublicParticipant(participant: StoredParticipant): Participant {
-  return {
-    id: participant.id,
-    name: participant.name,
-    role: participant.role,
-    activity: participant.activity,
-    status: participant.status,
-    connectedAt: participant.connectedAt,
-    lastActivityAt: participant.lastActivityAt,
-  };
+function normalizeName(value: string): string {
+return value.trim().normalize("NFKC").toLocaleLowerCase("pt-BR");
 }
 
-function getPublicParticipants(): Participant[] {
-  return Array.from(participants.values(), toPublicParticipant);
+function hashToken(token: string): string {
+return createHash("sha256").update(token).digest("hex");
 }
 
-function broadcastPresence(): void {
-  io.emit("presence:update", getPublicParticipants());
+function hashPassword(password: string, salt: string): string {
+return scryptSync(password, salt, 64).toString("hex");
 }
 
-function isParticipantRole(value: unknown): value is ParticipantRole {
-  return value === "master" || value === "player";
+function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+const actual = Buffer.from(hashPassword(password, salt), "hex");
+const expected = Buffer.from(expectedHash, "hex");
+return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function parseCookie(cookieHeader: string | undefined, cookieName: string): string | null {
+if (!cookieHeader) return null;
+for (const item of cookieHeader.split(";")) {
+  const separator = item.indexOf("=");
+  if (separator < 0) continue;
+  if (item.slice(0, separator).trim() === cookieName) return item.slice(separator + 1).trim();
+}
+return null;
+}
+
+function setAuthCookie(response: Response, token: string): void {
+const maxAge = AUTH_SESSION_DAYS * 24 * 60 * 60;
+response.setHeader("Set-Cookie", AUTH_COOKIE_NAME + "=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + maxAge);
+}
+
+function clearAuthCookie(response: Response): void {
+response.setHeader("Set-Cookie", AUTH_COOKIE_NAME + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+}
+
+function toAccount(row: AccountRow): Account {
+return { id: row.id, name: row.display_name, characterName: row.character_name, role: row.role, createdAt: row.created_at };
+}
+
+function findAccountByToken(token: string): { account: Account; tokenHash: string } | null {
+const tokenHash = hashToken(token);
+const row = database.prepare(`
+  SELECT u.id, u.display_name, u.character_name, u.role, u.created_at, s.expires_at
+  FROM auth_sessions s INNER JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?
+`).get(tokenHash) as ({ id: string; display_name: string; character_name: string | null; role: AccountRole; created_at: string; expires_at: string } | undefined);
+if (!row) return null;
+if (Date.parse(row.expires_at) <= Date.now()) {
+  database.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(tokenHash);
+  return null;
+}
+return { account: toAccount(row), tokenHash };
+}
+
+function createAuthSession(userId: string, response: Response): void {
+const token = randomBytes(32).toString("base64url");
+const now = new Date();
+const expiresAt = new Date(now.getTime() + AUTH_SESSION_DAYS * 24 * 60 * 60 * 1000);
+database.prepare("INSERT INTO auth_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+  .run(hashToken(token), userId, expiresAt.toISOString(), now.toISOString());
+setAuthCookie(response, token);
+}
+
+function requireAuth(request: Request, response: Response, next: NextFunction): void {
+const token = parseCookie(request.headers.cookie, AUTH_COOKIE_NAME);
+const session = token ? findAccountByToken(token) : null;
+if (!session) {
+  clearAuthCookie(response);
+  response.status(401).json({ error: "Faça login para continuar." });
+  return;
+}
+request.account = session.account;
+request.authTokenHash = session.tokenHash;
+next();
+}
+
+function getAccount(request: Request): Account {
+if (!request.account) throw new Error("Authenticated account is missing from the request.");
+return request.account;
+}
+
+function getHasMasterAccount(): boolean {
+const row = database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'master'").get() as { count: number };
+return row.count > 0;
+}
+
+function isAccountRole(value: unknown): value is AccountRole {
+return value === "master" || value === "player";
 }
 
 function isActivity(value: unknown): value is Activity {
-  return (
-    value === "idle" ||
-    value === "reading" ||
-    value === "investigating" ||
-    value === "editing-character" ||
-    value === "managing-inventory" ||
-    value === "browsing-content"
-  );
+return value === "idle" || value === "reading" || value === "investigating" ||
+  value === "editing-character" || value === "managing-inventory" || value === "browsing-content";
 }
 
-function isResumeToken(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-  );
+function toPublicParticipant(participant: OnlineParticipant): PublicParticipant {
+const { socketId: _socketId, ...safeParticipant } = participant;
+return safeParticipant;
 }
 
-function removeParticipant(participantId: string): void {
-  const participant = participants.get(participantId);
+function broadcastPresence(): void {
+io.emit("presence:update", Array.from(onlineParticipants.values(), toPublicParticipant));
+}
 
-  if (!participant) {
+function removeOnlineParticipant(accountId: string): void {
+const participant = onlineParticipants.get(accountId);
+if (!participant) return;
+const timer = reconnectTimers.get(accountId);
+if (timer) {
+  clearTimeout(timer);
+  reconnectTimers.delete(accountId);
+}
+if (participant.socketId) {
+  participantIdBySocketId.delete(participant.socketId);
+  io.sockets.sockets.get(participant.socketId)?.disconnect(true);
+}
+onlineParticipants.delete(accountId);
+broadcastPresence();
+}
+
+function createCampaignFolder(campaign: { id: string; name: string; owner: Account; createdAt: string }): void {
+const folderPath = join(campaignDirectory, campaign.id);
+mkdirSync(folderPath, { recursive: true });
+for (const child of ["assets", "documents", "exports", "backups"]) {
+  mkdirSync(join(folderPath, child), { recursive: true });
+}
+writeFileSync(join(folderPath, "campaign.json"), JSON.stringify({
+  schemaVersion: 1,
+  id: campaign.id,
+  name: campaign.name,
+  ownerId: campaign.owner.id,
+  ownerName: campaign.owner.name,
+  createdAt: campaign.createdAt,
+}, null, 2) + String.fromCharCode(10), "utf8");
+}
+
+function campaignToApi(row: { id: string; name: string; created_at: string; owner_name: string }): Campaign {
+return { id: row.id, name: row.name, createdAt: row.created_at, ownerName: row.owner_name };
+}
+
+app.get("/api/health", (_request, response) => {
+response.json({ status: "ok", service: "nordemval-local-server", timestamp: new Date().toISOString() });
+});
+
+app.get("/api/setup", (_request, response) => {
+const hasMaster = getHasMasterAccount();
+response.json({ hasMaster, registrationRole: hasMaster ? "player" : "master" });
+});
+
+app.post("/api/auth/register", (request, response) => {
+const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
+const characterName = typeof request.body?.characterName === "string" ? request.body.characterName.trim() : "";
+const password = typeof request.body?.password === "string" ? request.body.password : "";
+const role = request.body?.role;
+
+if (name.length < 2 || name.length > 32) {
+  response.status(400).json({ error: "O nome deve ter entre 2 e 32 caracteres." });
+  return;
+}
+if (password.length < 8 || password.length > 128) {
+  response.status(400).json({ error: "A senha deve ter entre 8 e 128 caracteres." });
+  return;
+}
+if (!isAccountRole(role)) {
+  response.status(400).json({ error: "Selecione um tipo de usuário válido." });
+  return;
+}
+if (role === "player" && (characterName.length < 2 || characterName.length > 40)) {
+  response.status(400).json({ error: "O nome do personagem deve ter entre 2 e 40 caracteres." });
+  return;
+}
+if (role === "master" && characterName.length > 40) {
+  response.status(400).json({ error: "O nome do personagem deve ter até 40 caracteres." });
+  return;
+}
+
+const hasMaster = getHasMasterAccount();
+if (!hasMaster && role !== "master") {
+  response.status(409).json({ error: "A primeira conta deste servidor precisa ser a conta do Mestre." });
+  return;
+}
+if (hasMaster && role !== "player") {
+  response.status(409).json({ error: "Este servidor já possui uma conta Mestre. Novos cadastros são de jogadores." });
+  return;
+}
+
+const id = randomUUID();
+const salt = randomBytes(16).toString("hex");
+const createdAt = new Date().toISOString();
+try {
+  database.prepare(`
+    INSERT INTO users (id, display_name, normalized_name, character_name, role, password_hash, password_salt, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, name, normalizeName(name), characterName || null, role, hashPassword(password, salt), salt, createdAt);
+
+  const row = database.prepare("SELECT id, display_name, character_name, role, created_at FROM users WHERE id = ?").get(id) as AccountRow;
+  createAuthSession(id, response);
+  response.status(201).json({ account: toAccount(row) });
+} catch (error) {
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("UNIQUE constraint failed")) {
+    response.status(409).json({ error: "Já existe uma conta com esse nome neste servidor." });
     return;
   }
+  response.status(500).json({ error: "Não foi possível criar a conta." });
+}
+});
 
-  const timer = disconnectTimers.get(participantId);
-  if (timer) {
-    clearTimeout(timer);
-    disconnectTimers.delete(participantId);
-  }
-
-  if (participant.socketId) {
-    participantIdBySocketId.delete(participant.socketId);
-  }
-
-  participants.delete(participantId);
-
-  if (participantIdByResumeToken.get(participant.resumeToken) === participantId) {
-    participantIdByResumeToken.delete(participant.resumeToken);
-  }
-
-  broadcastPresence();
+app.post("/api/auth/login", (request, response) => {
+const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
+const password = typeof request.body?.password === "string" ? request.body.password : "";
+if (!name || !password) {
+  response.status(400).json({ error: "Informe seu nome e senha." });
+  return;
 }
 
+const row = database.prepare(`
+  SELECT id, display_name, character_name, role, created_at, password_hash, password_salt
+  FROM users WHERE normalized_name = ?
+`).get(normalizeName(name)) as AccountRow | undefined;
+
+if (!row?.password_hash || !row.password_salt || !verifyPassword(password, row.password_salt, row.password_hash)) {
+  response.status(401).json({ error: "Nome ou senha incorretos." });
+  return;
+}
+createAuthSession(row.id, response);
+response.json({ account: toAccount(row) });
+});
+
+app.get("/api/auth/me", requireAuth, (request, response) => {
+response.setHeader("Cache-Control", "no-store");
+response.json({ account: getAccount(request) });
+});
+
+app.post("/api/auth/logout", requireAuth, (request, response) => {
+const account = getAccount(request);
+if (request.authTokenHash) database.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(request.authTokenHash);
+removeOnlineParticipant(account.id);
+io.in("account:" + account.id).disconnectSockets(true);
+clearAuthCookie(response);
+response.json({ ok: true });
+});
+
+app.get("/api/campaigns", requireAuth, (request, response) => {
+const account = getAccount(request);
+const rows = database.prepare(`
+  SELECT c.id, c.name, c.created_at, owner.display_name AS owner_name
+  FROM campaign_members m
+  INNER JOIN campaigns c ON c.id = m.campaign_id
+  INNER JOIN users owner ON owner.id = c.owner_user_id
+  WHERE m.user_id = ? ORDER BY c.created_at DESC
+`).all(account.id) as Array<{ id: string; name: string; created_at: string; owner_name: string }>;
+response.json({ campaigns: rows.map(campaignToApi) });
+});
+
+app.post("/api/campaigns", requireAuth, (request, response) => {
+const account = getAccount(request);
+if (account.role !== "master") {
+  response.status(403).json({ error: "Somente o Mestre pode criar campanhas." });
+  return;
+}
+
+const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
+if (name.length < 2 || name.length > 80) {
+  response.status(400).json({ error: "O nome da campanha deve ter entre 2 e 80 caracteres." });
+  return;
+}
+
+const id = randomUUID();
+const createdAt = new Date().toISOString();
+const folderPath = join(campaignDirectory, id);
+try {
+  createCampaignFolder({ id, name, owner: account, createdAt });
+  database.exec("BEGIN IMMEDIATE");
+  database.prepare("INSERT INTO campaigns (id, name, owner_user_id, folder_name, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(id, name, account.id, id, createdAt);
+  database.prepare("INSERT INTO campaign_members (campaign_id, user_id, joined_at) VALUES (?, ?, ?)")
+    .run(id, account.id, createdAt);
+  database.exec("COMMIT");
+  response.status(201).json({
+    campaign: { id, name, createdAt, ownerName: account.name },
+    storage: "data/campaigns/" + id,
+  });
+} catch {
+  try { database.exec("ROLLBACK"); } catch { /* Transaction may not have started. */ }
+  try { rmSync(folderPath, { recursive: true, force: true }); } catch { /* Preserve the original error. */ }
+  response.status(500).json({ error: "Não foi possível criar a campanha no armazenamento local." });
+}
+});
+
+app.post("/api/campaigns/:campaignId/invitations", requireAuth, (request, response) => {
+const account = getAccount(request);
+if (account.role !== "master") {
+  response.status(403).json({ error: "Somente o Mestre pode convidar jogadores." });
+  return;
+}
+
+const campaign = database.prepare("SELECT id, name FROM campaigns WHERE id = ? AND owner_user_id = ?")
+  .get(request.params.campaignId, account.id) as { id: string; name: string } | undefined;
+if (!campaign) {
+  response.status(404).json({ error: "Campanha não encontrada." });
+  return;
+}
+
+const invitedUserId = typeof request.body?.userId === "string" ? request.body.userId : "";
+const target = database.prepare("SELECT id, role FROM users WHERE id = ?")
+  .get(invitedUserId) as { id: string; role: AccountRole } | undefined;
+if (!target || target.role !== "player") {
+  response.status(404).json({ error: "Jogador não encontrado." });
+  return;
+}
+
+const onlineTarget = onlineParticipants.get(target.id);
+if (!onlineTarget || onlineTarget.status !== "online" || !onlineTarget.socketId) {
+  response.status(409).json({ error: "Este jogador não está conectado neste momento." });
+  return;
+}
+
+const membership = database.prepare("SELECT 1 AS exists FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
+  .get(campaign.id, target.id);
+if (membership) {
+  response.status(409).json({ error: "Este jogador já participa da campanha." });
+  return;
+}
+
+const pending = database.prepare("SELECT id FROM campaign_invitations WHERE campaign_id = ? AND invited_user_id = ? AND status = 'pending'")
+  .get(campaign.id, target.id);
+if (pending) {
+  response.status(409).json({ error: "Este jogador já possui um convite pendente." });
+  return;
+}
+
+const invitation: Invitation = {
+  id: randomUUID(),
+  campaignId: campaign.id,
+  campaignName: campaign.name,
+  invitedByName: account.name,
+  createdAt: new Date().toISOString(),
+};
+database.prepare(`
+  INSERT INTO campaign_invitations (id, campaign_id, invited_user_id, invited_by_user_id, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, 'pending', ?, ?)
+`).run(invitation.id, campaign.id, target.id, account.id, invitation.createdAt, invitation.createdAt);
+
+io.to("account:" + target.id).emit("campaign:invitation", invitation);
+response.status(201).json({ invitation });
+});
+
+app.get("/api/invitations", requireAuth, (request, response) => {
+const account = getAccount(request);
+if (account.role !== "player") {
+  response.json({ invitations: [] });
+  return;
+}
+
+const rows = database.prepare(`
+  SELECT i.id, i.campaign_id, c.name AS campaign_name, owner.display_name AS invited_by_name, i.created_at
+  FROM campaign_invitations i
+  INNER JOIN campaigns c ON c.id = i.campaign_id
+  INNER JOIN users owner ON owner.id = i.invited_by_user_id
+  WHERE i.invited_user_id = ? AND i.status = 'pending' ORDER BY i.created_at DESC
+`).all(account.id) as Array<{
+  id: string; campaign_id: string; campaign_name: string; invited_by_name: string; created_at: string;
+}>;
+response.json({
+  invitations: rows.map((row) => ({
+    id: row.id, campaignId: row.campaign_id, campaignName: row.campaign_name,
+    invitedByName: row.invited_by_name, createdAt: row.created_at,
+  })),
+});
+});
+
+app.post("/api/invitations/:invitationId/respond", requireAuth, (request, response) => {
+const account = getAccount(request);
+if (account.role !== "player") {
+  response.status(403).json({ error: "Somente jogadores podem responder convites." });
+  return;
+}
+const accept = request.body?.accept;
+if (typeof accept !== "boolean") {
+  response.status(400).json({ error: "Informe se deseja aceitar o convite." });
+  return;
+}
+
+const invitation = database.prepare("SELECT id, campaign_id, status FROM campaign_invitations WHERE id = ? AND invited_user_id = ?")
+  .get(request.params.invitationId, account.id) as { id: string; campaign_id: string; status: string } | undefined;
+if (!invitation) {
+  response.status(404).json({ error: "Convite não encontrado." });
+  return;
+}
+if (invitation.status !== "pending") {
+  response.status(409).json({ error: "Este convite já foi respondido." });
+  return;
+}
+
+const updatedAt = new Date().toISOString();
+database.exec("BEGIN IMMEDIATE");
+try {
+  database.prepare("UPDATE campaign_invitations SET status = ?, updated_at = ? WHERE id = ?")
+    .run(accept ? "accepted" : "declined", updatedAt, invitation.id);
+  if (accept) {
+    database.prepare("INSERT OR IGNORE INTO campaign_members (campaign_id, user_id, joined_at) VALUES (?, ?, ?)")
+      .run(invitation.campaign_id, account.id, updatedAt);
+  }
+  database.exec("COMMIT");
+} catch {
+  database.exec("ROLLBACK");
+  response.status(500).json({ error: "Não foi possível responder ao convite." });
+  return;
+}
+response.json({ ok: true, accepted: accept });
+});
+
+io.use((socket, next) => {
+const token = parseCookie(socket.request.headers.cookie, AUTH_COOKIE_NAME);
+const session = token ? findAccountByToken(token) : null;
+if (!session) {
+  next(new Error("AUTH_REQUIRED"));
+  return;
+}
+socket.data.account = session.account;
+next();
+});
+
 io.on("connection", (socket: SessionSocket) => {
-  socket.on("session:join", (payload, acknowledge) => {
-    const name = typeof payload?.name === "string" ? payload.name.trim().slice(0, 32) : "";
+const account = socket.data.account;
+const previousTimer = reconnectTimers.get(account.id);
+if (previousTimer) {
+  clearTimeout(previousTimer);
+  reconnectTimers.delete(account.id);
+}
 
-    if (name.length < 2) {
-      acknowledge({ ok: false, error: "Informe um nome com pelo menos 2 caracteres." });
-      return;
+const existing = onlineParticipants.get(account.id);
+if (existing?.socketId && existing.socketId !== socket.id) {
+  participantIdBySocketId.delete(existing.socketId);
+  io.sockets.sockets.get(existing.socketId)?.disconnect(true);
+}
+
+const now = new Date().toISOString();
+const participant: OnlineParticipant = {
+  ...account,
+  activity: existing?.activity ?? "idle",
+  status: "online",
+  connectedAt: existing?.connectedAt ?? now,
+  lastActivityAt: now,
+  socketId: socket.id,
+};
+onlineParticipants.set(account.id, participant);
+participantIdBySocketId.set(socket.id, account.id);
+socket.join("account:" + account.id);
+broadcastPresence();
+
+socket.on("activity:update", (activity) => {
+  const current = onlineParticipants.get(account.id);
+  if (!current || current.socketId !== socket.id || !isActivity(activity)) return;
+  current.activity = activity;
+  current.lastActivityAt = new Date().toISOString();
+  broadcastPresence();
+});
+
+socket.on("disconnect", () => {
+  const mappedAccountId = participantIdBySocketId.get(socket.id);
+  if (!mappedAccountId) return;
+  participantIdBySocketId.delete(socket.id);
+
+  const current = onlineParticipants.get(mappedAccountId);
+  if (!current || current.socketId !== socket.id) return;
+  current.socketId = null;
+  current.status = "reconnecting";
+
+  const previousDisconnectTimer = reconnectTimers.get(mappedAccountId);
+  if (previousDisconnectTimer) clearTimeout(previousDisconnectTimer);
+
+  const timer = setTimeout(() => {
+    const latest = onlineParticipants.get(mappedAccountId);
+    if (latest?.status === "reconnecting" && latest.socketId === null) {
+      onlineParticipants.delete(mappedAccountId);
+      reconnectTimers.delete(mappedAccountId);
+      broadcastPresence();
     }
-
-    if (!isParticipantRole(payload?.role)) {
-      acknowledge({ ok: false, error: "Selecione um perfil válido." });
-      return;
-    }
-
-    const resumeToken = isResumeToken(payload.resumeToken) ? payload.resumeToken : randomUUID();
-    const existingParticipantId = participantIdByResumeToken.get(resumeToken);
-    let participant = existingParticipantId ? participants.get(existingParticipantId) : undefined;
-    const now = new Date().toISOString();
-
-    if (!participant) {
-      participant = {
-        id: randomUUID(),
-        name,
-        role: payload.role,
-        activity: "idle",
-        status: "online",
-        connectedAt: now,
-        lastActivityAt: now,
-        resumeToken,
-        socketId: socket.id,
-      };
-
-      participants.set(participant.id, participant);
-      participantIdByResumeToken.set(resumeToken, participant.id);
-    } else {
-      const timer = disconnectTimers.get(participant.id);
-      if (timer) {
-        clearTimeout(timer);
-        disconnectTimers.delete(participant.id);
-      }
-
-      if (participant.socketId && participant.socketId !== socket.id) {
-        participantIdBySocketId.delete(participant.socketId);
-        io.sockets.sockets.get(participant.socketId)?.disconnect(true);
-      }
-
-      participant.name = name;
-      participant.role = payload.role;
-      participant.status = "online";
-      participant.socketId = socket.id;
-      participant.lastActivityAt = now;
-    }
-
-    participantIdBySocketId.set(socket.id, participant.id);
-
-    acknowledge({
-      ok: true,
-      participant: toPublicParticipant(participant),
-      resumeToken,
-    });
-    broadcastPresence();
-  });
-
-  socket.on("session:leave", (acknowledge) => {
-    const participantId = participantIdBySocketId.get(socket.id);
-
-    if (participantId) {
-      removeParticipant(participantId);
-    }
-
-    acknowledge({ ok: true });
-  });
-
-  socket.on("activity:update", (activity) => {
-    const participantId = participantIdBySocketId.get(socket.id);
-    const participant = participantId ? participants.get(participantId) : undefined;
-
-    if (!participant || !isActivity(activity)) {
-      return;
-    }
-
-    participant.activity = activity;
-    participant.lastActivityAt = new Date().toISOString();
-    broadcastPresence();
-  });
-
-  socket.on("disconnect", () => {
-    const participantId = participantIdBySocketId.get(socket.id);
-    const participant = participantId ? participants.get(participantId) : undefined;
-
-    if (!participantId || !participant) {
-      return;
-    }
-
-    participantIdBySocketId.delete(socket.id);
-    participant.socketId = null;
-    participant.status = "reconnecting";
-
-    const previousTimer = disconnectTimers.get(participantId);
-    if (previousTimer) {
-      clearTimeout(previousTimer);
-    }
-
-    const timer = setTimeout(() => {
-      const currentParticipant = participants.get(participantId);
-
-      if (currentParticipant?.status === "reconnecting" && currentParticipant.socketId === null) {
-        removeParticipant(participantId);
-      }
-    }, RECONNECT_GRACE_PERIOD_MS);
-
-    disconnectTimers.set(participantId, timer);
-    broadcastPresence();
-  });
+  }, RECONNECT_GRACE_PERIOD_MS);
+  reconnectTimers.set(mappedAccountId, timer);
+  broadcastPresence();
+});
 });
 
 const port = Number(process.env.PORT ?? 3001);
 const host = process.env.HOST ?? "0.0.0.0";
-
 httpServer.listen(port, host, () => {
-  console.log(`Nordemval local server listening on http://${host}:${port}`);
+console.log("Nordemval local server listening on http://" + host + ":" + port);
+console.log("Local data directory: " + dataDirectory);
 });
