@@ -281,7 +281,7 @@ return new Promise((resolvePath, reject) => {
   child.stderr.on("data", (chunk: string) => { stderr += chunk; });
   child.on("error", (error) => reject(new Error("Não foi possível abrir o seletor de pastas do Windows: " + error.message)));
   child.on("close", (code) => {
-    const marker = stdout.split(/\\r?\\n/).find((line) => line.startsWith("NORDEMVAL_FOLDER="));
+    const marker = stdout.split(/\r?\n/).find((line) => line.startsWith("NORDEMVAL_FOLDER="));
     if (marker) {
       try {
         resolvePath(Buffer.from(marker.slice("NORDEMVAL_FOLDER=".length), "base64").toString("utf8"));
