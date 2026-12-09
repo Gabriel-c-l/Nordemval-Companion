@@ -1929,8 +1929,8 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", 
   }
   const questId = String(request.params.questId);
   const objectiveId = String(request.params.objectiveId);
-  const quest = database.prepare("SELECT id, status FROM campaign_quests WHERE id = ? AND campaign_id = ?")
-    .get(questId, campaign.id) as { id: string; status: QuestStatus } | undefined;
+  const quest = database.prepare("SELECT id, status, access_level FROM campaign_quests WHERE id = ? AND campaign_id = ?")
+    .get(questId, campaign.id) as { id: string; status: QuestStatus; access_level: QuestAccessLevel } | undefined;
   if (!quest) {
     response.status(404).json({ error: "Missão não encontrada." });
     return;
@@ -1949,7 +1949,10 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", 
   const now = new Date().toISOString();
 
   if (account.role === "player") {
-    if (quest.status !== "active" || current.assigned_player_id !== account.id ||
+    const canAccessQuest = quest.access_level === "all" || Boolean(database.prepare(
+      "SELECT 1 AS found FROM campaign_quest_access WHERE quest_id = ? AND player_user_id = ?",
+    ).get(questId, account.id));
+    if (quest.status !== "active" || !canAccessQuest || current.assigned_player_id !== account.id ||
         Object.keys(body).some((key) => key !== "status") ||
         !allowedStatuses.includes(body.status as QuestObjectiveStatus)) {
       response.status(403).json({ error: "Você só pode atualizar o andamento de objetivos ativos atribuídos a você." });
