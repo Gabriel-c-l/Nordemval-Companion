@@ -47,7 +47,6 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEve
 
 const projectRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const dataDirectory = resolve(process.env.NORDEMVAL_DATA_DIR ?? join(projectRoot, "data"));
-const campaignDirectory = join(dataDirectory, "campaigns");
 mkdirSync(dataDirectory, { recursive: true });
 
 const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
@@ -266,7 +265,7 @@ const script = [
   "    [Console]::WriteLine('NORDEMVAL_FOLDER=' + $encoded)",
   "  } else { [Console]::WriteLine('NORDEMVAL_CANCELLED') }",
   "} finally { $dialog.Dispose() }"
-].join("; ");
+].join("\n");
 
 return new Promise((resolvePath, reject) => {
   const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script], {
