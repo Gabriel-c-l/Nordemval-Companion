@@ -5,6 +5,18 @@ type QuestStatus = "draft" | "active" | "completed" | "archived";
 type AccessLevel = "all" | "selected";
 type ObjectiveStatus = "pending" | "in_progress" | "completed";
 type Player = { id: string; name: string };
+type ParticipationStatus = "active" | "abandoned" | "completion_requested" | "needs_work" | "completed";
+type QuestPlayerState = {
+  playerId: string;
+  playerName: string;
+  status: ParticipationStatus;
+  reviewMessage: string;
+  rewardText: string;
+  xpAwarded: number;
+  notificationPending: boolean;
+  updatedAt: string | null;
+};
+type QuestReviewDraft = { approved: boolean; feedback: string; rewardText: string; xpAwarded: number };
 type Objective = {
   id: string;
   title: string;
@@ -21,6 +33,8 @@ type Quest = {
   accessLevel: AccessLevel;
   accessPlayerIds: string[];
   objectives: Objective[];
+  playerState: QuestPlayerState | null;
+  playerStates: QuestPlayerState[];
   updatedAt: string;
 };
 type QuestData = { quests: Quest[]; players: Player[]; currentPlayerId: string | null };
@@ -53,6 +67,13 @@ const objectiveStatusLabels: Record<ObjectiveStatus, string> = {
   completed: "Concluído",
 };
 const statusOptions: ObjectiveStatus[] = ["pending", "in_progress", "completed"];
+const participationLabels: Record<ParticipationStatus, string> = {
+  active: "Em andamento",
+  abandoned: "Desistiu",
+  completion_requested: "Aguardando avaliação",
+  needs_work: "Precisa concluir mais",
+  completed: "Missão concluída",
+};
 
 type ObjectiveCardProps = {
   objective: Objective;
@@ -139,6 +160,70 @@ function ObjectiveCard({ objective, players, isMaster, canUpdate, busy, onMaster
   );
 }
 
+
+type QuestReviewCardProps = {
+  questTitle: string;
+  player: QuestPlayerState;
+  busy: boolean;
+  onReview: (playerId: string, draft: QuestReviewDraft) => Promise<void>;
+};
+
+function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCardProps) {
+  const [mode, setMode] = useState<"approve" | "reject" | null>(null);
+  const [xpAwarded, setXpAwarded] = useState("0");
+  const [rewardText, setRewardText] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  return (
+    <article className="quest-review-card">
+      <div className="quest-review-player">
+        <span className="quest-review-emblem" aria-hidden="true">✦</span>
+        <div><strong>{player.playerName}</strong><small>Solicitou a conclusão de “{questTitle}”</small></div>
+      </div>
+      {mode === null ? (
+        <div className="quest-review-actions">
+          <button className="primary-button compact-button" type="button" onClick={() => setMode("approve")} disabled={busy}>Confirmar conclusão</button>
+          <button className="secondary-button compact-button" type="button" onClick={() => setMode("reject")} disabled={busy}>Ainda não concluiu</button>
+        </div>
+      ) : mode === "approve" ? (
+        <form className="quest-review-form" onSubmit={(event) => {
+          event.preventDefault();
+          const xp = Number(xpAwarded);
+          if (!Number.isInteger(xp) || xp < 0 || xp > 1000000) return;
+          void onReview(player.playerId, { approved: true, feedback: "", rewardText: rewardText.trim(), xpAwarded: xp });
+        }}>
+          <p>Confirme a conclusão e registre o que o personagem recebeu. Deixe os campos vazios ou em zero caso não haja recompensa.</p>
+          <label>XP concedido
+            <input type="number" min={0} max={1000000} step={1} value={xpAwarded} onChange={(event) => setXpAwarded(event.target.value)} />
+          </label>
+          <label>Outras recompensas
+            <textarea value={rewardText} onChange={(event) => setRewardText(event.target.value)} maxLength={2000} rows={3} placeholder="Ex.: 50 PO, uma chave antiga e o mapa das catacumbas. Deixe em branco se não houver." />
+          </label>
+          <div className="quest-review-actions">
+            <button className="primary-button compact-button" type="submit" disabled={busy || !/^\d+$/.test(xpAwarded) || Number(xpAwarded) > 1000000}>Aprovar conclusão</button>
+            <button className="secondary-button compact-button" type="button" onClick={() => setMode(null)} disabled={busy}>Voltar</button>
+          </div>
+        </form>
+      ) : (
+        <form className="quest-review-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (!feedback.trim()) return;
+          void onReview(player.playerId, { approved: false, feedback: feedback.trim(), rewardText: "", xpAwarded: 0 });
+        }}>
+          <p>Explique o que ainda falta para o jogador poder tentar novamente.</p>
+          <label>Mensagem para o jogador
+            <textarea value={feedback} onChange={(event) => setFeedback(event.target.value)} maxLength={1000} rows={3} placeholder="Ex.: Ainda falta recuperar o artefato que está no salão inferior." required />
+          </label>
+          <div className="quest-review-actions">
+            <button className="primary-button compact-button" type="submit" disabled={busy || !feedback.trim()}>Enviar mensagem</button>
+            <button className="secondary-button compact-button" type="button" onClick={() => setMode(null)} disabled={busy}>Voltar</button>
+          </div>
+        </form>
+      )}
+    </article>
+  );
+}
+
 type MasterQuestCardProps = {
   quest: Quest;
   players: Player[];
@@ -148,9 +233,10 @@ type MasterQuestCardProps = {
   onAddObjective: (draft: Omit<ObjectiveDraft, "status">) => Promise<void>;
   onSaveObjective: (objectiveId: string, draft: ObjectiveDraft) => Promise<void>;
   onDeleteObjective: (objective: Objective) => void;
+  onReview: (playerId: string, draft: QuestReviewDraft) => Promise<void>;
 };
 
-function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjective, onSaveObjective, onDeleteObjective }: MasterQuestCardProps) {
+function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjective, onSaveObjective, onDeleteObjective, onReview }: MasterQuestCardProps) {
   const [title, setTitle] = useState(quest.title);
   const [description, setDescription] = useState(quest.description);
   const [status, setStatus] = useState<QuestStatus>(quest.status);
@@ -194,6 +280,7 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
 
   const completedCount = quest.objectives.filter((objective) => objective.status === "completed").length;
   const totalCount = quest.objectives.length;
+  const pendingReviews = quest.playerStates.filter((player) => player.status === "completion_requested");
 
   return (
     <article className="quest-master-card">
@@ -245,6 +332,29 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
         </div>
       </form>
 
+      {pendingReviews.length > 0 && (
+        <div className="quest-reviews-section">
+          <div className="quest-section-heading"><strong>Solicitações de conclusão</strong><span>{pendingReviews.length}</span></div>
+          {pendingReviews.map((player) => (
+            <QuestReviewCard key={player.playerId} questTitle={quest.title} player={player} busy={busy} onReview={onReview} />
+          ))}
+        </div>
+      )}
+
+      {quest.playerStates.length > 0 && (
+        <div className="quest-participants-section">
+          <div className="quest-section-heading"><strong>Participação dos jogadores</strong><span>{quest.playerStates.length}</span></div>
+          <div className="quest-participant-list">
+            {quest.playerStates.map((player) => (
+              <div className="quest-participant-row" key={player.playerId}>
+                <div><strong>{player.playerName}</strong>{player.status === "needs_work" && player.reviewMessage && <small>{player.reviewMessage}</small>}</div>
+                <span className={"quest-status-pill participation-" + player.status}>{participationLabels[player.status]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="quest-objectives-section">
         <div className="quest-section-heading"><strong>Objetivos</strong><span>{totalCount}</span></div>
         {quest.objectives.length === 0 ? (
@@ -294,9 +404,11 @@ type PlayerQuestCardProps = {
   playerId: string;
   busy: boolean;
   onProgressSave: (objectiveId: string, status: ObjectiveStatus) => Promise<void>;
+  onParticipation: (action: "abandon" | "request_completion") => Promise<void>;
 };
 
-function PlayerQuestCard({ quest, playerId, busy, onProgressSave }: PlayerQuestCardProps) {
+function PlayerQuestCard({ quest, playerId, busy, onProgressSave, onParticipation }: PlayerQuestCardProps) {
+  const participation = quest.playerState?.status ?? "active";
   const completed = quest.objectives.filter((objective) => objective.status === "completed").length;
   const total = quest.objectives.length;
   const percent = total === 0 ? 0 : Math.round(completed / total * 100);
@@ -320,7 +432,8 @@ function PlayerQuestCard({ quest, playerId, busy, onProgressSave }: PlayerQuestC
       ) : (
         <div className="quest-player-objectives">
           {quest.objectives.map((objective) => {
-            const canUpdate = quest.status === "active" && objective.assignedPlayerId === playerId;
+            const canUpdate = quest.status === "active" && participation === "active" &&
+              objective.assignedPlayerId === playerId;
             return (
               <ObjectiveCard
                 key={objective.id}
@@ -335,6 +448,47 @@ function PlayerQuestCard({ quest, playerId, busy, onProgressSave }: PlayerQuestC
               />
             );
           })}
+        </div>
+      )}
+
+      {participation === "completion_requested" && (
+        <div className="quest-participation-banner pending">
+          <strong>Pedido enviado ao Mestre</strong>
+          <p>Sua solicitação de conclusão está aguardando avaliação.</p>
+        </div>
+      )}
+      {participation === "needs_work" && (
+        <div className="quest-participation-banner needs-work">
+          <strong>O Mestre ainda não confirmou a conclusão</strong>
+          <p>{quest.playerState?.reviewMessage}</p>
+          <small>Você pode continuar a missão e enviar uma nova solicitação quando terminar o que falta.</small>
+        </div>
+      )}
+      {participation === "abandoned" && (
+        <div className="quest-participation-banner abandoned">
+          <strong>Você desistiu desta missão</strong>
+          <p>Ela continua no seu histórico, mas você não receberá novas atribuições ou atualizações de progresso.</p>
+        </div>
+      )}
+      {participation === "completed" && (
+        <div className="quest-participation-banner completed">
+          <strong>Missão concluída!</strong>
+          <p>Conclusão confirmada pelo Mestre.</p>
+          {quest.playerState?.xpAwarded ? <small>+{quest.playerState.xpAwarded.toLocaleString("pt-BR")} XP creditados na sua ficha.</small> : null}
+          {quest.playerState?.rewardText && <small>{quest.playerState.rewardText}</small>}
+        </div>
+      )}
+
+      {quest.status === "active" && (participation === "active" || participation === "needs_work") && (
+        <div className="quest-player-actions">
+          <button className="primary-button compact-button" type="button" onClick={() => void onParticipation("request_completion")} disabled={busy}>
+            {participation === "needs_work" ? "Solicitar conclusão novamente" : "Concluir missão"}
+          </button>
+          <button className="secondary-button compact-button" type="button" onClick={() => {
+            if (window.confirm("Desistir desta missão? Seu progresso será mantido no histórico, mas sua participação será encerrada.")) {
+              void onParticipation("abandon");
+            }
+          }} disabled={busy}>Desistir da missão</button>
         </div>
       )}
     </article>
@@ -456,6 +610,30 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
     }, "Objetivo excluído.");
   }
 
+  async function updateParticipation(questId: string, action: "abandon" | "request_completion") {
+    await perform(async () => {
+      await request("/api/campaigns/" + campaignId + "/quests/" + questId + "/participation", {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
+    }, action === "abandon" ? "Você desistiu da missão." : "Solicitação enviada ao Mestre.");
+  }
+
+  async function reviewCompletion(questId: string, playerId: string, draft: QuestReviewDraft) {
+    await perform(async () => {
+      await request("/api/campaigns/" + campaignId + "/quests/" + questId + "/players/" + playerId + "/review", {
+        method: "PATCH",
+        body: JSON.stringify(draft),
+      });
+    }, draft.approved ? "Conclusão aprovada e recompensas registradas." : "Mensagem enviada ao jogador.");
+  }
+
+  async function dismissCompletionNotice(questId: string) {
+    await perform(async () => {
+      await request("/api/campaigns/" + campaignId + "/quests/" + questId + "/notice-dismiss", { method: "POST" });
+    }, "Notificação dispensada.");
+  }
+
   function toggleNewPlayer(playerId: string) {
     setNewPlayerIds((current) => current.includes(playerId)
       ? current.filter((id) => id !== playerId)
@@ -541,6 +719,7 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
                   onAddObjective={(draft) => addObjective(quest.id, draft)}
                   onSaveObjective={(objectiveId, draft) => updateObjective(quest.id, objectiveId, draft)}
                   onDeleteObjective={(objective) => void deleteObjective(quest.id, objective)}
+                  onReview={(playerId, draft) => reviewCompletion(quest.id, playerId, draft)}
                 />
               ))}
             </div>
@@ -557,10 +736,36 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
               playerId={data.currentPlayerId ?? ""}
               busy={busy}
               onProgressSave={(objectiveId, status) => updateProgress(quest.id, objectiveId, status)}
+              onParticipation={(action) => updateParticipation(quest.id, action)}
             />
           ))}
         </div>
       )}
+
+      {!isMaster && (() => {
+        const completedQuest = data.quests.find((quest) => quest.playerState?.notificationPending);
+        if (!completedQuest?.playerState) return null;
+        return (
+          <div className="quest-reward-toast" role="dialog" aria-live="polite" aria-label="Recompensa da missão concluída">
+            <div className="quest-reward-sparkle" aria-hidden="true">✦</div>
+            <div className="quest-reward-content">
+              <span className="eyebrow">CONQUISTA DESBLOQUEADA</span>
+              <h3>Missão concluída!</h3>
+              <strong>{completedQuest.title}</strong>
+              {completedQuest.playerState.xpAwarded > 0 && (
+                <p className="quest-reward-xp">+{completedQuest.playerState.xpAwarded.toLocaleString("pt-BR")} XP</p>
+              )}
+              {completedQuest.playerState.rewardText ? (
+                <p>{completedQuest.playerState.rewardText}</p>
+              ) : completedQuest.playerState.xpAwarded === 0 ? (
+                <p>O Mestre confirmou sua conquista. Nenhuma recompensa adicional foi registrada desta vez.</p>
+              ) : null}
+              <small>Parabéns pela conquista. Que sua próxima jornada seja ainda maior!</small>
+              <button className="primary-button compact-button" type="button" onClick={() => void dismissCompletionNotice(completedQuest.id)} disabled={busy}>Continuar aventura</button>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }
