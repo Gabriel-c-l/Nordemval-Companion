@@ -23,6 +23,21 @@ activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt:
 type PublicParticipant = Omit<OnlineParticipant, "socketIds">;
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
 type CampaignNote = { campaignId: string; authorId: string; authorName: string; content: string; updatedAt: string };
+type CharacterEntryCategory = "passive" | "ability" | "spell" | "other";
+type CharacterEntry = { id: string; name: string; category: CharacterEntryCategory; source: string; notes: string };
+type CharacterSheetData = {
+  name: string;
+  species: string;
+  className: string;
+  subclass: string;
+  background: string;
+  level: number;
+  experience: number;
+  hitPoints: { current: number; maximum: number; temporary: number };
+  resource: { name: string; current: number; maximum: number };
+  abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
+  entries: CharacterEntry[];
+};
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ClientToServerEvents = {
   "activity:update": (activity: Activity) => void;
@@ -32,6 +47,7 @@ type ServerToClientEvents = {
 "presence:update": (participants: PublicParticipant[]) => void;
 "campaign:invitation": (invitation: Invitation) => void;
   "campaign:note:update": (note: CampaignNote) => void;
+  "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheetData; updatedAt: string }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
@@ -106,7 +122,15 @@ CREATE TABLE IF NOT EXISTS campaign_notes (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (campaign_id, author_user_id)
 );
+CREATE TABLE IF NOT EXISTS campaign_characters (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  data_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, player_user_id)
+);
 CREATE INDEX IF NOT EXISTS campaign_notes_campaign_id_idx ON campaign_notes(campaign_id);
+CREATE INDEX IF NOT EXISTS campaign_characters_campaign_id_idx ON campaign_characters(campaign_id);
 CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS campaign_members_user_id_idx ON campaign_members(user_id);
 CREATE INDEX IF NOT EXISTS campaign_invitations_user_id_idx ON campaign_invitations(invited_user_id, status);
@@ -398,6 +422,80 @@ function campaignNoteFromRow(row: {
   };
 }
 
+
+function normalizeCharacterSheet(value: unknown): CharacterSheetData | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const text = (input: unknown, max: number): string =>
+    typeof input === "string" ? input.trim().slice(0, max) : "";
+  const numeric = (input: unknown, fallback: number, min: number, max: number): number => {
+    if (typeof input !== "number" || !Number.isFinite(input)) return fallback;
+    return Math.min(max, Math.max(min, Math.trunc(input)));
+  };
+  const hitPoints = raw.hitPoints && typeof raw.hitPoints === "object"
+    ? raw.hitPoints as Record<string, unknown> : {};
+  const resource = raw.resource && typeof raw.resource === "object"
+    ? raw.resource as Record<string, unknown> : {};
+  const abilities = raw.abilities && typeof raw.abilities === "object"
+    ? raw.abilities as Record<string, unknown> : {};
+  const categories: CharacterEntryCategory[] = ["passive", "ability", "spell", "other"];
+  const entries = Array.isArray(raw.entries)
+    ? raw.entries.slice(0, 100).flatMap((entry): CharacterEntry[] => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const item = entry as Record<string, unknown>;
+        const name = text(item.name, 100);
+        if (!name) return [];
+        const category = categories.includes(item.category as CharacterEntryCategory)
+          ? item.category as CharacterEntryCategory : "other";
+        return [{
+          id: text(item.id, 80) || randomUUID(),
+          name,
+          category,
+          source: text(item.source, 120),
+          notes: text(item.notes, 1000),
+        }];
+      })
+    : [];
+
+  return {
+    name: text(raw.name, 60),
+    species: text(raw.species, 80),
+    className: text(raw.className, 80),
+    subclass: text(raw.subclass, 80),
+    background: text(raw.background, 100),
+    level: numeric(raw.level, 1, 1, 20),
+    experience: numeric(raw.experience, 0, 0, 99999999),
+    hitPoints: {
+      current: numeric(hitPoints.current, 0, 0, 9999),
+      maximum: numeric(hitPoints.maximum, 1, 1, 9999),
+      temporary: numeric(hitPoints.temporary, 0, 0, 9999),
+    },
+    resource: {
+      name: text(resource.name, 40),
+      current: numeric(resource.current, 0, 0, 9999),
+      maximum: numeric(resource.maximum, 0, 0, 9999),
+    },
+    abilities: {
+      strength: numeric(abilities.strength, 10, 0, 99),
+      dexterity: numeric(abilities.dexterity, 10, 0, 99),
+      constitution: numeric(abilities.constitution, 10, 0, 99),
+      intelligence: numeric(abilities.intelligence, 10, 0, 99),
+      wisdom: numeric(abilities.wisdom, 10, 0, 99),
+      charisma: numeric(abilities.charisma, 10, 0, 99),
+    },
+    entries,
+  };
+}
+
+function parseCharacterSheet(value: string | null | undefined): CharacterSheetData | null {
+  if (!value) return null;
+  try {
+    return normalizeCharacterSheet(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
 function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | null {
   const campaign = database.prepare(
     "SELECT id, name, owner_user_id, folder_name, storage_path, notes_last_saved_at, notes_dirty FROM campaigns WHERE id = ?",
@@ -568,6 +666,108 @@ clearAuthCookie(response);
 response.json({ ok: true });
 });
 
+
+
+app.get("/api/campaigns/:campaignId/characters", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  const isMasterOwner = account.role === "master" && campaign.owner_user_id === account.id;
+  if (account.role === "master" && !isMasterOwner) {
+    response.status(403).json({ error: "Você não administra esta campanha." });
+    return;
+  }
+  if (account.role === "player") {
+    const membership = database.prepare(
+      "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+    ).get(campaign.id, account.id);
+    if (!membership) {
+      response.status(403).json({ error: "Você não participa desta campanha." });
+      return;
+    }
+  }
+
+  if (isMasterOwner) {
+    const rows = database.prepare(
+      "SELECT u.id AS player_id, u.display_name AS player_name, c.data_json, c.updated_at " +
+      "FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
+      "LEFT JOIN campaign_characters c ON c.campaign_id = m.campaign_id AND c.player_user_id = m.user_id " +
+      "WHERE m.campaign_id = ? AND u.role = 'player' ORDER BY u.display_name COLLATE NOCASE",
+    ).all(campaign.id) as Array<{
+      player_id: string;
+      player_name: string;
+      data_json: string | null;
+      updated_at: string | null;
+    }>;
+    response.json({
+      characters: rows.map((row) => ({
+        playerId: row.player_id,
+        playerName: row.player_name,
+        character: parseCharacterSheet(row.data_json),
+        updatedAt: row.updated_at,
+      })),
+    });
+    return;
+  }
+
+  const row = database.prepare(
+    "SELECT data_json, updated_at FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+  ).get(campaign.id, account.id) as { data_json: string; updated_at: string } | undefined;
+  response.json({
+    character: row ? parseCharacterSheet(row.data_json) : null,
+    updatedAt: row?.updated_at ?? null,
+  });
+});
+
+app.put("/api/campaigns/:campaignId/character", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "player") {
+    response.status(403).json({ error: "Somente jogadores podem editar a própria ficha." });
+    return;
+  }
+
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  if (!membership) {
+    response.status(403).json({ error: "Você não participa desta campanha." });
+    return;
+  }
+
+  const character = normalizeCharacterSheet(request.body);
+  if (!character) {
+    response.status(400).json({ error: "Os dados da ficha são inválidos." });
+    return;
+  }
+
+  const updatedAt = new Date().toISOString();
+  database.prepare(
+    "INSERT INTO campaign_characters (campaign_id, player_user_id, data_json, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(campaign_id, player_user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at",
+  ).run(campaign.id, account.id, JSON.stringify(character), updatedAt);
+
+  io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", {
+    campaignId: campaign.id,
+    playerId: account.id,
+    playerName: account.name,
+    character,
+    updatedAt,
+  });
+  response.json({ character, updatedAt, message: "Ficha salva." });
+});
 
 app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => {
   const account = getAccount(request);
