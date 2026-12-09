@@ -125,6 +125,9 @@ if (!campaignColumns.some((column) => column.name === "notes_autosave_minutes"))
 if (!campaignColumns.some((column) => column.name === "notes_last_saved_at")) {
   database.exec("ALTER TABLE campaigns ADD COLUMN notes_last_saved_at TEXT");
 }
+if (!campaignColumns.some((column) => column.name === "notes_dirty")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN notes_dirty INTEGER NOT NULL DEFAULT 0");
+}
 
 const AUTH_COOKIE_NAME = "nordemval_session";
 const AUTH_SESSION_DAYS = 30;
@@ -397,7 +400,7 @@ function campaignNoteFromRow(row: {
 
 function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | null {
   const campaign = database.prepare(
-    "SELECT id, name, owner_user_id, folder_name, storage_path, notes_last_saved_at FROM campaigns WHERE id = ?",
+    "SELECT id, name, owner_user_id, folder_name, storage_path, notes_last_saved_at, notes_dirty FROM campaigns WHERE id = ?",
   ).get(campaignId) as {
     id: string;
     name: string;
@@ -405,6 +408,7 @@ function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | n
     folder_name: string;
     storage_path: string | null;
     notes_last_saved_at: string | null;
+    notes_dirty: number;
   } | undefined;
   if (!campaign) return null;
 
@@ -422,7 +426,7 @@ function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | n
     (latest, note) => note.updated_at > latest ? note.updated_at : latest,
     "",
   );
-  if (!force && (!latestNoteAt || (campaign.notes_last_saved_at && latestNoteAt <= campaign.notes_last_saved_at))) {
+  if (!force && campaign.notes_dirty === 0) {
     return null;
   }
 
@@ -441,7 +445,7 @@ function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | n
   writeFileSync(join(documentsPath, "notes.md"), document, "utf8");
 
   const savedAt = new Date().toISOString();
-  database.prepare("UPDATE campaigns SET notes_last_saved_at = ? WHERE id = ?").run(savedAt, campaignId);
+  database.prepare("UPDATE campaigns SET notes_last_saved_at = ?, notes_dirty = 0 WHERE id = ?").run(savedAt, campaignId);
   io.to("account:" + campaign.owner_user_id).emit("campaign:notes:saved", { campaignId, savedAt });
   return savedAt;
 }
@@ -998,6 +1002,7 @@ socket.on("campaign:note:update", (payload) => {
     "INSERT INTO campaign_notes (campaign_id, author_user_id, content, updated_at) VALUES (?, ?, ?, ?) " +
     "ON CONFLICT(campaign_id, author_user_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
   ).run(campaign.id, account.id, payload.content, updatedAt);
+  database.prepare("UPDATE campaigns SET notes_dirty = 1 WHERE id = ?").run(campaign.id);
 
   const note: CampaignNote = {
     campaignId: campaign.id,
