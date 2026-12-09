@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer } from "node:http";
@@ -22,11 +22,18 @@ activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt:
 };
 type PublicParticipant = Omit<OnlineParticipant, "socketIds">;
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
+type CampaignNote = { authorId: string; authorName: string; content: string; updatedAt: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
-type ClientToServerEvents = { "activity:update": (activity: Activity) => void };
+type ClientToServerEvents = {
+  "activity:update": (activity: Activity) => void;
+  "campaign:note:update": (payload: { campaignId: string; content: string }) => void;
+};
 type ServerToClientEvents = {
 "presence:update": (participants: PublicParticipant[]) => void;
 "campaign:invitation": (invitation: Invitation) => void;
+  "campaign:note:update": (note: CampaignNote) => void;
+  "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
+  "campaign:deleted": (campaignId: string) => void;
 };
 type InterServerEvents = Record<string, never>;
 type SocketData = { account: Account };
@@ -111,6 +118,7 @@ const RECONNECT_GRACE_PERIOD_MS = 2 * 60 * 1000;
 const onlineParticipants = new Map<string, OnlineParticipant>();
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const participantIdBySocketId = new Map<string, string>();
+const campaignAutosaveTimers = new Map<string, ReturnType<typeof setInterval>>();
 
 app.use(express.json({ limit: "1mb" }));
 
