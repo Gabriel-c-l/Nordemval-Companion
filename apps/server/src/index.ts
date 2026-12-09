@@ -707,6 +707,7 @@ app.get("/api/campaigns/:campaignId/characters", requireAuth, (request, response
     }>;
     response.json({
       characters: rows.map((row) => ({
+        campaignId: campaign.id,
         playerId: row.player_id,
         playerName: row.player_name,
         character: parseCharacterSheet(row.data_json),
