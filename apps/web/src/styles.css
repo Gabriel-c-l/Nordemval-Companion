@@ -304,3 +304,7 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
   .economy-wallet strong { font-size: 20px; }
   .economy-history-row { align-items: flex-start; }
 }
+
+.economy-mini-item { display: inline-flex; align-items: center; gap: 6px; }
+.economy-mini-item button { display: inline-grid; width: 18px; height: 18px; place-items: center; padding: 0; border: 0; color: #91483f; background: #f5e4e1; font-size: 13px; line-height: 1; cursor: pointer; }
+.economy-mini-item button:disabled { opacity: .4; cursor: not-allowed; }
