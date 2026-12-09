@@ -16,6 +16,8 @@ type Participant = Account & {
   status: PresenceStatus;
   connectedAt: string;
   lastActivityAt: string;
+  campaignIds: string[];
+  pendingCampaignIds: string[];
 };
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
@@ -191,7 +193,7 @@ export default function App() {
   async function createCampaign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setOperationMessage("");
+    setOperationMessage("Escolha a pasta de destino na janela do Windows.");
     try {
       const response = await apiRequest<{ campaign: Campaign }>("/api/campaigns", {
         method: "POST",
@@ -199,7 +201,7 @@ export default function App() {
       });
       setCampaigns((current) => [response.campaign, ...current]);
       setCampaignName("");
-      setOperationMessage("Campanha criada e salva no computador anfitrião.");
+      setOperationMessage("Campanha criada na pasta escolhida.");
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível criar a campanha.");
     } finally {
@@ -402,7 +404,9 @@ export default function App() {
                     <span className="avatar">{player.name.slice(0, 1).toUpperCase()}</span>
                     <div className="record-info">
                       <strong>{player.name}</strong>
-                      <span>{player.characterName || "Personagem não definido"} · {player.status === "online" ? "Online" : "Reconectando…"}</span>
+                      <span>
+                        {player.characterName || "Personagem não definido"} · {player.status === "online" ? "Online" : "Reconectando…"}
+                      </span>
                     </div>
                     <div className="invite-control">
                       <select
@@ -413,7 +417,21 @@ export default function App() {
                       >
                         {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}
                       </select>
-                      <button className="secondary-button" type="button" onClick={() => invitePlayer(player)} disabled={campaigns.length === 0 || player.status !== "online"}>Convidar</button>
+                      {(() => {
+                        const selectedCampaignId = selectedCampaignByPlayer[player.id] || campaigns[0]?.id || "";
+                        const isMember = player.campaignIds.includes(selectedCampaignId);
+                        const hasPendingInvite = player.pendingCampaignIds.includes(selectedCampaignId);
+                        return (
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => invitePlayer(player)}
+                            disabled={campaigns.length === 0 || player.status !== "online" || isMember || hasPendingInvite}
+                          >
+                            {isMember ? "Já participa" : hasPendingInvite ? "Convite pendente" : "Convidar"}
+                          </button>
+                        );
+                      })()}
                     </div>
                   </li>
                 ))}
