@@ -20,7 +20,7 @@ type Participant = Account & {
   pendingCampaignIds: string[];
 };
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
-type CampaignNote = { authorId: string; authorName: string; content: string; updatedAt: string };
+type CampaignNote = { campaignId: string; authorId: string; authorName: string; content: string; updatedAt: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
@@ -92,7 +92,7 @@ export default function App() {
   const [notesReady, setNotesReady] = useState(false);
   const [noteDraftDirty, setNoteDraftDirty] = useState(false);
   const [autosaveIntervalMinutes, setAutosaveIntervalMinutes] = useState<5 | 10 | 20>(10);
-  const [notesLastSavedAt, setNotesLastSavedAt] = useState<string | null>(null);
+  const [notesLastSavedAtByCampaign, setNotesLastSavedAtByCampaign] = useState<Record<string, string | null>>({});
   const [notesBusy, setNotesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -131,15 +131,16 @@ export default function App() {
     });
     socket.on("campaign:note:update", (note: CampaignNote) => {
       setCampaignNotes((current) => [
-        ...current.filter((item) => item.authorId !== note.authorId),
+        ...current.filter((item) => item.authorId !== note.authorId || item.campaignId !== note.campaignId),
         note,
       ].sort((a, b) => a.authorName.localeCompare(b.authorName, "pt-BR")));
     });
-    socket.on("campaign:notes:saved", ({ savedAt }: { campaignId: string; savedAt: string }) => {
-      setNotesLastSavedAt(savedAt);
+    socket.on("campaign:notes:saved", ({ campaignId, savedAt }: { campaignId: string; savedAt: string }) => {
+      setNotesLastSavedAtByCampaign((current) => ({ ...current, [campaignId]: savedAt }));
     });
     socket.on("campaign:deleted", (campaignId: string) => {
       setCampaigns((current) => current.filter((item) => item.id !== campaignId));
+      setCampaignNotes((current) => current.filter((note) => note.campaignId !== campaignId));
       setInvitations((current) => current.filter((item) => item.campaignId !== campaignId));
       setSelectedCampaignId((current) => {
         if (current === campaignId) {
@@ -192,7 +193,6 @@ export default function App() {
       setNoteDraft("");
       setNotesReady(false);
       setNoteDraftDirty(false);
-      setNotesLastSavedAt(null);
       return;
     }
 
@@ -211,7 +211,7 @@ export default function App() {
         if (response.autosaveIntervalMinutes !== null) {
           setAutosaveIntervalMinutes(response.autosaveIntervalMinutes);
         }
-        setNotesLastSavedAt(response.lastSavedAt);
+        setNotesLastSavedAtByCampaign((current) => ({ ...current, [selectedCampaignId]: response.lastSavedAt }));
         setNotesReady(true);
       })
       .catch((error: unknown) => {
@@ -309,6 +309,7 @@ export default function App() {
     try {
       await apiRequest<{ ok: true }>("/api/campaigns/" + campaign.id, { method: "DELETE" });
       setCampaigns((current) => current.filter((item) => item.id !== campaign.id));
+      setCampaignNotes((current) => current.filter((note) => note.campaignId !== campaign.id));
       if (selectedCampaignId === campaign.id) setSelectedCampaignId(null);
       setOperationMessage("Campanha e pasta excluídas com sucesso.");
     } catch (error) {
@@ -326,7 +327,7 @@ export default function App() {
         "/api/campaigns/" + selectedCampaignId + "/notes/save",
         { method: "POST" },
       );
-      setNotesLastSavedAt(response.savedAt);
+      setNotesLastSavedAtByCampaign((current) => ({ ...current, [selectedCampaignId]: response.savedAt }));
       setOperationMessage(response.message);
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível salvar as anotações.");
@@ -464,6 +465,7 @@ export default function App() {
 
   const onlinePlayers = participants.filter((participant) => participant.role === "player");
   const isMaster = account.role === "master";
+  const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
 
   return (
     <main className="dev-shell">
@@ -696,17 +698,17 @@ export default function App() {
                 </button>
               </div>
               <p className="notes-save-status">
-                {notesLastSavedAt ? "Último salvamento: " + formatDate(notesLastSavedAt) : "As anotações ainda não foram salvas em arquivo."}
+                {notesLastSavedAtByCampaign[selectedCampaignId] ? "Último salvamento: " + formatDate(notesLastSavedAtByCampaign[selectedCampaignId] as string) : "As anotações ainda não foram salvas em arquivo."}
                 {" · "}O salvamento automático atualiza o mesmo arquivo notes.md.
               </p>
-              {campaignNotes.length === 0 ? (
+              {selectedCampaignNotes.length === 0 ? (
                 <div className="empty-state compact-empty">
                   <strong>Nenhuma anotação recebida</strong>
                   <p>Quando os jogadores escreverem nesta campanha, as anotações aparecerão aqui em tempo real.</p>
                 </div>
               ) : (
                 <div className="campaign-notes-list">
-                  {campaignNotes.map((note) => {
+                  {selectedCampaignNotes.map((note) => {
                     const online = participants.some((participant) =>
                       participant.id === note.authorId && participant.status === "online" &&
                       participant.campaignIds.includes(selectedCampaignId),
