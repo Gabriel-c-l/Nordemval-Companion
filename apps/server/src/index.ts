@@ -349,7 +349,7 @@ response.json({ account: getAccount(request) });
 
 app.post("/api/auth/logout", requireAuth, (request, response) => {
 const account = getAccount(request);
-if (request.authTokenHash) database.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(request.authTokenHash);
+database.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(account.id);
 removeOnlineParticipant(account.id);
 io.in("account:" + account.id).disconnectSockets(true);
 clearAuthCookie(response);
