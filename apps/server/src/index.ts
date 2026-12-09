@@ -361,6 +361,104 @@ function campaignToApi(row: { id: string; name: string; created_at: string; owne
 return { id: row.id, name: row.name, createdAt: row.created_at, ownerName: row.owner_name };
 }
 
+function getCampaignFolderPath(campaign: {
+  id: string;
+  folder_name: string;
+  storage_path: string | null;
+}): string {
+  const folderPath = campaign.storage_path
+    ? resolve(campaign.storage_path)
+    : resolve(dataDirectory, "campaigns", campaign.id);
+
+  if (campaign.storage_path && basename(folderPath) !== campaign.folder_name) {
+    throw new Error("O caminho armazenado da campanha não corresponde à pasta registrada.");
+  }
+  if (folderPath === resolve(dirname(folderPath)) || folderPath === resolve(dataDirectory)) {
+    throw new Error("O caminho da campanha não é seguro para esta operação.");
+  }
+  return folderPath;
+}
+
+function campaignNoteFromRow(row: {
+  author_user_id: string;
+  display_name: string;
+  content: string;
+  updated_at: string;
+}): CampaignNote {
+  return {
+    authorId: row.author_user_id,
+    authorName: row.display_name,
+    content: row.content,
+    updatedAt: row.updated_at,
+  };
+}
+
+function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | null {
+  const campaign = database.prepare(
+    "SELECT id, name, owner_user_id, folder_name, storage_path, notes_last_saved_at FROM campaigns WHERE id = ?",
+  ).get(campaignId) as {
+    id: string;
+    name: string;
+    owner_user_id: string;
+    folder_name: string;
+    storage_path: string | null;
+    notes_last_saved_at: string | null;
+  } | undefined;
+  if (!campaign) return null;
+
+  const notes = database.prepare(
+    "SELECT n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+    "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
+  ).all(campaignId) as Array<{
+    author_user_id: string;
+    display_name: string;
+    content: string;
+    updated_at: string;
+  }>;
+
+  const latestNoteAt = notes.reduce(
+    (latest, note) => note.updated_at > latest ? note.updated_at : latest,
+    "",
+  );
+  if (!force && (!latestNoteAt || (campaign.notes_last_saved_at && latestNoteAt <= campaign.notes_last_saved_at))) {
+    return null;
+  }
+
+  const folderPath = getCampaignFolderPath(campaign);
+  const documentsPath = join(folderPath, "documents");
+  mkdirSync(documentsPath, { recursive: true });
+
+  const sections = notes
+    .filter((note) => note.content.trim().length > 0)
+    .map((note) => {
+      const authorName = note.display_name.replace(/[\r\n]+/g, " ");
+      return "## " + authorName + "\n\n" + note.content.trim() + "\n";
+    });
+  const document = "# Anotações — " + campaign.name.replace(/[\r\n]+/g, " ") +
+    "\n\n" + (sections.length > 0 ? sections.join("\n") : "_Nenhuma anotação registrada._") + "\n";
+  writeFileSync(join(documentsPath, "notes.md"), document, "utf8");
+
+  const savedAt = new Date().toISOString();
+  database.prepare("UPDATE campaigns SET notes_last_saved_at = ? WHERE id = ?").run(savedAt, campaignId);
+  io.to("account:" + campaign.owner_user_id).emit("campaign:notes:saved", { campaignId, savedAt });
+  return savedAt;
+}
+
+function startCampaignAutosave(campaignId: string, intervalMinutes: number): void {
+  const previous = campaignAutosaveTimers.get(campaignId);
+  if (previous) clearInterval(previous);
+  const timer = setInterval(() => {
+    try {
+      saveCampaignNotesToDisk(campaignId, false);
+    } catch (error) {
+      console.error("Falha no autosave da campanha " + campaignId + ":", error);
+    }
+  }, intervalMinutes * 60 * 1000);
+  timer.unref();
+  campaignAutosaveTimers.set(campaignId, timer);
+}
+
+
 app.get("/api/health", (_request, response) => {
 response.json({ status: "ok", service: "nordemval-local-server", timestamp: new Date().toISOString() });
 });
