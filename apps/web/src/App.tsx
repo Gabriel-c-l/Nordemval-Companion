@@ -90,6 +90,7 @@ export default function App() {
   const [campaignNotes, setCampaignNotes] = useState<CampaignNote[]>([]);
   const [noteDraft, setNoteDraft] = useState("");
   const [notesReady, setNotesReady] = useState(false);
+  const [noteDraftDirty, setNoteDraftDirty] = useState(false);
   const [autosaveIntervalMinutes, setAutosaveIntervalMinutes] = useState<5 | 10 | 20>(10);
   const [notesLastSavedAt, setNotesLastSavedAt] = useState<string | null>(null);
   const [notesBusy, setNotesBusy] = useState(false);
@@ -139,11 +140,13 @@ export default function App() {
     });
     socket.on("campaign:deleted", (campaignId: string) => {
       setCampaigns((current) => current.filter((item) => item.id !== campaignId));
+      setInvitations((current) => current.filter((item) => item.campaignId !== campaignId));
       setSelectedCampaignId((current) => {
         if (current === campaignId) {
           setCampaignNotes([]);
           setNoteDraft("");
           setNotesReady(false);
+          setNoteDraftDirty(false);
           return null;
         }
         return current;
@@ -188,6 +191,7 @@ export default function App() {
       setCampaignNotes([]);
       setNoteDraft("");
       setNotesReady(false);
+      setNoteDraftDirty(false);
       setNotesLastSavedAt(null);
       return;
     }
@@ -203,6 +207,7 @@ export default function App() {
         if (cancelled) return;
         setCampaignNotes(response.notes);
         setNoteDraft(response.notes.find((note) => note.authorId === account.id)?.content ?? "");
+        setNoteDraftDirty(false);
         if (response.autosaveIntervalMinutes !== null) {
           setAutosaveIntervalMinutes(response.autosaveIntervalMinutes);
         }
@@ -220,13 +225,14 @@ export default function App() {
   }, [account?.id, selectedCampaignId]);
 
   useEffect(() => {
-    if (!account || account.role !== "player" || !selectedCampaignId || !notesReady) return;
+    if (!account || account.role !== "player" || !selectedCampaignId || !notesReady || !noteDraftDirty) return;
     const campaignId = selectedCampaignId;
     const timeout = window.setTimeout(() => {
       socket.emit("campaign:note:update", { campaignId, content: noteDraft });
+      setNoteDraftDirty(false);
     }, 250);
     return () => window.clearTimeout(timeout);
-  }, [account?.id, account?.role, selectedCampaignId, noteDraft, notesReady, socket]);
+  }, [account?.id, account?.role, selectedCampaignId, noteDraft, notesReady, noteDraftDirty, socket]);
 
   async function submitAuthentication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -728,8 +734,11 @@ export default function App() {
                 id="player-campaign-note"
                 className="campaign-note-text player-note-text"
                 value={noteDraft}
-                onChange={(event) => setNoteDraft(event.target.value)}
-                onBlur={() => socket.emit("campaign:note:update", { campaignId: selectedCampaignId, content: noteDraft })}
+                onChange={(event) => { setNoteDraft(event.target.value); setNoteDraftDirty(true); }}
+                onBlur={() => {
+                  if (noteDraftDirty) socket.emit("campaign:note:update", { campaignId: selectedCampaignId, content: noteDraft });
+                  setNoteDraftDirty(false);
+                }}
                 placeholder="Escreva aqui uma observação, pista, resumo ou qualquer anotação da sessão…"
                 maxLength={100000}
                 rows={10}
