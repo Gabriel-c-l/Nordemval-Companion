@@ -117,7 +117,7 @@ function NumericInput({ label, value, min = 0, max = 99999999, className = "", d
 
   return (
     <label className={className}>
-      {label}
+      <span>{label}</span>
       <input
         type="text"
         inputMode="numeric"
