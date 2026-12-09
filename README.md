@@ -61,7 +61,7 @@ The host computer must remain powered on while the group uses the platform. Inte
       design/
       development/
 
-Local data is stored under data/ at the repository root. Each campaign receives a folder under data/campaigns/. This folder is ignored by Git and should be included in host-computer backups.
+The local database is stored at data/nordemval.sqlite under the repository root. Campaign folders live in the locations selected by the Master and should be included in host-computer backups.
 
 ## Development Status
 
