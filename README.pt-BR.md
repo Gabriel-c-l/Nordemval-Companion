@@ -17,7 +17,7 @@ O computador que hospeda a aplicação precisa permanecer ligado enquanto o grup
 - A primeira conta criada no servidor é a conta Mestre.
 - Os cadastros seguintes são contas de jogadores.
 - Cada conta usa nome, senha e, para jogadores, nome do personagem. Não é necessário e-mail.
-- O Mestre cria campanhas persistidas em pastas próprias no computador anfitrião.
+- Ao criar uma campanha, o Mestre escolhe a pasta de destino em uma janela do Windows; o Nordemval cria uma pasta própria para ela.
 - Jogadores online na rede local podem receber convites do Mestre e precisam aceitá-los.
 - Contas, sessões, campanhas, membros e convites são armazenados em SQLite na pasta local data/.
 
@@ -61,7 +61,7 @@ O computador que hospeda a aplicação precisa permanecer ligado enquanto o grup
       design/
       development/
 
-Os dados locais ficam em data/ na raiz do repositório. Cada campanha recebe uma pasta em data/campaigns/. Essa pasta é ignorada pelo Git e deve ser incluída nos backups do computador anfitrião.
+O banco de dados local fica em data/nordemval.sqlite na raiz do repositório. As pastas das campanhas ficam nos locais escolhidos pelo Mestre e devem ser incluídas nos backups do computador anfitrião.
 
 ## Status do Desenvolvimento
 

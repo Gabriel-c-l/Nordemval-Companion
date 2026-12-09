@@ -6,6 +6,7 @@
 
 - Node.js 22.12 or newer.
 - npm 10 or newer.
+- Windows on the host computer for the native folder picker in this version.
 - Devices connected to the same Wi-Fi or wired LAN.
 
 ## Install and start
@@ -31,21 +32,22 @@ No email is required. Account names are unique within that local server.
 
 ## Create a campaign and invite players
 
-1. Create a campaign from the Master panel.
-2. The server creates a dedicated folder at data/campaigns/<campaign-id>.
-3. Initial subfolders are assets, documents, exports, and backups.
-4. Online players appear in the Master's list.
-5. Select a campaign and send an invitation.
-6. The player accepts or declines from their panel. Accepted campaigns appear in their campaign list.
+1. Enter a campaign name in the Master panel and click Create.
+2. The server opens the native Windows folder picker on the host computer.
+3. Choose the parent folder where the campaign should be stored. Nordemval creates a uniquely named campaign folder inside it.
+4. Each campaign folder contains assets, documents, exports, and backups subfolders plus campaign.json.
+5. Cancelling the folder picker cancels campaign creation.
+6. Online players appear in the Master's list.
+7. Select a campaign and send the invitation. Players who already joined or have a pending invitation are shown with the invite button disabled.
+8. The player accepts or declines from their panel. Accepted campaigns appear in their campaign list.
 
 ## Local storage
 
-By default, data is stored in the repository root's data/ folder:
+By default, account and campaign metadata are stored in data/nordemval.sqlite at the repository root. Each campaign's files live in the folder selected by the Master. The selected path is stored in the local database.
 
-- data/nordemval.sqlite: accounts, login sessions, campaigns, memberships, and invitations.
-- data/campaigns/<campaign-id>/: each campaign's files and data.
+The data/ folder is ignored by Git. Back up the database and every campaign folder to preserve accounts and campaigns. Set NORDEMVAL_DATA_DIR to use a different database directory.
 
-The data/ folder is ignored by Git. Back it up to preserve accounts and campaigns. Set NORDEMVAL_DATA_DIR to use a different location.
+Campaigns created by earlier versions may remain under data/campaigns/<campaign-id>; new campaigns use the folder selected in the native picker.
 
 ## Limitations and security
 
@@ -53,6 +55,7 @@ The data/ folder is ignored by Git. Back it up to preserve accounts and campaign
 - All participants must be able to reach the host over the local network.
 - The first prototype supports one Master account per server; subsequent registrations are player accounts.
 - Passwords are scrypt-derived and never stored in plaintext. Browser authentication uses HttpOnly cookies.
+- The native folder picker is implemented for Windows in this version. Other host operating systems need their own native picker before use.
 - The development LAN server uses HTTP; do not use untrusted or public networks for sensitive data. HTTPS is required before exposing the service beyond a trusted network.
 - Real-time presence is held in memory. After a connection drops, a participant stays in reconnecting state for up to two minutes and returns automatically when the browser reconnects.
 - The server cannot prevent the phone OS from suspending a connection during standby; it restores the session when the browser resumes.

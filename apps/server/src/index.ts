@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,6 +18,7 @@ password_hash?: string; password_salt?: string;
 };
 type OnlineParticipant = Account & {
 activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt: string; socketIds: Set<string>;
+  campaignIds: string[]; pendingCampaignIds: string[];
 };
 type PublicParticipant = Omit<OnlineParticipant, "socketIds">;
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
@@ -45,9 +47,7 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEve
 
 const projectRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const dataDirectory = resolve(process.env.NORDEMVAL_DATA_DIR ?? join(projectRoot, "data"));
-const campaignDirectory = join(dataDirectory, "campaigns");
 mkdirSync(dataDirectory, { recursive: true });
-mkdirSync(campaignDirectory, { recursive: true });
 
 const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
 database.exec("PRAGMA foreign_keys = ON;");
@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
   name TEXT NOT NULL,
   owner_user_id TEXT NOT NULL REFERENCES users(id),
   folder_name TEXT NOT NULL UNIQUE,
+  storage_path TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS campaign_members (
@@ -98,6 +99,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_master_account_idx ON users(role) WHERE ro
 `.replace(/^ /gm, ""));
 
 database.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(new Date().toISOString());
+
+const campaignColumns = database.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string }>;
+if (!campaignColumns.some((column) => column.name === "storage_path")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN storage_path TEXT");
+}
 
 const AUTH_COOKIE_NAME = "nordemval_session";
 const AUTH_SESSION_DAYS = 30;
@@ -229,20 +235,104 @@ onlineParticipants.delete(accountId);
 broadcastPresence();
 }
 
-function createCampaignFolder(campaign: { id: string; name: string; owner: Account; createdAt: string }): void {
-const folderPath = join(campaignDirectory, campaign.id);
-mkdirSync(folderPath, { recursive: true });
-for (const child of ["assets", "documents", "exports", "backups"]) {
-  mkdirSync(join(folderPath, child), { recursive: true });
+function safeCampaignFolderName(name: string, id: string): string {
+const slug = name
+  .normalize("NFKD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .toLocaleLowerCase("en")
+  .replace(/[^a-z0-9]+/g, "-")
+  .replace(/^-+|-+$/g, "")
+  .slice(0, 48);
+return (slug || "campaign") + "-" + id.slice(0, 8);
 }
-writeFileSync(join(folderPath, "campaign.json"), JSON.stringify({
-  schemaVersion: 1,
-  id: campaign.id,
-  name: campaign.name,
-  ownerId: campaign.owner.id,
-  ownerName: campaign.owner.name,
-  createdAt: campaign.createdAt,
-}, null, 2) + String.fromCharCode(10), "utf8");
+
+function chooseCampaignParentDirectory(): Promise<string | null> {
+if (process.platform !== "win32") {
+  return Promise.reject(new Error("A seleção de pasta nativa está disponível no Windows nesta versão."));
+}
+
+const script = [
+  "$ErrorActionPreference = 'Stop'",
+  "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding",
+  "Add-Type -AssemblyName System.Windows.Forms",
+  "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
+  "$dialog.Description = 'Escolha a pasta onde a campanha será salva'",
+  "$dialog.ShowNewFolderButton = $true",
+  "$dialog.SelectedPath = [Environment]::GetFolderPath('MyDocuments')",
+  "try {",
+  "  if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {",
+  "    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath))",
+  "    [Console]::WriteLine('NORDEMVAL_FOLDER=' + $encoded)",
+  "  } else { [Console]::WriteLine('NORDEMVAL_CANCELLED') }",
+  "} finally { $dialog.Dispose() }"
+].join("\n");
+
+return new Promise((resolvePath, reject) => {
+  const powershellPath = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const child = spawn(powershellPath, ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script], {
+    windowsHide: false,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => { stdout += chunk; });
+  child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+  child.on("error", (error) => reject(new Error("Não foi possível abrir o seletor de pastas do Windows: " + error.message)));
+  child.on("close", (code) => {
+    const marker = stdout.split(/\r?\n/).find((line) => line.startsWith("NORDEMVAL_FOLDER="));
+    if (marker) {
+      try {
+        resolvePath(Buffer.from(marker.slice("NORDEMVAL_FOLDER=".length), "base64").toString("utf8"));
+      } catch {
+        reject(new Error("O Windows retornou um caminho de pasta inválido."));
+      }
+      return;
+    }
+    if (stdout.includes("NORDEMVAL_CANCELLED")) {
+      resolvePath(null);
+      return;
+    }
+    reject(new Error(stderr.trim() || "O seletor de pastas do Windows foi encerrado sem retornar uma pasta (código " + code + ")."));
+  });
+});
+}
+
+function createCampaignFolder(
+  parentDirectory: string,
+  campaign: { id: string; name: string; owner: Account; createdAt: string },
+): { folderName: string; folderPath: string } {
+const folderName = safeCampaignFolderName(campaign.name, campaign.id);
+const folderPath = join(parentDirectory, folderName);
+mkdirSync(folderPath, { recursive: false });
+try {
+  for (const child of ["assets", "documents", "exports", "backups"]) {
+    mkdirSync(join(folderPath, child), { recursive: true });
+  }
+  writeFileSync(join(folderPath, "campaign.json"), JSON.stringify({
+    schemaVersion: 1,
+    id: campaign.id,
+    name: campaign.name,
+    ownerId: campaign.owner.id,
+    ownerName: campaign.owner.name,
+    createdAt: campaign.createdAt,
+  }, null, 2) + String.fromCharCode(10), "utf8");
+  return { folderName, folderPath };
+} catch (error) {
+  rmSync(folderPath, { recursive: true, force: true });
+  throw error;
+}
+}
+
+function getCampaignIdsForUser(userId: string): string[] {
+const rows = database.prepare("SELECT campaign_id FROM campaign_members WHERE user_id = ?").all(userId) as Array<{ campaign_id: string }>;
+return rows.map((row) => row.campaign_id);
+}
+
+function getPendingCampaignIdsForUser(userId: string): string[] {
+const rows = database.prepare("SELECT campaign_id FROM campaign_invitations WHERE invited_user_id = ? AND status = 'pending'").all(userId) as Array<{ campaign_id: string }>;
+return rows.map((row) => row.campaign_id);
 }
 
 function campaignToApi(row: { id: string; name: string; created_at: string; owner_name: string }): Campaign {
@@ -368,7 +458,7 @@ const rows = database.prepare(`
 response.json({ campaigns: rows.map(campaignToApi) });
 });
 
-app.post("/api/campaigns", requireAuth, (request, response) => {
+app.post("/api/campaigns", requireAuth, async (request, response) => {
 const account = getAccount(request);
 if (account.role !== "master") {
   response.status(403).json({ error: "Somente o Mestre pode criar campanhas." });
@@ -381,25 +471,53 @@ if (name.length < 2 || name.length > 80) {
   return;
 }
 
+let parentDirectory: string | null;
+try {
+  parentDirectory = await chooseCampaignParentDirectory();
+} catch (error) {
+  response.status(500).json({
+    error: error instanceof Error ? error.message : "Não foi possível abrir o seletor de pastas.",
+  });
+  return;
+}
+
+if (!parentDirectory) {
+  response.status(409).json({ error: "Criação cancelada. Nenhuma pasta foi escolhida." });
+  return;
+}
+
 const id = randomUUID();
 const createdAt = new Date().toISOString();
-const folderPath = join(campaignDirectory, id);
+let createdFolderPath: string | null = null;
 try {
-  createCampaignFolder({ id, name, owner: account, createdAt });
+  const folder = createCampaignFolder(parentDirectory, { id, name, owner: account, createdAt });
+  createdFolderPath = folder.folderPath;
+
   database.exec("BEGIN IMMEDIATE");
-  database.prepare("INSERT INTO campaigns (id, name, owner_user_id, folder_name, created_at) VALUES (?, ?, ?, ?, ?)")
-    .run(id, name, account.id, id, createdAt);
+  database.prepare("INSERT INTO campaigns (id, name, owner_user_id, folder_name, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(id, name, account.id, folder.folderName, folder.folderPath, createdAt);
   database.prepare("INSERT INTO campaign_members (campaign_id, user_id, joined_at) VALUES (?, ?, ?)")
     .run(id, account.id, createdAt);
   database.exec("COMMIT");
+
+  const masterPresence = onlineParticipants.get(account.id);
+  if (masterPresence && !masterPresence.campaignIds.includes(id)) {
+    masterPresence.campaignIds.push(id);
+    broadcastPresence();
+  }
+
   response.status(201).json({
     campaign: { id, name, createdAt, ownerName: account.name },
-    storage: "data/campaigns/" + id,
+    storage: folder.folderPath,
   });
-} catch {
+} catch (error) {
   try { database.exec("ROLLBACK"); } catch { /* Transaction may not have started. */ }
-  try { rmSync(folderPath, { recursive: true, force: true }); } catch { /* Preserve the original error. */ }
-  response.status(500).json({ error: "Não foi possível criar a campanha no armazenamento local." });
+  if (createdFolderPath) {
+    try { rmSync(createdFolderPath, { recursive: true, force: true }); } catch { /* Preserve the original error. */ }
+  }
+  response.status(500).json({
+    error: error instanceof Error ? error.message : "Não foi possível criar a campanha no local escolhido.",
+  });
 }
 });
 
@@ -425,25 +543,27 @@ if (!target || target.role !== "player") {
   return;
 }
 
+const membership = database.prepare("SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
+  .get(campaign.id, target.id);
+if (membership) {
+  response.status(409).json({ error: "Este jogador já participa desta campanha." });
+  return;
+}
+
+const pending = database.prepare("SELECT 1 AS found FROM campaign_invitations WHERE campaign_id = ? AND invited_user_id = ? AND status = 'pending'")
+  .get(campaign.id, target.id);
+if (pending) {
+  response.status(409).json({ error: "Este jogador já possui um convite pendente para esta campanha." });
+  return;
+}
+
 const onlineTarget = onlineParticipants.get(target.id);
 if (!onlineTarget || onlineTarget.status !== "online" || onlineTarget.socketIds.size === 0) {
   response.status(409).json({ error: "Este jogador não está conectado neste momento." });
   return;
 }
 
-const membership = database.prepare("SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
-  .get(campaign.id, target.id);
-if (membership) {
-  response.status(409).json({ error: "Este jogador já participa da campanha." });
-  return;
-}
 
-const pending = database.prepare("SELECT id FROM campaign_invitations WHERE campaign_id = ? AND invited_user_id = ? AND status = 'pending'")
-  .get(campaign.id, target.id);
-if (pending) {
-  response.status(409).json({ error: "Este jogador já possui um convite pendente." });
-  return;
-}
 
 const invitation: Invitation = {
   id: randomUUID(),
@@ -457,6 +577,10 @@ database.prepare(`
   VALUES (?, ?, ?, ?, 'pending', ?, ?)
 `).run(invitation.id, campaign.id, target.id, account.id, invitation.createdAt, invitation.createdAt);
 
+if (!onlineTarget.pendingCampaignIds.includes(campaign.id)) {
+  onlineTarget.pendingCampaignIds.push(campaign.id);
+}
+broadcastPresence();
 io.to("account:" + target.id).emit("campaign:invitation", invitation);
 response.status(201).json({ invitation });
 });
@@ -523,6 +647,15 @@ try {
   response.status(500).json({ error: "Não foi possível responder ao convite." });
   return;
 }
+
+const liveParticipant = onlineParticipants.get(account.id);
+if (liveParticipant) {
+  liveParticipant.pendingCampaignIds = liveParticipant.pendingCampaignIds.filter((campaignId) => campaignId !== invitation.campaign_id);
+  if (accept && !liveParticipant.campaignIds.includes(invitation.campaign_id)) {
+    liveParticipant.campaignIds.push(invitation.campaign_id);
+  }
+  broadcastPresence();
+}
 response.json({ ok: true, accepted: accept });
 });
 
@@ -554,9 +687,13 @@ const participant: OnlineParticipant = existing ?? {
   connectedAt: now,
   lastActivityAt: now,
   socketIds: new Set<string>(),
+  campaignIds: getCampaignIdsForUser(account.id),
+  pendingCampaignIds: getPendingCampaignIdsForUser(account.id),
 };
 participant.status = "online";
 participant.lastActivityAt = now;
+participant.campaignIds = getCampaignIdsForUser(account.id);
+participant.pendingCampaignIds = getPendingCampaignIdsForUser(account.id);
 participant.socketIds.add(socket.id);
 onlineParticipants.set(account.id, participant);
 participantIdBySocketId.set(socket.id, account.id);

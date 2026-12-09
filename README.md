@@ -17,7 +17,7 @@ The host computer must remain powered on while the group uses the platform. Inte
 - The first account created on the server is the Master account.
 - Subsequent registrations are player accounts.
 - Each account uses a name and password; player accounts also provide a character name. No email is required.
-- The Master creates campaigns persisted in dedicated folders on the host computer.
+- When creating a campaign, the Master chooses a destination folder in a Windows dialog; Nordemval creates a dedicated campaign folder there.
 - Online players on the local network can receive invitations from the Master and must accept them.
 - Accounts, sessions, campaigns, memberships, and invitations are stored in SQLite under the local data/ directory.
 
@@ -61,7 +61,7 @@ The host computer must remain powered on while the group uses the platform. Inte
       design/
       development/
 
-Local data is stored under data/ at the repository root. Each campaign receives a folder under data/campaigns/. This folder is ignored by Git and should be included in host-computer backups.
+The local database is stored at data/nordemval.sqlite under the repository root. Campaign folders live in the locations selected by the Master and should be included in host-computer backups.
 
 ## Development Status
 
