@@ -13,10 +13,21 @@ type QuestPlayerState = {
   reviewMessage: string;
   rewardText: string;
   xpAwarded: number;
+  rewardCoinsCp: number;
+  rewardItems: Array<{ name: string; description: string; category: string; quantity: number }>;
   notificationPending: boolean;
   updatedAt: string | null;
 };
-type QuestReviewDraft = { approved: boolean; feedback: string; rewardText: string; xpAwarded: number };
+type RewardItemDraft = { name: string; description: string; category: string; quantity: number };
+type QuestReviewDraft = {
+  approved: boolean;
+  feedback: string;
+  rewardText: string;
+  xpAwarded: number;
+  coinRewards: { cp: number; sp: number; ep: number; gp: number; pp: number };
+  rewardItems: RewardItemDraft[];
+};
+type RewardItemForm = { name: string; description: string; category: string; quantity: string };
 type Objective = {
   id: string;
   title: string;
@@ -67,6 +78,37 @@ const objectiveStatusLabels: Record<ObjectiveStatus, string> = {
   completed: "Concluído",
 };
 const statusOptions: ObjectiveStatus[] = ["pending", "in_progress", "completed"];
+
+function formatQuestCoins(copper: number): string {
+  if (copper <= 0) return "0 PC";
+  const denominations = [
+    { value: "pp", amount: 1000, label: "PL" },
+    { value: "gp", amount: 100, label: "PO" },
+    { value: "ep", amount: 50, label: "PE" },
+    { value: "sp", amount: 10, label: "PP" },
+    { value: "cp", amount: 1, label: "PC" },
+  ];
+  let remaining = Math.trunc(copper);
+  const parts: string[] = [];
+  for (const coin of denominations) {
+    const count = Math.floor(remaining / coin.amount);
+    if (count > 0) {
+      parts.push(count.toLocaleString("pt-BR") + " " + coin.label);
+      remaining -= count * coin.amount;
+    }
+  }
+  return parts.join(" · ");
+}
+
+const questRewardCategories = [
+  ["equipment", "Equipamento"],
+  ["weapon", "Arma"],
+  ["armor", "Armadura"],
+  ["consumable", "Consumível"],
+  ["treasure", "Tesouro"],
+  ["quest", "Item de missão"],
+  ["other", "Outro"],
+] as const;
 const participationLabels: Record<ParticipationStatus, string> = {
   active: "Em andamento",
   abandoned: "Desistiu",
@@ -168,11 +210,56 @@ type QuestReviewCardProps = {
   onReview: (playerId: string, draft: QuestReviewDraft) => Promise<void>;
 };
 
+const emptyRewardCoins = () => ({ cp: "0", sp: "0", ep: "0", gp: "0", pp: "0" });
+
 function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCardProps) {
   const [mode, setMode] = useState<"approve" | "reject" | null>(null);
   const [xpAwarded, setXpAwarded] = useState("0");
   const [rewardText, setRewardText] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [coins, setCoins] = useState(emptyRewardCoins);
+  const [rewardItems, setRewardItems] = useState<RewardItemForm[]>([]);
+
+  function updateCoin(currency: keyof ReturnType<typeof emptyRewardCoins>, value: string) {
+    setCoins((current) => ({ ...current, [currency]: value }));
+  }
+
+  function updateRewardItem(index: number, field: keyof RewardItemForm, value: string) {
+    setRewardItems((current) => current.map((item, itemIndex) =>
+      itemIndex === index ? { ...item, [field]: value } : item));
+  }
+
+  function submitApproval(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const xp = Number(xpAwarded);
+    const parsedCoins = {
+      cp: Number(coins.cp || "0"),
+      sp: Number(coins.sp || "0"),
+      ep: Number(coins.ep || "0"),
+      gp: Number(coins.gp || "0"),
+      pp: Number(coins.pp || "0"),
+    };
+    const hasInvalidCoins = Object.values(parsedCoins).some((amount) =>
+      !Number.isInteger(amount) || amount < 0 || amount > 99999999);
+    const items = rewardItems.map((item) => ({
+      name: item.name.trim(),
+      description: item.description.trim(),
+      category: item.category,
+      quantity: Number(item.quantity),
+    }));
+    const hasInvalidItems = items.some((item) =>
+      !item.name || item.name.length > 100 ||
+      !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 9999);
+    if (!Number.isInteger(xp) || xp < 0 || xp > 1000000 || hasInvalidCoins || hasInvalidItems) return;
+    void onReview(player.playerId, {
+      approved: true,
+      feedback: "",
+      rewardText: rewardText.trim(),
+      xpAwarded: xp,
+      coinRewards: parsedCoins,
+      rewardItems: items,
+    });
+  }
 
   return (
     <article className="quest-review-card">
@@ -186,21 +273,83 @@ function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCard
           <button className="secondary-button compact-button" type="button" onClick={() => setMode("reject")} disabled={busy}>Ainda não concluiu</button>
         </div>
       ) : mode === "approve" ? (
-        <form className="quest-review-form" onSubmit={(event) => {
-          event.preventDefault();
-          const xp = Number(xpAwarded);
-          if (!Number.isInteger(xp) || xp < 0 || xp > 1000000) return;
-          void onReview(player.playerId, { approved: true, feedback: "", rewardText: rewardText.trim(), xpAwarded: xp });
-        }}>
-          <p>Confirme a conclusão e registre o que o personagem recebeu. Deixe os campos vazios ou em zero caso não haja recompensa.</p>
+        <form className="quest-review-form" onSubmit={submitApproval}>
+          <p>Defina as recompensas que serão entregues automaticamente. XP vai para a ficha, moedas para a carteira e itens para a mochila do jogador.</p>
+
           <label>XP concedido
             <input type="number" min={0} max={1000000} step={1} value={xpAwarded} onChange={(event) => setXpAwarded(event.target.value)} />
           </label>
-          <label>Outras recompensas
-            <textarea value={rewardText} onChange={(event) => setRewardText(event.target.value)} maxLength={2000} rows={3} placeholder="Ex.: 50 PO, uma chave antiga e o mapa das catacumbas. Deixe em branco se não houver." />
+
+          <div className="quest-reward-section">
+            <div className="quest-reward-section-heading"><strong>Moedas para a carteira</strong><small>Informe zero nas moedas que não serão entregues.</small></div>
+            <div className="quest-reward-coin-grid">
+              <label>PC · Cobre
+                <input type="number" min={0} max={99999999} step={1} value={coins.cp} onChange={(event) => updateCoin("cp", event.target.value)} />
+              </label>
+              <label>PP · Prata
+                <input type="number" min={0} max={99999999} step={1} value={coins.sp} onChange={(event) => updateCoin("sp", event.target.value)} />
+              </label>
+              <label>PE · Electrum
+                <input type="number" min={0} max={99999999} step={1} value={coins.ep} onChange={(event) => updateCoin("ep", event.target.value)} />
+              </label>
+              <label>PO · Ouro
+                <input type="number" min={0} max={99999999} step={1} value={coins.gp} onChange={(event) => updateCoin("gp", event.target.value)} />
+              </label>
+              <label>PL · Platina
+                <input type="number" min={0} max={99999999} step={1} value={coins.pp} onChange={(event) => updateCoin("pp", event.target.value)} />
+              </label>
+            </div>
+          </div>
+
+          <div className="quest-reward-section">
+            <div className="quest-reward-section-heading">
+              <strong>Itens para a mochila</strong>
+              <button className="secondary-button compact-button" type="button" onClick={() => setRewardItems((current) => [
+                ...current,
+                { name: "", description: "", category: "equipment", quantity: "1" },
+              ])} disabled={busy || rewardItems.length >= 30}>Adicionar item</button>
+            </div>
+            {rewardItems.length === 0 ? (
+              <div className="quest-inline-empty">Nenhum item adicionado. Use “Adicionar item” para entregar equipamentos, poções, tesouros e outros objetos.</div>
+            ) : (
+              <div className="quest-reward-item-list">
+                {rewardItems.map((item, index) => (
+                  <div className="quest-reward-item-form" key={index}>
+                    <div className="quest-reward-item-top">
+                      <strong>Item {index + 1}</strong>
+                      <button className="danger-button" type="button" onClick={() => setRewardItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={busy}>Remover</button>
+                    </div>
+                    <div className="quest-reward-item-fields">
+                      <label>Nome do item
+                        <input value={item.name} onChange={(event) => updateRewardItem(index, "name", event.target.value)} maxLength={100} placeholder="Ex.: Poção de cura" required />
+                      </label>
+                      <label>Quantidade
+                        <input type="number" min={1} max={9999} step={1} value={item.quantity} onChange={(event) => updateRewardItem(index, "quantity", event.target.value)} required />
+                      </label>
+                      <label>Categoria
+                        <select value={item.category} onChange={(event) => updateRewardItem(index, "category", event.target.value)}>
+                          {questRewardCategories.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+                        </select>
+                      </label>
+                      <label className="quest-reward-item-description">Descrição
+                        <input value={item.description} onChange={(event) => updateRewardItem(index, "description", event.target.value)} maxLength={1000} placeholder="Efeito ou detalhes do item (opcional)" />
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <label>Observação da recompensa (opcional)
+            <textarea value={rewardText} onChange={(event) => setRewardText(event.target.value)} maxLength={2000} rows={2} placeholder="Uma mensagem narrativa, título, agradecimento ou detalhe que não seja um item/moeda..." />
           </label>
           <div className="quest-review-actions">
-            <button className="primary-button compact-button" type="submit" disabled={busy || !/^\d+$/.test(xpAwarded) || Number(xpAwarded) > 1000000}>Aprovar conclusão</button>
+            <button className="primary-button compact-button" type="submit" disabled={
+              busy || !/^\d+$/.test(xpAwarded) || Number(xpAwarded) > 1000000 ||
+              Object.values(coins).some((amount) => amount !== "" && !/^\d+$/.test(amount)) ||
+              rewardItems.some((item) => !item.name.trim() || !/^\d+$/.test(item.quantity) || Number(item.quantity) < 1 || Number(item.quantity) > 9999)
+            }>Aprovar e entregar recompensas</button>
             <button className="secondary-button compact-button" type="button" onClick={() => setMode(null)} disabled={busy}>Voltar</button>
           </div>
         </form>
@@ -208,7 +357,14 @@ function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCard
         <form className="quest-review-form" onSubmit={(event) => {
           event.preventDefault();
           if (!feedback.trim()) return;
-          void onReview(player.playerId, { approved: false, feedback: feedback.trim(), rewardText: "", xpAwarded: 0 });
+          void onReview(player.playerId, {
+            approved: false,
+            feedback: feedback.trim(),
+            rewardText: "",
+            xpAwarded: 0,
+            coinRewards: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
+            rewardItems: [],
+          });
         }}>
           <p>Explique o que ainda falta para o jogador poder tentar novamente.</p>
           <label>Mensagem para o jogador
@@ -475,6 +631,10 @@ function PlayerQuestCard({ quest, playerId, busy, onProgressSave, onParticipatio
           <strong>Missão concluída!</strong>
           <p>Conclusão confirmada pelo Mestre.</p>
           {quest.playerState?.xpAwarded ? <small>+{quest.playerState.xpAwarded.toLocaleString("pt-BR")} XP creditados na sua ficha.</small> : null}
+          {quest.playerState?.rewardCoinsCp ? <small>Moedas recebidas: {formatQuestCoins(quest.playerState.rewardCoinsCp)}.</small> : null}
+          {quest.playerState?.rewardItems.map((item, index) => (
+            <small key={index}>+ {item.quantity} × {item.name} adicionados à mochila.</small>
+          ))}
           {quest.playerState?.rewardText && <small>{quest.playerState.rewardText}</small>}
         </div>
       )}
@@ -754,6 +914,17 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
               <strong>{completedQuest.title}</strong>
               {completedQuest.playerState.xpAwarded > 0 && (
                 <p className="quest-reward-xp">+{completedQuest.playerState.xpAwarded.toLocaleString("pt-BR")} XP</p>
+              )}
+              {completedQuest.playerState.rewardCoinsCp > 0 && (
+                <p className="quest-reward-coins">+{formatQuestCoins(completedQuest.playerState.rewardCoinsCp)} adicionados à carteira</p>
+              )}
+              {completedQuest.playerState.rewardItems.length > 0 && (
+                <div className="quest-reward-delivered-items">
+                  <strong>Adicionado à sua mochila</strong>
+                  {completedQuest.playerState.rewardItems.map((item, index) => (
+                    <div key={index}><span>{item.name}</span><b>×{item.quantity}</b></div>
+                  ))}
+                </div>
               )}
               {completedQuest.playerState.rewardText ? (
                 <p>{completedQuest.playerState.rewardText}</p>
