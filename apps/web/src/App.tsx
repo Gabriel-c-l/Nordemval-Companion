@@ -36,13 +36,14 @@ type CharacterSheet = {
   abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
   entries: CharacterEntry[];
 };
-type CampaignCharacter = { campaignId: string; playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null };
+type CampaignCharacter = { campaignId: string; playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null; levelUpRequested: boolean };
+type CharacterAdminDraft = { level: number; experience: number; currentHitPoints: number; maximumHitPoints: number; temporaryHitPoints: number; currentResource: number; maximumResource: number };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
   "campaign:invitation": (invitation: Invitation) => void;
   "campaign:note:update": (note: CampaignNote) => void;
-  "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheet; updatedAt: string }) => void;
+  "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheet; updatedAt: string; levelUpRequested: boolean }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
@@ -61,6 +62,14 @@ const activityLabels: Record<Activity, string> = {
   "browsing-content": "Explorando arquivos",
 };
 const activityOptions = Object.entries(activityLabels) as [Activity, string][];
+
+const LEVEL_XP_THRESHOLDS = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000] as const;
+function nextLevelRequirement(level: number): { level: number; experience: number } | null {
+  const targetLevel = level + 1;
+  if (targetLevel > 20) return null;
+  return { level: targetLevel, experience: LEVEL_XP_THRESHOLDS[targetLevel - 1] };
+}
+
 const entryCategoryLabels: Record<CharacterEntryCategory, string> = {
   passive: "Passiva",
   ability: "Habilidade",
@@ -75,6 +84,159 @@ const abilityLabels: Record<keyof CharacterSheet["abilities"], string> = {
   wisdom: "Sabedoria",
   charisma: "Carisma",
 };
+
+
+type NumericInputProps = {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  className?: string;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+};
+
+function NumericInput({ label, value, min = 0, max = 99999999, className = "", disabled = false, onCommit }: NumericInputProps) {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(String(value));
+  }, [value, focused]);
+
+  function commit() {
+    setFocused(false);
+    if (draft.trim() === "" || !/^\\d+$/.test(draft)) {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Math.max(min, Math.min(max, Math.trunc(Number(draft))));
+    setDraft(String(parsed));
+    if (parsed !== value) onCommit(parsed);
+  }
+
+  return (
+    <label className={className}>
+      {label}
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        value={draft}
+        disabled={disabled}
+        onFocus={() => setFocused(true)}
+        onChange={(event) => {
+          const nextValue = event.target.value;
+          if (/^\\d*$/.test(nextValue)) setDraft(nextValue);
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+          if (event.key === "Escape") {
+            setDraft(String(value));
+            event.currentTarget.blur();
+          }
+        }}
+      />
+    </label>
+  );
+}
+
+function createAdminDraft(character: CharacterSheet): CharacterAdminDraft {
+  return {
+    level: character.level,
+    experience: character.experience,
+    currentHitPoints: character.hitPoints.current,
+    maximumHitPoints: character.hitPoints.maximum,
+    temporaryHitPoints: character.hitPoints.temporary,
+    currentResource: character.resource.current,
+    maximumResource: character.resource.maximum,
+  };
+}
+
+type MasterCharacterCardProps = {
+  item: CampaignCharacter;
+  onSave: (playerId: string, draft: CharacterAdminDraft) => Promise<boolean>;
+  saving: boolean;
+};
+
+function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps) {
+  const character = item.character;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<CharacterAdminDraft>(() => character ? createAdminDraft(character) : {
+    level: 1, experience: 0, currentHitPoints: 0, maximumHitPoints: 0,
+    temporaryHitPoints: 0, currentResource: 0, maximumResource: 0,
+  });
+
+  useEffect(() => {
+    if (character && !editing) setDraft(createAdminDraft(character));
+  }, [character, editing]);
+
+  if (!character) {
+    return <article className="master-character-card"><strong>{item.playerName}</strong><p className="help-text">O jogador ainda não criou a ficha.</p></article>;
+  }
+
+  const hpPercent = Math.max(0, Math.min(100, character.hitPoints.current / Math.max(1, character.hitPoints.maximum) * 100));
+  const nextLevel = nextLevelRequirement(character.level);
+
+  function updateDraft(field: keyof CharacterAdminDraft, value: number) {
+    setDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  return (
+    <article className="master-character-card" key={item.playerId}>
+      <div className="master-character-heading">
+        <div>
+          <strong>{character.name || item.playerName}</strong>
+          <span>{[character.species, character.className, character.subclass].filter(Boolean).join(" · ") || "Classe ainda não definida"}</span>
+        </div>
+        <span className="character-level">Nv. {character.level}</span>
+      </div>
+      <div className="character-live-stats">
+        <div className="live-stat">
+          <span>Vida</span><strong>{character.hitPoints.current} / {character.hitPoints.maximum}</strong>
+          <div className="character-progress"><span className="hp-progress" style={{ width: hpPercent + "%" }} /></div>
+          {character.hitPoints.temporary > 0 && <small>+{character.hitPoints.temporary} temporários</small>}
+        </div>
+        <div className="live-stat"><span>{character.resource.name || "Recurso"}</span><strong>{character.resource.current} / {character.resource.maximum}</strong></div>
+        <div className="live-stat"><span>Experiência</span><strong>{character.experience.toLocaleString("pt-BR")} XP</strong></div>
+      </div>
+      {item.levelUpRequested && nextLevel && (
+        <div className="level-up-request-banner">
+          **Solicitação de evolução**
+          {item.playerName} pediu para avançar ao nível {nextLevel.level}. Converse com o jogador e atualize o nível quando estiver pronto.
+        </div>
+      )}
+      {character.entries.length > 0 && <p className="master-character-entries">{character.entries.slice(0, 4).map((entry) => entry.name).join(" · ")}{character.entries.length > 4 ? " · +" + (character.entries.length - 4) : ""}</p>}
+      <span className="note-updated-at">{item.updatedAt ? "Ficha atualizada em " + formatDate(item.updatedAt) : ""}</span>
+      <div className="master-character-actions">
+        <button className="secondary-button compact-button" type="button" onClick={() => setEditing((value) => !value)}>
+          {editing ? "Fechar administração" : "Administrar ficha"}
+        </button>
+      </div>
+      {editing && (
+        <div className="master-character-admin">
+          <div className="character-admin-grid">
+            <NumericInput label="Nível" value={draft.level} max={20} onCommit={(value) => updateDraft("level", value)} />
+            <NumericInput label="Experiência (XP)" value={draft.experience} max={99999999} onCommit={(value) => updateDraft("experience", value)} />
+            <NumericInput label="Vida atual" value={draft.currentHitPoints} max={9999} onCommit={(value) => updateDraft("currentHitPoints", value)} />
+            <NumericInput label="Vida máxima" value={draft.maximumHitPoints} max={9999} onCommit={(value) => updateDraft("maximumHitPoints", value)} />
+            <NumericInput label="Vida temporária" value={draft.temporaryHitPoints} max={9999} onCommit={(value) => updateDraft("temporaryHitPoints", value)} />
+            <NumericInput label="Recurso atual" value={draft.currentResource} max={9999} onCommit={(value) => updateDraft("currentResource", value)} />
+            <NumericInput label="Recurso máximo" value={draft.maximumResource} max={9999} onCommit={(value) => updateDraft("maximumResource", value)} />
+          </div>
+          <p className="help-text">O recurso usa o nome escolhido na criação da ficha ({character.resource.name || "sem nome"}).</p>
+          <div className="master-character-actions">
+            <button className="primary-button" type="button" disabled={saving} onClick={async () => {
+              const saved = await onSave(item.playerId, draft);
+              if (saved) setEditing(false);
+            }}>{saving ? "Salvando…" : "Salvar alterações"}</button>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
 
 async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
