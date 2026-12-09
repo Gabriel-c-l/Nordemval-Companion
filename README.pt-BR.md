@@ -2,20 +2,31 @@
 
 [English](README.md) | [Português](README.pt-BR.md)
 
-**Um ambiente de RPG de mesa acessado pelo navegador.**
+**Uma plataforma de gerenciamento de campanhas de RPG de mesa acessada pelo navegador.**
 
-Nordemval Companion conecta mestres e jogadores por meio de gerenciamento de campanha, investigações compartilhadas e comunicação em tempo real.
+Nordemval Companion conecta Mestres e jogadores por meio de gerenciamento de campanha, investigações compartilhadas e comunicação em tempo real.
 
 ## Plataforma Inicial
 
-A primeira versão será executada no computador do mestre e acessada pelo navegador, usando a mesma rede local (LAN). Os jogadores não precisam instalar um aplicativo nem contratar uma hospedagem paga.
+A primeira versão é executada no computador do Mestre e acessada pelo navegador, usando a mesma rede local (LAN). Os jogadores não precisam instalar um aplicativo nem contratar uma hospedagem paga.
 
 O computador que hospeda a aplicação precisa permanecer ligado enquanto o grupo estiver usando a plataforma. O acesso pela internet, fora da rede local, não faz parte da primeira versão.
+
+## Contas e Campanhas
+
+- A primeira conta criada no servidor é a conta Mestre.
+- Os cadastros seguintes são contas de jogadores.
+- Cada conta usa nome, senha e, para jogadores, nome do personagem. Não é necessário e-mail.
+- O Mestre cria campanhas persistidas em pastas próprias no computador anfitrião.
+- Jogadores online na rede local podem receber convites do Mestre e precisam aceitá-los.
+- Contas, sessões, campanhas, membros e convites são armazenados em SQLite na pasta local data/.
 
 ## Áreas Planejadas
 
 ### Mestre
+
 - Acompanhar jogadores conectados e suas atividades atuais.
+- Criar campanhas e convidar jogadores online.
 - Organizar o conteúdo da campanha em uma biblioteca privada.
 - Distribuir documentos, imagens, cartas, personagens e itens para jogadores selecionados.
 - Manter anotações privadas e segredos da campanha.
@@ -23,47 +34,39 @@ O computador que hospeda a aplicação precisa permanecer ligado enquanto o grup
 - Gerenciar a loja e a economia da campanha.
 
 ### Jogadores
+
+- Entrar em campanhas por meio de convites.
 - Consultar e atualizar fichas digitais de personagens.
 - Escrever histórias e diários dos personagens.
 - Gerenciar inventário e dinheiro.
 - Criar murais visuais de investigação com textos, imagens, documentos e conexões.
 - Manter anotações pessoais sobre personagens descobertos.
-- Receber conteúdos do mestre em tempo real.
+- Receber conteúdos do Mestre em tempo real.
 
 ## Tecnologias
 
-A implementação inicial utiliza:
 - React e TypeScript para a aplicação web.
-- Node.js, Express e Socket.IO para o servidor local e os eventos em tempo real.
+- Node.js, Express e Socket.IO para o servidor local e eventos em tempo real.
+- SQLite para contas, autenticação e metadados de campanhas.
 - Vite para o ambiente de desenvolvimento.
-
-Persistência de dados, controle de acesso e edição colaborativa serão adicionados nas próximas etapas.
 
 ## Estrutura do Projeto
 
-```text
-apps/
-  web/       Aplicação React acessada pelo navegador
-  server/    API e servidor local em tempo real
-packages/
-  shared/    Tipos e utilitários compartilhados (planejado)
-docs/
-  product/
-  architecture/
-  design/
-  development/
-```
+    apps/
+      web/       Aplicação React acessada pelo navegador
+      server/    API e servidor local em tempo real
+    docs/
+      product/
+      architecture/
+      design/
+      development/
+
+Os dados locais ficam em data/ na raiz do repositório. Cada campanha recebe uma pasta em data/campaigns/. Essa pasta é ignorada pelo Git e deve ser incluída nos backups do computador anfitrião.
 
 ## Status do Desenvolvimento
 
-**Implementação inicial.** A branch atual contém o primeiro protótipo de presença em tempo real na rede local. A interface de teste é intencionalmente básica e temporária; o visual definitivo será implementado a partir do trabalho no Figma.
+**Implementação inicial.** A primeira versão inclui contas locais, presença em tempo real, criação de campanhas e convites. Fichas completas, biblioteca de conteúdo, inventário, mural de investigação e loja serão implementados gradualmente.
 
-Consulte [Desenvolvimento Local e Testes na LAN](docs/development/local-testing.pt-BR.md) para ver as instruções de execução.
+A interface atual é temporária e será substituída pelo design aprovado no Figma.
 
-## Direção Visual
-
-O design visual está sendo desenvolvido separadamente no Figma. A estrutura e as funcionalidades serão implementadas gradualmente e depois alinhadas ao design aprovado.
-
-## Autor
-
-Projeto pessoal de engenharia de software inspirado na campanha de RPG de mesa Nordemval.
+Consulte Desenvolvimento Local e Testes na LAN em docs/development/local-testing.pt-BR.md para ver as instruções de execução.
