@@ -747,6 +747,63 @@ export default function App() {
     updateCharacter({ entries: characterSheet.entries.filter((entry) => entry.id !== entryId) });
   }
 
+
+  async function createCharacter() {
+    if (!selectedCampaignId || !characterSheet.name.trim()) return;
+    setCharacterCreateBusy(true);
+    try {
+      const response = await apiRequest<{ character: CharacterSheet; levelUpRequested: boolean }>(
+        "/api/campaigns/" + selectedCampaignId + "/character",
+        { method: "POST", body: JSON.stringify(characterSheet) },
+      );
+      characterRevisionRef.current += 1;
+      setCharacterSheet(response.character);
+      setCharacterExists(true);
+      setLevelUpRequested(response.levelUpRequested);
+      setCharacterDirty(false);
+      setCharacterSaveStatus("saved");
+      setOperationMessage("Ficha criada! Vida, XP e recursos iniciais serão configurados pelo Mestre.");
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível criar a ficha.");
+    } finally {
+      setCharacterCreateBusy(false);
+    }
+  }
+
+  async function requestCharacterLevelUp() {
+    if (!selectedCampaignId) return;
+    const nextLevel = nextLevelRequirement(characterSheet.level);
+    if (!nextLevel || characterSheet.experience < nextLevel.experience) return;
+    try {
+      await apiRequest<{ ok: true; eligibleLevel: number }>(
+        "/api/campaigns/" + selectedCampaignId + "/character/level-up-request",
+        { method: "POST" },
+      );
+      setLevelUpRequested(true);
+      setOperationMessage("Parabéns! Você atingiu o XP necessário para o nível " + nextLevel.level + ". Converse com seu Mestre para revisar e concluir sua evolução.");
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível enviar o pedido de evolução.");
+    }
+  }
+
+  async function saveMasterCharacter(playerId: string, draft: CharacterAdminDraft): Promise<boolean> {
+    if (!selectedCampaignId) return false;
+    setSavingCharacterPlayerId(playerId);
+    try {
+      await apiRequest(
+        "/api/campaigns/" + selectedCampaignId + "/characters/" + playerId + "/admin",
+        { method: "PUT", body: JSON.stringify(draft) },
+      );
+      setOperationMessage("Ficha atualizada. O jogador recebeu as alterações em tempo real.");
+      return true;
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível atualizar a ficha.");
+      return false;
+    } finally {
+      setSavingCharacterPlayerId(null);
+    }
+  }
+
   if (booting) {
     return <main className="dev-shell"><section className="auth-panel"><p className="eyebrow">NORDEMVAL COMPANION</p><h1>Iniciando servidor local…</h1></section></main>;
   }
