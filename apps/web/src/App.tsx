@@ -1,95 +1,30 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 
-type ParticipantRole = "master" | "player";
+type AccountRole = "master" | "player";
 type PresenceStatus = "online" | "reconnecting";
-type Activity =
-  | "idle"
-  | "reading"
-  | "investigating"
-  | "editing-character"
-  | "managing-inventory"
-  | "browsing-content";
-
-type Participant = {
+type Activity = "idle" | "reading" | "investigating" | "editing-character" | "managing-inventory" | "browsing-content";
+type Account = {
   id: string;
   name: string;
-  role: ParticipantRole;
+  characterName: string | null;
+  role: AccountRole;
+  createdAt: string;
+};
+type Participant = Account & {
   activity: Activity;
   status: PresenceStatus;
   connectedAt: string;
   lastActivityAt: string;
 };
-
-type StoredSession = {
-  name: string;
-  role: ParticipantRole;
-  resumeToken: string;
-};
-
-type JoinResponse =
-  | { ok: true; participant: Participant; resumeToken: string }
-  | { ok: false; error: string };
-
+type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
+type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
+  "campaign:invitation": (invitation: Invitation) => void;
 };
-
-type ClientToServerEvents = {
-  "session:join": (
-    payload: { name: string; role: ParticipantRole; resumeToken?: string },
-    acknowledge: (response: JoinResponse) => void,
-  ) => void;
-  "session:leave": (acknowledge: (response: { ok: true }) => void) => void;
-  "activity:update": (activity: Activity) => void;
-};
-
-const SESSION_STORAGE_KEY = "nordemval-companion-session-v1";
-
-function readStoredSession(): StoredSession | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-
-    const value: unknown = JSON.parse(raw);
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !("name" in value) ||
-      !("role" in value) ||
-      !("resumeToken" in value) ||
-      typeof value.name !== "string" ||
-      (value.role !== "master" && value.role !== "player") ||
-      typeof value.resumeToken !== "string"
-    ) {
-      return null;
-    }
-
-    return {
-      name: value.name,
-      role: value.role,
-      resumeToken: value.resumeToken,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function saveStoredSession(session: StoredSession): void {
-  try {
-    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-  } catch {
-    // The session can still be used until this page is closed.
-  }
-}
-
-function clearStoredSession(): void {
-  try {
-    sessionStorage.removeItem(SESSION_STORAGE_KEY);
-  } catch {
-    // Ignore storage restrictions; the socket can still be disconnected.
-  }
-}
+type ClientToServerEvents = { "activity:update": (activity: Activity) => void };
+type ApiError = { error?: string };
 
 const activityLabels: Record<Activity, string> = {
   idle: "Disponível",
@@ -99,134 +34,212 @@ const activityLabels: Record<Activity, string> = {
   "managing-inventory": "Organizando inventário",
   "browsing-content": "Explorando arquivos",
 };
-
 const activityOptions = Object.entries(activityLabels) as [Activity, string][];
+
+async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(url, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({})) as T & ApiError;
+  if (!response.ok) throw new Error(payload.error || "Não foi possível concluir a operação.");
+  return payload;
+}
+
+function formatDate(value: string): string {
+  return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
 
 export default function App() {
   const socket = useMemo<Socket<ServerToClientEvents, ClientToServerEvents>>(
     () => io({ autoConnect: false }) as Socket<ServerToClientEvents, ClientToServerEvents>,
     [],
   );
+
+  const [booting, setBooting] = useState(true);
+  const [hasMaster, setHasMaster] = useState(false);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "register">("register");
+  const [name, setName] = useState("");
+  const [characterName, setCharacterName] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<AccountRole>("master");
+  const [authError, setAuthError] = useState("");
+  const [operationMessage, setOperationMessage] = useState("");
   const [connected, setConnected] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [name, setName] = useState(() => readStoredSession()?.name ?? "");
-  const [role, setRole] = useState<ParticipantRole>(() => readStoredSession()?.role ?? "player");
-  const [self, setSelf] = useState<Participant | null>(null);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [campaignName, setCampaignName] = useState("");
+  const [selectedCampaignByPlayer, setSelectedCampaignByPlayer] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<Activity>("idle");
-  const [error, setError] = useState("");
-  const [restoringSession, setRestoringSession] = useState(() => Boolean(readStoredSession()));
-  const [serverStatus, setServerStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    fetch("/api/health")
-      .then((response) => {
-        if (!response.ok) throw new Error("API unavailable");
-        return response.json();
+    Promise.all([
+      apiRequest<{ hasMaster: boolean; registrationRole: AccountRole }>("/api/setup"),
+      apiRequest<{ account: Account }>("/api/auth/me").catch(() => null),
+    ])
+      .then(([setup, auth]) => {
+        setHasMaster(setup.hasMaster);
+        setRole(setup.registrationRole);
+        if (auth) setAccount(auth.account);
       })
-      .then(() => setServerStatus("online"))
-      .catch(() => setServerStatus("offline"));
+      .catch((error: unknown) => {
+        setOperationMessage(error instanceof Error ? error.message : "Não foi possível conectar ao servidor.");
+      })
+      .finally(() => setBooting(false));
+  }, []);
 
-    function restoreSavedSession() {
-      const savedSession = readStoredSession();
-      if (!savedSession) {
-        setRestoringSession(false);
-        return;
-      }
-
-      setRestoringSession(true);
-      socket.emit(
-        "session:join",
-        {
-          name: savedSession.name,
-          role: savedSession.role,
-          resumeToken: savedSession.resumeToken,
-        },
-        (response: JoinResponse) => {
-          setRestoringSession(false);
-
-          if (!response.ok) {
-            clearStoredSession();
-            setSelf(null);
-            setError(response.error);
-            return;
-          }
-
-          saveStoredSession({
-            ...savedSession,
-            resumeToken: response.resumeToken,
-          });
-          setName(savedSession.name);
-          setRole(savedSession.role);
-          setSelf(response.participant);
-          setActivity(response.participant.activity);
-          setError("");
-        },
-      );
+  useEffect(() => {
+    if (!account) {
+      socket.disconnect();
+      setConnected(false);
+      setParticipants([]);
+      return;
     }
 
-    socket.on("connect", () => {
-      setConnected(true);
-      restoreSavedSession();
-    });
-    socket.on("disconnect", () => {
-      setConnected(false);
-      // Keep the participant identity while Socket.IO reconnects automatically.
-    });
-    socket.on("connect_error", () => {
-      setConnected(false);
-    });
-    socket.on("presence:update", (nextParticipants: Participant[]) => {
-      setParticipants(nextParticipants);
+    socket.on("connect", () => setConnected(true));
+    socket.on("disconnect", () => setConnected(false));
+    socket.on("connect_error", () => setConnected(false));
+    socket.on("presence:update", (nextParticipants: Participant[]) => setParticipants(nextParticipants));
+    socket.on("campaign:invitation", (invitation: Invitation) => {
+      setInvitations((current) => current.some((item) => item.id === invitation.id)
+        ? current
+        : [invitation, ...current]);
     });
 
-    if (readStoredSession()) {
-      socket.connect();
-    }
-
+    socket.connect();
     return () => {
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [socket]);
+  }, [account?.id, socket]);
 
-  function joinSession(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!account) {
+      setCampaigns([]);
+      setInvitations([]);
+      return;
+    }
+
+    let cancelled = false;
+    Promise.all([
+      apiRequest<{ campaigns: Campaign[] }>("/api/campaigns"),
+      apiRequest<{ invitations: Invitation[] }>("/api/invitations"),
+    ])
+      .then(([campaignResponse, invitationResponse]) => {
+        if (cancelled) return;
+        setCampaigns(campaignResponse.campaigns);
+        setInvitations(invitationResponse.invitations);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setOperationMessage(error instanceof Error ? error.message : "Não foi possível carregar seus dados.");
+      });
+
+    return () => { cancelled = true; };
+  }, [account?.id]);
+
+  async function submitAuthentication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    const submittedName = name.trim();
+    setBusy(true);
+    setAuthError("");
+    setOperationMessage("");
 
-    const submitJoin = () => {
-      const storedSession = readStoredSession();
-      socket.emit(
-        "session:join",
-        {
-          name: submittedName,
-          role,
-          resumeToken: storedSession?.resumeToken,
-        },
-        (response: JoinResponse) => {
-          if (!response.ok) {
-            setError(response.error);
-            return;
-          }
+    try {
+      if (authMode === "register") {
+        const response = await apiRequest<{ account: Account }>("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({ name, characterName, password, role }),
+        });
+        setAccount(response.account);
+        setHasMaster(true);
+        setRole("player");
+      } else {
+        const response = await apiRequest<{ account: Account }>("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ name, password }),
+        });
+        setAccount(response.account);
+      }
+      setPassword("");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Não foi possível autenticar.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
-          saveStoredSession({
-            name: submittedName,
-            role,
-            resumeToken: response.resumeToken,
-          });
-          setName(submittedName);
-          setSelf(response.participant);
-          setActivity(response.participant.activity);
-          setRestoringSession(false);
-        },
-      );
-    };
+  async function logout() {
+    setBusy(true);
+    try {
+      await apiRequest<{ ok: true }>("/api/auth/logout", { method: "POST" });
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível sair.");
+    } finally {
+      socket.disconnect();
+      setAccount(null);
+      setPassword("");
+      setBusy(false);
+    }
+  }
 
-    if (socket.connected) {
-      submitJoin();
-    } else {
-      socket.once("connect", submitJoin);
-      socket.connect();
+  async function createCampaign(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setOperationMessage("");
+    try {
+      const response = await apiRequest<{ campaign: Campaign }>("/api/campaigns", {
+        method: "POST",
+        body: JSON.stringify({ name: campaignName }),
+      });
+      setCampaigns((current) => [response.campaign, ...current]);
+      setCampaignName("");
+      setOperationMessage("Campanha criada e salva no computador anfitrião.");
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível criar a campanha.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function invitePlayer(player: Participant) {
+    const campaignId = selectedCampaignByPlayer[player.id] || campaigns[0]?.id;
+    if (!campaignId) {
+      setOperationMessage("Crie uma campanha antes de convidar jogadores.");
+      return;
+    }
+    setOperationMessage("");
+    try {
+      await apiRequest("/api/campaigns/" + campaignId + "/invitations", {
+        method: "POST",
+        body: JSON.stringify({ userId: player.id }),
+      });
+      setOperationMessage("Convite enviado para " + player.name + ".");
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível enviar o convite.");
+    }
+  }
+
+  async function respondToInvitation(invitation: Invitation, accept: boolean) {
+    setOperationMessage("");
+    try {
+      await apiRequest("/api/invitations/" + invitation.id + "/respond", {
+        method: "POST",
+        body: JSON.stringify({ accept }),
+      });
+      setInvitations((current) => current.filter((item) => item.id !== invitation.id));
+      if (accept) {
+        const response = await apiRequest<{ campaigns: Campaign[] }>("/api/campaigns");
+        setCampaigns(response.campaigns);
+        setOperationMessage("Você entrou na campanha " + invitation.campaignName + ".");
+      }
+    } catch (error) {
+      setOperationMessage(error instanceof Error ? error.message : "Não foi possível responder ao convite.");
     }
   }
 
@@ -235,168 +248,249 @@ export default function App() {
     socket.emit("activity:update", nextActivity);
   }
 
-  function leaveSession() {
-    clearStoredSession();
-    setSelf(null);
-    setName("");
-    setParticipants([]);
-    setRestoringSession(false);
-
-    if (socket.connected) {
-      socket.emit("session:leave", () => socket.disconnect());
-    } else {
-      socket.disconnect();
-    }
-
-    setConnected(false);
+  if (booting) {
+    return <main className="dev-shell"><section className="auth-panel"><p className="eyebrow">NORDEMVAL COMPANION</p><h1>Iniciando servidor local…</h1></section></main>;
   }
+
+  if (!account) {
+    return (
+      <main className="dev-shell auth-shell">
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
+            <h1>Nordemval Companion</h1>
+          </div>
+          <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
+        </header>
+
+        <section className="auth-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">{authMode === "register" ? "CRIAR CONTA" : "ACESSAR CONTA"}</p>
+              <h2>{authMode === "register" ? (hasMaster ? "Criar conta de jogador" : "Configurar conta do Mestre") : "Entrar no Nordemval"}</h2>
+            </div>
+          </div>
+
+          <div className="auth-tabs">
+            <button type="button" className={authMode === "register" ? "tab-button active" : "tab-button"} onClick={() => { setAuthMode("register"); setAuthError(""); }}>Criar conta</button>
+            <button type="button" className={authMode === "login" ? "tab-button active" : "tab-button"} onClick={() => { setAuthMode("login"); setAuthError(""); }}>Entrar</button>
+          </div>
+
+          <form className="join-form" onSubmit={submitAuthentication}>
+            <label htmlFor="account-name">Nome da conta</label>
+            <input id="account-name" autoComplete="username" value={name} onChange={(event) => setName(event.target.value)} placeholder="Como você será identificado" minLength={2} maxLength={32} required />
+
+            {authMode === "register" && (
+              <>
+                <label htmlFor="character-name">Nome do personagem {hasMaster ? "" : "(opcional para Mestre)"}</label>
+                <input id="character-name" value={characterName} onChange={(event) => setCharacterName(event.target.value)} placeholder="Nome do personagem" maxLength={40} required={hasMaster} />
+
+                <label htmlFor="account-role">Tipo de usuário</label>
+                <select id="account-role" value={role} disabled>
+                  <option value="master">Mestre — conta principal deste servidor</option>
+                  <option value="player">Jogador</option>
+                </select>
+                <p className="help-text">
+                  {hasMaster
+                    ? "Este servidor já possui um Mestre. Novos cadastros são de jogadores."
+                    : "A primeira conta será a administradora local do servidor."}
+                </p>
+              </>
+            )}
+
+            <label htmlFor="account-password">Senha</label>
+            <input id="account-password" type="password" autoComplete={authMode === "register" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={authMode === "register" ? 8 : 1} maxLength={128} placeholder={authMode === "register" ? "Mínimo de 8 caracteres" : "Sua senha"} required />
+
+            {authError && <p className="error-message">{authError}</p>}
+            <button className="primary-button" type="submit" disabled={busy}>
+              {busy ? "Aguarde…" : authMode === "register" ? "Criar conta" : "Entrar"}
+            </button>
+          </form>
+
+          <p className="help-text auth-note">As contas e campanhas ficam salvas somente no computador que hospeda este servidor. Não é necessário e-mail.</p>
+        </section>
+        {operationMessage && <p className="operation-message">{operationMessage}</p>}
+      </main>
+    );
+  }
+
+  const onlinePlayers = participants.filter((participant) => participant.role === "player");
+  const isMaster = account.role === "master";
 
   return (
     <main className="dev-shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">LOCAL DEVELOPMENT BUILD</p>
+          <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
           <h1>Nordemval Companion</h1>
+          <p className="account-subtitle">{account.name}{account.characterName ? " · " + account.characterName : ""} · {isMaster ? "Mestre" : "Jogador"}</p>
         </div>
-        <div className="system-status">
-          <span className={`status-dot ${serverStatus}`} />
-          <span>API {serverStatus === "online" ? "online" : serverStatus === "offline" ? "offline" : "verificando"}</span>
-          <span className="status-divider">/</span>
-          <span className={`status-dot ${connected ? "online" : "offline"}`} />
-          <span>Socket {connected ? "conectado" : "desconectado"}</span>
+        <div className="header-actions">
+          <span className={connected ? "connection-pill is-online" : "connection-pill is-reconnecting"}>
+            {connected ? "Servidor conectado" : "Reconectando servidor…"}
+          </span>
+          <button className="secondary-button compact-button" type="button" onClick={logout} disabled={busy}>Sair da conta</button>
         </div>
       </header>
 
       <section className="dev-banner">
-        <strong>Ambiente de teste</strong>
-        <span>Interface temporária para validar funcionalidades. O visual será substituído pelo layout do Figma.</span>
+        <strong>Servidor local</strong>
+        <span>Contas, convites e campanhas são armazenados no computador que hospeda o Nordemval.</span>
       </section>
 
-      <div className="workspace">
-        <section className="panel session-panel">
+      {operationMessage && <p className="operation-message">{operationMessage}</p>}
+
+      <div className="dashboard-grid">
+        <section className="panel">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">SESSION / 001</p>
-              <h2>Sessão de campanha</h2>
+              <p className="eyebrow">YOUR CAMPAIGNS</p>
+              <h2>{isMaster ? "Campanhas administradas" : "Minhas campanhas"}</h2>
             </div>
-            <span className={`connection-pill ${connected && self ? "is-online" : self ? "is-reconnecting" : ""}`}>
-              {self ? (connected ? "Conectado" : "Reconectando…") : "Fora da sessão"}
-            </span>
+            <span className="count-badge">{campaigns.length}</span>
           </div>
 
-          {!self ? (
-            restoringSession ? (
-              <div className="restore-state">
-                <strong>Recuperando sua sessão…</strong>
-                <p>Reconectando ao Nordemval automaticamente.</p>
-                <button className="secondary-button" type="button" onClick={() => {
-                  clearStoredSession();
-                  setRestoringSession(false);
-                  setName("");
-                  setError("");
-                  socket.disconnect();
-                  setConnected(false);
-                }}>
-                  Entrar com outro perfil
-                </button>
+          {isMaster && (
+            <form className="inline-create-form" onSubmit={createCampaign}>
+              <label htmlFor="campaign-name">Criar campanha</label>
+              <div className="inline-fields">
+                <input id="campaign-name" value={campaignName} onChange={(event) => setCampaignName(event.target.value)} placeholder="Nome da nova campanha" minLength={2} maxLength={80} required />
+                <button className="primary-button" type="submit" disabled={busy}>Criar</button>
               </div>
-            ) : (
-              <form className="join-form" onSubmit={joinSession}>
-                <label htmlFor="participant-name">Seu nome de exibição</label>
-                <input
-                  id="participant-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="Ex.: Mestre, Felipe, Eric"
-                  minLength={2}
-                  maxLength={32}
-                  required
-                />
-
-                <label htmlFor="participant-role">Perfil</label>
-                <select
-                  id="participant-role"
-                  value={role}
-                  onChange={(event) => setRole(event.target.value as ParticipantRole)}
-                >
-                  <option value="master">Mestre</option>
-                  <option value="player">Jogador</option>
-                </select>
-
-                {error && <p className="error-message">{error}</p>}
-                <button className="primary-button" type="submit" disabled={serverStatus !== "online"}>
-                  Entrar na sessão
-                </button>
-                {serverStatus === "offline" && (
-                  <p className="help-text">O servidor não respondeu. Verifique se o ambiente está rodando.</p>
-                )}
-              </form>
-            )
-          ) : (
-            <div className="joined-state">
-              <div className="joined-summary">
-                <span className="avatar">{self.name.slice(0, 1).toUpperCase()}</span>
-                <div>
-                  <strong>{self.name}</strong>
-                  <span>{self.role === "master" ? "Mestre" : "Jogador"} · {connected ? "conectado" : "reconectando conexão"}</span>
-                </div>
-              </div>
-
-              <label htmlFor="activity-select">Simular atividade atual</label>
-              <select
-                id="activity-select"
-                value={activity}
-                onChange={(event) => updateActivity(event.target.value as Activity)}
-              >
-                {activityOptions.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-
-              <button className="secondary-button" type="button" onClick={leaveSession}>
-                Sair da sessão
-              </button>
-            </div>
+            </form>
           )}
-        </section>
 
-        <section className="panel presence-panel">
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">REAL-TIME / PRESENCE</p>
-              <h2>Participantes conectados</h2>
-            </div>
-            <span className="count-badge">{participants.length}</span>
-          </div>
-
-          {participants.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-mark">—</div>
-              <strong>Ninguém conectado ainda</strong>
-              <p>Abra este endereço em outro dispositivo na mesma rede e entre na sessão para testar a atualização ao vivo.</p>
+          {campaigns.length === 0 ? (
+            <div className="empty-state compact-empty">
+              <strong>{isMaster ? "Nenhuma campanha criada" : "Você ainda não participa de uma campanha"}</strong>
+              <p>{isMaster ? "Crie uma campanha. O servidor preparará uma pasta própria para guardar seus dados e arquivos." : "Quando um Mestre convidar você, a campanha aparecerá aqui."}</p>
             </div>
           ) : (
-            <ul className="participant-list">
-              {participants.map((participant) => (
-                <li className="participant-row" key={participant.id}>
-                  <span className="avatar">{participant.name.slice(0, 1).toUpperCase()}</span>
-                  <div className="participant-info">
-                    <strong>{participant.name}{participant.id === self?.id ? " (você)" : ""}</strong>
-                    <span>{participant.role === "master" ? "Mestre" : "Jogador"}</span>
+            <ul className="record-list">
+              {campaigns.map((campaign) => (
+                <li className="record-row" key={campaign.id}>
+                  <span className="record-icon">▣</span>
+                  <div className="record-info">
+                    <strong>{campaign.name}</strong>
+                    <span>{isMaster ? "Criada por você" : "Mestre: " + campaign.ownerName} · {formatDate(campaign.createdAt)}</span>
                   </div>
-                  <span className={`activity-label ${participant.status === "reconnecting" ? "is-reconnecting" : ""}`}>
-                    {participant.status === "reconnecting" ? "Reconectando…" : activityLabels[participant.activity]}
-                  </span>
                 </li>
               ))}
             </ul>
           )}
         </section>
+
+        {isMaster ? (
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">LOCAL NETWORK / PLAYERS</p>
+                <h2>Jogadores online</h2>
+              </div>
+              <span className="count-badge">{onlinePlayers.length}</span>
+            </div>
+
+            {onlinePlayers.length === 0 ? (
+              <div className="empty-state compact-empty">
+                <strong>Nenhum jogador conectado</strong>
+                <p>Quando um jogador fizer login pelo endereço deste servidor, ele aparecerá aqui para receber convites.</p>
+              </div>
+            ) : (
+              <ul className="record-list">
+                {onlinePlayers.map((player) => (
+                  <li className="record-row player-record" key={player.id}>
+                    <span className="avatar">{player.name.slice(0, 1).toUpperCase()}</span>
+                    <div className="record-info">
+                      <strong>{player.name}</strong>
+                      <span>{player.characterName || "Personagem não definido"} · {player.status === "online" ? "Online" : "Reconectando…"}</span>
+                    </div>
+                    <div className="invite-control">
+                      <select
+                        aria-label={"Campanha para convidar " + player.name}
+                        value={selectedCampaignByPlayer[player.id] || campaigns[0]?.id || ""}
+                        onChange={(event) => setSelectedCampaignByPlayer((current) => ({ ...current, [player.id]: event.target.value }))}
+                        disabled={campaigns.length === 0}
+                      >
+                        {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}
+                      </select>
+                      <button className="secondary-button" type="button" onClick={() => invitePlayer(player)} disabled={campaigns.length === 0 || player.status !== "online"}>Convidar</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : (
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">CAMPAIGN INVITATIONS</p>
+                <h2>Convites recebidos</h2>
+              </div>
+              <span className="count-badge">{invitations.length}</span>
+            </div>
+
+            {invitations.length === 0 ? (
+              <div className="empty-state compact-empty">
+                <strong>Nenhum convite pendente</strong>
+                <p>Quando o Mestre convidar sua conta, o convite aparecerá aqui.</p>
+              </div>
+            ) : (
+              <ul className="record-list">
+                {invitations.map((invitation) => (
+                  <li className="record-row invitation-row" key={invitation.id}>
+                    <span className="record-icon">✉</span>
+                    <div className="record-info">
+                      <strong>{invitation.campaignName}</strong>
+                      <span>Convite de {invitation.invitedByName} · {formatDate(invitation.createdAt)}</span>
+                    </div>
+                    <div className="invitation-actions">
+                      <button className="primary-button" type="button" onClick={() => respondToInvitation(invitation, true)}>Aceitar</button>
+                      <button className="secondary-button" type="button" onClick={() => respondToInvitation(invitation, false)}>Recusar</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
+
+      <section className="panel activity-panel">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">PRESENCE</p>
+            <h2>Usuários conectados a este servidor</h2>
+          </div>
+          <span className="count-badge">{participants.length}</span>
+        </div>
+        <div className="presence-layout">
+          <ul className="record-list">
+            {participants.map((participant) => (
+              <li className="record-row" key={participant.id}>
+                <span className="avatar">{participant.name.slice(0, 1).toUpperCase()}</span>
+                <div className="record-info">
+                  <strong>{participant.name}{participant.id === account.id ? " (você)" : ""}</strong>
+                  <span>{participant.role === "master" ? "Mestre" : "Jogador"}{participant.characterName ? " · " + participant.characterName : ""}</span>
+                </div>
+                <span className={participant.status === "online" ? "presence-status online" : "presence-status reconnecting"}>
+                  {participant.status === "online" ? activityLabels[participant.activity] : "Reconectando…"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="activity-control">
+            <label htmlFor="activity-select">Atividade de teste</label>
+            <select id="activity-select" value={activity} onChange={(event) => updateActivity(event.target.value as Activity)}>
+              {activityOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
+        </div>
+      </section>
 
       <footer className="dev-footer">
         <span>Nordemval Companion · Local prototype</span>
-        <span>Automatic resume · 2-minute reconnect grace period</span>
+        <span>Local accounts · SQLite storage · Campaign folders</span>
       </footer>
     </main>
   );

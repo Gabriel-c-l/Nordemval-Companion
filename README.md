@@ -2,20 +2,31 @@
 
 [English](README.md) | [Português](README.pt-BR.md)
 
-**A browser-based workspace for tabletop RPG campaigns.**
+**A browser-based tabletop RPG campaign management platform.**
 
 Nordemval Companion connects Game Masters and players through campaign management, shared investigations, and real-time communication.
 
-## Current Platform
+## Initial Platform
 
-The first version runs on the Game Master's computer and is accessed through a web browser on the same local network (LAN). Players do not need to install an application or create a paid hosting account.
+The first release runs on the Game Master's computer and is accessed through a browser on the same local network (LAN). Players do not need to install an app or pay for hosting.
 
-The host computer must remain on while the group is using the platform. Internet access from outside the local network is not part of the first release.
+The host computer must remain powered on while the group uses the platform. Internet access from outside the LAN is out of scope for the first release.
 
-## Planned Product Areas
+## Accounts and Campaigns
+
+- The first account created on the server is the Master account.
+- Subsequent registrations are player accounts.
+- Each account uses a name and password; player accounts also provide a character name. No email is required.
+- The Master creates campaigns persisted in dedicated folders on the host computer.
+- Online players on the local network can receive invitations from the Master and must accept them.
+- Accounts, sessions, campaigns, memberships, and invitations are stored in SQLite under the local data/ directory.
+
+## Planned Areas
 
 ### Game Master
+
 - Monitor connected players and their current activities.
+- Create campaigns and invite online players.
 - Organize campaign content in a private library.
 - Distribute documents, images, letters, characters, and items to selected players.
 - Maintain private notes and campaign secrets.
@@ -23,47 +34,39 @@ The host computer must remain on while the group is using the platform. Internet
 - Manage the campaign shop and economy.
 
 ### Players
+
+- Join campaigns through invitations.
 - View and update digital character sheets.
-- Write character stories and personal journals.
+- Write character histories and journals.
 - Manage inventory and currency.
-- Build visual investigation boards with text, images, documents, and connections.
-- Keep personal notes about discovered characters.
+- Create visual investigation boards with text, images, documents, and connections.
+- Maintain personal notes about discovered characters.
 - Receive content from the Game Master in real time.
 
 ## Technology
 
-The initial implementation uses:
-- React and TypeScript for the web client.
+- React and TypeScript for the web application.
 - Node.js, Express, and Socket.IO for the local server and real-time events.
+- SQLite for accounts, authentication, and campaign metadata.
 - Vite for the development environment.
-
-Persistent storage, access control, and collaborative editing will be added in later implementation steps.
 
 ## Project Structure
 
-```text
-apps/
-  web/       React browser client
-  server/    Local API and real-time server
-packages/
-  shared/    Shared types and utilities (planned)
-docs/
-  product/
-  architecture/
-  design/
-  development/
-```
+    apps/
+      web/       React browser application
+      server/    Local API and real-time server
+    docs/
+      product/
+      architecture/
+      design/
+      development/
+
+Local data is stored under data/ at the repository root. Each campaign receives a folder under data/campaigns/. This folder is ignored by Git and should be included in host-computer backups.
 
 ## Development Status
 
-**Early implementation.** The current branch contains the first local real-time presence prototype. The test interface is intentionally basic and temporary; the final visual design will be implemented from the Figma work.
+**Early implementation.** The first version includes local accounts, real-time presence, campaign creation, and invitations. Full character sheets, content library, inventory, investigation boards, and shop will be developed incrementally.
 
-See [Local Development and LAN Testing](docs/development/local-testing.md) for setup instructions.
+The current interface is temporary and will be replaced with the approved Figma design.
 
-## Design Direction
-
-The visual design is being developed separately in Figma. The application structure and functionality will be implemented incrementally, then aligned with the approved design.
-
-## Author
-
-A personal software engineering project inspired by the Nordemval tabletop RPG campaign.
+See docs/development/local-testing.md for setup instructions.
