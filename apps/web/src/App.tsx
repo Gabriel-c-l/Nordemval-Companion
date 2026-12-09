@@ -819,6 +819,105 @@ export default function App() {
       </section>
 
 
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
+        isMaster ? (
+          <section className="panel character-panel">
+            <div className="panel-heading">
+              <div><p className="eyebrow">CHARACTER SHEETS</p><h2>Personagens da campanha</h2><p className="notes-subtitle">Vida, recursos e XP dos jogadores atualizados em tempo real.</p></div>
+              <span className="count-badge">{campaignCharacters.filter((item) => item.campaignId === selectedCampaignId).length}</span>
+            </div>
+            {!charactersReady ? <div className="empty-state compact-empty"><p>Carregando fichas…</p></div> :
+              <div className="master-character-grid">
+                {campaignCharacters.filter((item) => item.campaignId === selectedCampaignId).map((item) => {
+                  const character = item.character;
+                  const hpPercent = character ? Math.max(0, Math.min(100, character.hitPoints.current / Math.max(1, character.hitPoints.maximum) * 100)) : 0;
+                  return <article className="master-character-card" key={item.playerId}>
+                    <div className="master-character-heading">
+                      <div><strong>{character?.name || item.playerName}</strong><span>{character ? [character.species, character.className, character.subclass].filter(Boolean).join(" · ") : "Ficha ainda não preenchida"}</span></div>
+                      {character && <span className="character-level">Nv. {character.level}</span>}
+                    </div>
+                    {character ? <>
+                      <div className="character-live-stats">
+                        <div className="live-stat"><span>Vida</span><strong>{character.hitPoints.current} / {character.hitPoints.maximum}</strong><div className="character-progress"><span className="hp-progress" style={{ width: hpPercent + "%" }} /></div></div>
+                        <div className="live-stat"><span>{character.resource.name || "Recurso"}</span><strong>{character.resource.current} / {character.resource.maximum}</strong></div>
+                        <div className="live-stat"><span>Experiência</span><strong>{character.experience.toLocaleString("pt-BR")} XP</strong></div>
+                      </div>
+                      {character.entries.length > 0 && <p className="master-character-entries">{character.entries.slice(0, 4).map((entry) => entry.name).join(" · ")}{character.entries.length > 4 ? " · +" + (character.entries.length - 4) : ""}</p>}
+                      <span className="note-updated-at">{item.updatedAt ? "Atualizado em " + formatDate(item.updatedAt) : ""}</span>
+                    </> : <p className="help-text">O jogador ainda não salvou as informações do personagem.</p>}
+                  </article>;
+                })}
+                {campaignCharacters.filter((item) => item.campaignId === selectedCampaignId).length === 0 && <div className="empty-state compact-empty"><strong>Nenhum jogador nesta campanha</strong><p>As fichas aparecerão aqui quando os jogadores entrarem na campanha.</p></div>}
+              </div>}
+          </section>
+        ) : (
+          <section className="panel character-panel">
+            <div className="panel-heading">
+              <div><p className="eyebrow">MY CHARACTER</p><h2>Ficha do personagem</h2><p className="notes-subtitle">Preencha conforme o Livro do Jogador. A ficha salva automaticamente e o Mestre acompanha os dados em tempo real.</p></div>
+              <div className={"character-save-state " + characterSaveStatus}>
+                {characterSaveStatus === "saving" ? "Salvando…" : characterSaveStatus === "saved" ? "Salvo" : characterSaveStatus === "error" ? "Falha ao salvar" : characterSaveStatus === "pending" ? "Alterações pendentes" : "Novo personagem"}
+              </div>
+            </div>
+            {!characterReady ? <div className="empty-state compact-empty"><p>Carregando sua ficha…</p></div> : <>
+              {characterSaveStatus === "error" && <div className="character-save-error"><span>Não foi possível salvar. Verifique a conexão e tente novamente.</span><button className="secondary-button compact-button" type="button" onClick={() => { setCharacterSaveStatus("pending"); setCharacterRetry((value) => value + 1); }}>Tentar novamente</button></div>}
+              <section className="character-section">
+                <div className="character-section-heading"><div><h3>Identidade</h3><p>Informações básicas do personagem nesta campanha.</p></div></div>
+                <div className="character-field-grid">
+                  <label className="character-field character-field-wide">Nome<input value={characterSheet.name} onChange={(event) => updateCharacter({ name: event.target.value })} placeholder="Nome do personagem" maxLength={60} /></label>
+                  <label className="character-field">Raça / espécie<input value={characterSheet.species} onChange={(event) => updateCharacter({ species: event.target.value })} placeholder="Ex.: Elfo" maxLength={80} /></label>
+                  <label className="character-field">Classe<input value={characterSheet.className} onChange={(event) => updateCharacter({ className: event.target.value })} placeholder="Ex.: Mago" maxLength={80} /></label>
+                  <label className="character-field">Subclasse<input value={characterSheet.subclass} onChange={(event) => updateCharacter({ subclass: event.target.value })} placeholder="Preencha quando escolher" maxLength={80} /></label>
+                  <label className="character-field">Antecedente<input value={characterSheet.background} onChange={(event) => updateCharacter({ background: event.target.value })} placeholder="Ex.: Artesão de Guilda" maxLength={100} /></label>
+                  <label className="character-field">Nível<input type="number" min={1} max={20} value={characterSheet.level} onChange={(event) => updateCharacter({ level: Math.max(1, Math.min(20, Number(event.target.value) || 1)) })} /></label>
+                  <label className="character-field">Experiência (XP)<input type="number" min={0} max={99999999} value={characterSheet.experience} onChange={(event) => updateCharacter({ experience: Math.max(0, Number(event.target.value) || 0) })} /></label>
+                </div>
+              </section>
+              <section className="character-section">
+                <div className="character-section-heading"><div><h3>Vida e recursos</h3><p>Atualize durante a sessão; o Mestre acompanha ao vivo.</p></div></div>
+                <div className="character-vitals-grid">
+                  <div className="character-vital-card">
+                    <div className="character-vital-title"><strong>Pontos de vida</strong><span>{characterSheet.hitPoints.current} / {characterSheet.hitPoints.maximum}</span></div>
+                    <div className="character-progress"><span className="hp-progress" style={{ width: Math.max(0, Math.min(100, characterSheet.hitPoints.current / Math.max(1, characterSheet.hitPoints.maximum) * 100)) + "%" }} /></div>
+                    <div className="character-number-fields">
+                      <label>Atual<input type="number" min={0} max={9999} value={characterSheet.hitPoints.current} onChange={(event) => updateCharacterHitPoints("current", Math.max(0, Number(event.target.value) || 0))} /></label>
+                      <label>Máximo<input type="number" min={1} max={9999} value={characterSheet.hitPoints.maximum} onChange={(event) => updateCharacterHitPoints("maximum", Math.max(1, Number(event.target.value) || 1))} /></label>
+                      <label>Temporários<input type="number" min={0} max={9999} value={characterSheet.hitPoints.temporary} onChange={(event) => updateCharacterHitPoints("temporary", Math.max(0, Number(event.target.value) || 0))} /></label>
+                    </div>
+                  </div>
+                  <div className="character-vital-card">
+                    <div className="character-vital-title"><strong>Recurso de classe</strong><span>{characterSheet.resource.current} / {characterSheet.resource.maximum}</span></div>
+                    <div className="character-number-fields resource-fields">
+                      <label>Nome<input value={characterSheet.resource.name} onChange={(event) => updateCharacterResource("name", event.target.value)} placeholder="Mana, Ki, Fúria…" maxLength={40} /></label>
+                      <label>Atual<input type="number" min={0} max={9999} value={characterSheet.resource.current} onChange={(event) => updateCharacterResource("current", Math.max(0, Number(event.target.value) || 0))} /></label>
+                      <label>Máximo<input type="number" min={0} max={9999} value={characterSheet.resource.maximum} onChange={(event) => updateCharacterResource("maximum", Math.max(0, Number(event.target.value) || 0))} /></label>
+                    </div>
+                  </div>
+                </div>
+              </section>
+              <section className="character-section">
+                <div className="character-section-heading"><div><h3>Atributos</h3><p>Registre os valores da sua ficha.</p></div></div>
+                <div className="character-abilities-grid">
+                  {(Object.keys(abilityLabels) as (keyof CharacterSheet["abilities"])[]).map((ability) => <label className="character-ability" key={ability}><span>{abilityLabels[ability]}</span><input type="number" min={0} max={99} value={characterSheet.abilities[ability]} onChange={(event) => updateCharacterAbility(ability, Math.max(0, Number(event.target.value) || 0))} /></label>)}
+                </div>
+              </section>
+              <section className="character-section">
+                <div className="character-section-heading"><div><h3>Magias, habilidades e passivas</h3><p>Cadastre apenas o nome e a origem. Consulte o livro para as regras completas.</p></div><span className="count-badge">{characterSheet.entries.length}</span></div>
+                <form className="character-entry-form" onSubmit={addCharacterEntry}>
+                  <label>Nome<input value={newEntryName} onChange={(event) => setNewEntryName(event.target.value)} placeholder="Nome conforme o livro" maxLength={100} required /></label>
+                  <label>Categoria<select value={newEntryCategory} onChange={(event) => setNewEntryCategory(event.target.value as CharacterEntryCategory)}><option value="passive">Passiva</option><option value="ability">Habilidade</option><option value="spell">Magia</option><option value="other">Outro</option></select></label>
+                  <label>Origem (opcional)<input value={newEntrySource} onChange={(event) => setNewEntrySource(event.target.value)} placeholder="Classe, subclasse, espécie…" maxLength={120} /></label>
+                  <button className="primary-button" type="submit">Adicionar</button>
+                </form>
+                {characterSheet.entries.length === 0 ? <div className="empty-state compact-empty character-entry-empty"><strong>Nenhuma habilidade cadastrada</strong><p>Adicione as magias, passivas e habilidades que seu personagem possui.</p></div> :
+                  <div className="character-entry-list">{characterSheet.entries.map((entry) => <article className="character-entry-card" key={entry.id}><div><span className={"entry-category " + entry.category}>{entryCategoryLabels[entry.category]}</span><strong>{entry.name}</strong>{entry.source && <span className="entry-source">{entry.source}</span>}</div><button className="danger-button" type="button" onClick={() => removeCharacterEntry(entry.id)}>Remover</button></article>)}</div>}
+              </section>
+              <p className="character-footer-hint">Sua ficha é individual nesta campanha. Você pode atualizar vida e recursos durante a sessão; o Mestre acompanha os valores em tempo real.</p>
+            </>}
+          </section>
+        )
+      )}
+
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
         <section className="panel notes-panel">
           <div className="panel-heading">
