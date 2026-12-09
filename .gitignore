@@ -1,4 +1,4 @@
-﻿# Dependencies
+﻿﻿# Dependencies
 node_modules/
 
 # Build output
@@ -13,10 +13,11 @@ coverage/
 .env.*
 !.env.example
 
-# Local databases
+# Local databases and application data
 *.db
 *.sqlite
 *.sqlite3
+/data/
 
 # User uploaded files and local storage
 apps/server/uploads/
