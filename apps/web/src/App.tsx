@@ -106,7 +106,7 @@ function NumericInput({ label, value, min = 0, max = 99999999, className = "", d
 
   function commit() {
     setFocused(false);
-    if (draft.trim() === "" || !/^\\d+$/.test(draft)) {
+    if (draft.trim() === "" || !/^\d+$/.test(draft)) {
       setDraft(String(value));
       return;
     }
@@ -127,7 +127,7 @@ function NumericInput({ label, value, min = 0, max = 99999999, className = "", d
         onFocus={() => setFocused(true)}
         onChange={(event) => {
           const nextValue = event.target.value;
-          if (/^\\d*$/.test(nextValue)) setDraft(nextValue);
+          if (/^\d*$/.test(nextValue)) setDraft(nextValue);
         }}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -203,7 +203,7 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
       </div>
       {item.levelUpRequested && nextLevel && (
         <div className="level-up-request-banner">
-          **Solicitação de evolução**
+          <strong>Solicitação de evolução</strong>
           {item.playerName} pediu para avançar ao nível {nextLevel.level}. Converse com o jogador e atualize o nível quando estiver pronto.
         </div>
       )}
@@ -712,14 +712,6 @@ export default function App() {
     setCharacterSheet((current) => ({ ...current, ...patch }));
     setCharacterDirty(true);
     setCharacterSaveStatus("pending");
-  }
-
-  function updateCharacterHitPoints(field: keyof CharacterSheet["hitPoints"], value: number) {
-    updateCharacter({ hitPoints: { ...characterSheet.hitPoints, [field]: value } });
-  }
-
-  function updateCharacterResource(field: keyof CharacterSheet["resource"], value: string | number) {
-    updateCharacter({ resource: { ...characterSheet.resource, [field]: value } });
   }
 
   function updateCharacterAbility(field: keyof CharacterSheet["abilities"], value: number) {
