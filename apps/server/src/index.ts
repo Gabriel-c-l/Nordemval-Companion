@@ -259,6 +259,8 @@ CREATE TABLE IF NOT EXISTS campaign_quest_player_states (
   review_message TEXT NOT NULL DEFAULT '',
   reward_text TEXT NOT NULL DEFAULT '',
   xp_awarded INTEGER NOT NULL DEFAULT 0 CHECK (xp_awarded >= 0),
+  reward_coins_cp INTEGER NOT NULL DEFAULT 0 CHECK (reward_coins_cp >= 0),
+  reward_items_json TEXT NOT NULL DEFAULT '[]',
   completion_notice_dismissed INTEGER NOT NULL DEFAULT 0 CHECK (completion_notice_dismissed IN (0, 1)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -303,6 +305,14 @@ if (!campaignColumns.some((column) => column.name === "notes_last_saved_at")) {
 }
 if (!campaignColumns.some((column) => column.name === "notes_dirty")) {
   database.exec("ALTER TABLE campaigns ADD COLUMN notes_dirty INTEGER NOT NULL DEFAULT 0");
+}
+
+const questPlayerStateColumns = database.prepare("PRAGMA table_info(campaign_quest_player_states)").all() as Array<{ name: string }>;
+if (!questPlayerStateColumns.some((column) => column.name === "reward_coins_cp")) {
+  database.exec("ALTER TABLE campaign_quest_player_states ADD COLUMN reward_coins_cp INTEGER NOT NULL DEFAULT 0");
+}
+if (!questPlayerStateColumns.some((column) => column.name === "reward_items_json")) {
+  database.exec("ALTER TABLE campaign_quest_player_states ADD COLUMN reward_items_json TEXT NOT NULL DEFAULT '[]'");
 }
 
 const AUTH_COOKIE_NAME = "nordemval_session";
@@ -1735,6 +1745,8 @@ type QuestPlayerStateRow = {
   review_message: string;
   reward_text: string;
   xp_awarded: number;
+  reward_coins_cp: number;
+  reward_items_json: string;
   completion_notice_dismissed: number;
   updated_at: string | null;
 };
@@ -1747,6 +1759,15 @@ function serializeQuestPlayerState(row: QuestPlayerStateRow): Record<string, unk
     reviewMessage: row.review_message,
     rewardText: row.reward_text,
     xpAwarded: row.xp_awarded,
+    rewardCoinsCp: row.reward_coins_cp,
+    rewardItems: (() => {
+      try {
+        const parsed = JSON.parse(row.reward_items_json) as unknown;
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })(),
     notificationPending: row.status === "completed" && row.completion_notice_dismissed === 0,
     updatedAt: row.updated_at,
   };
@@ -1794,7 +1815,9 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
       ? (database.prepare(
           "SELECT u.id AS player_user_id, u.display_name AS player_name, COALESCE(ps.status, 'active') AS status, " +
           "COALESCE(ps.review_message, '') AS review_message, COALESCE(ps.reward_text, '') AS reward_text, " +
-          "COALESCE(ps.xp_awarded, 0) AS xp_awarded, COALESCE(ps.completion_notice_dismissed, 1) AS completion_notice_dismissed, " +
+          "COALESCE(ps.xp_awarded, 0) AS xp_awarded, COALESCE(ps.reward_coins_cp, 0) AS reward_coins_cp, " +
+          "COALESCE(ps.reward_items_json, '[]') AS reward_items_json, " +
+          "COALESCE(ps.completion_notice_dismissed, 1) AS completion_notice_dismissed, " +
           "ps.updated_at FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
           "LEFT JOIN campaign_quest_player_states ps ON ps.quest_id = ? AND ps.player_user_id = u.id " +
           "WHERE m.campaign_id = ? AND u.role = 'player' AND (? = 'all' OR EXISTS (" +
@@ -1807,7 +1830,9 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
       ? database.prepare(
           "SELECT ? AS player_user_id, u.display_name AS player_name, COALESCE(ps.status, 'active') AS status, " +
           "COALESCE(ps.review_message, '') AS review_message, COALESCE(ps.reward_text, '') AS reward_text, " +
-          "COALESCE(ps.xp_awarded, 0) AS xp_awarded, COALESCE(ps.completion_notice_dismissed, 1) AS completion_notice_dismissed, " +
+          "COALESCE(ps.xp_awarded, 0) AS xp_awarded, COALESCE(ps.reward_coins_cp, 0) AS reward_coins_cp, " +
+          "COALESCE(ps.reward_items_json, '[]') AS reward_items_json, " +
+          "COALESCE(ps.completion_notice_dismissed, 1) AS completion_notice_dismissed, " +
           "ps.updated_at FROM users u LEFT JOIN campaign_quest_player_states ps ON ps.quest_id = ? AND ps.player_user_id = u.id " +
           "WHERE u.id = ?",
         ).get(account.id, quest.id, account.id) as QuestPlayerStateRow | undefined
@@ -1904,8 +1929,8 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
   const questId = String(request.params.questId);
   const playerId = String(request.params.playerId);
   const quest = database.prepare(
-    "SELECT id, access_level FROM campaign_quests WHERE id = ? AND campaign_id = ?",
-  ).get(questId, campaign.id) as { id: string; access_level: QuestAccessLevel } | undefined;
+    "SELECT id, title, access_level FROM campaign_quests WHERE id = ? AND campaign_id = ?",
+  ).get(questId, campaign.id) as { id: string; title: string; access_level: QuestAccessLevel } | undefined;
   if (!quest || !playerCanAccessQuest(questId, quest.access_level, playerId) || !campaignPlayerExists(campaign.id, playerId)) {
     response.status(404).json({ error: "Missão ou jogador não encontrado." });
     return;
@@ -1921,12 +1946,59 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
   const xpAwarded: number = body.xpAwarded === undefined
     ? 0
     : typeof body.xpAwarded === "number" ? body.xpAwarded : Number.NaN;
+
+  const currencyValues: Record<"cp" | "sp" | "ep" | "gp" | "pp", number> = {
+    cp: 1, sp: 10, ep: 50, gp: 100, pp: 1000,
+  };
+  const rawCoins = body.coinRewards && typeof body.coinRewards === "object" && !Array.isArray(body.coinRewards)
+    ? body.coinRewards as Record<string, unknown>
+    : {};
+  const coinRewards = {
+    cp: rawCoins.cp === undefined ? 0 : rawCoins.cp,
+    sp: rawCoins.sp === undefined ? 0 : rawCoins.sp,
+    ep: rawCoins.ep === undefined ? 0 : rawCoins.ep,
+    gp: rawCoins.gp === undefined ? 0 : rawCoins.gp,
+    pp: rawCoins.pp === undefined ? 0 : rawCoins.pp,
+  };
+  const coinsAreValid = (Object.keys(coinRewards) as Array<keyof typeof coinRewards>).every((currency) =>
+    typeof coinRewards[currency] === "number" && Number.isInteger(coinRewards[currency]) &&
+    (coinRewards[currency] as number) >= 0 && (coinRewards[currency] as number) <= 99999999);
+  const rewardCoinsCp = coinsAreValid
+    ? (Object.keys(coinRewards) as Array<keyof typeof coinRewards>)
+        .reduce((total, currency) => total + (coinRewards[currency] as number) * currencyValues[currency], 0)
+    : Number.NaN;
+  const rewardCategories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
+  const rawRewardItems = body.rewardItems === undefined ? [] : body.rewardItems;
+  const rewardItems: Array<{ name: string; description: string; category: string; quantity: number }> = [];
+  let rewardItemsAreValid = Array.isArray(rawRewardItems) && rawRewardItems.length <= 30;
+  if (rewardItemsAreValid) {
+    for (const rawItem of rawRewardItems as unknown[]) {
+      if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+        rewardItemsAreValid = false;
+        break;
+      }
+      const item = rawItem as Record<string, unknown>;
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const description = typeof item.description === "string" ? item.description.trim() : "";
+      const category = typeof item.category === "string" && rewardCategories.includes(item.category) ? item.category : "";
+      const quantity = item.quantity;
+      if (!name || name.length > 100 || description.length > 1000 || !category ||
+          typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+        rewardItemsAreValid = false;
+        break;
+      }
+      rewardItems.push({ name, description, category, quantity });
+    }
+  }
+
   if (!body.approved && (!feedback || feedback.length > 1000)) {
     response.status(400).json({ error: "Explique ao jogador o que ainda falta concluir (até 1.000 caracteres)." });
     return;
   }
-  if (body.approved && (!Number.isInteger(xpAwarded) || xpAwarded < 0 || xpAwarded > 1000000 || rewardText.length > 2000)) {
-    response.status(400).json({ error: "Informe uma quantidade de XP entre 0 e 1.000.000 e uma descrição de recompensa válida." });
+  if (body.approved && (!Number.isInteger(xpAwarded) || xpAwarded < 0 || xpAwarded > 1000000 ||
+      rewardText.length > 2000 || !coinsAreValid || !Number.isSafeInteger(rewardCoinsCp) ||
+      !rewardItemsAreValid)) {
+    response.status(400).json({ error: "Confira o XP, as moedas e os itens informados nas recompensas." });
     return;
   }
   const currentState = database.prepare(
@@ -1956,6 +2028,7 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
     characterLevelUpRequested = row.level_up_requested === 1;
   }
 
+  let economyUpdated = false;
   database.exec("BEGIN IMMEDIATE");
   try {
     if (awardedCharacter) {
@@ -1963,15 +2036,60 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
         "UPDATE campaign_characters SET data_json = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
       ).run(JSON.stringify(awardedCharacter), now, campaign.id, playerId);
     }
+
+    if (body.approved && rewardCoinsCp > 0) {
+      database.prepare(
+        "INSERT OR IGNORE INTO campaign_wallets (campaign_id, player_user_id, balance_cp, updated_at) VALUES (?, ?, 0, ?)",
+      ).run(campaign.id, playerId, now);
+      const wallet = database.prepare(
+        "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaign.id, playerId) as { balance_cp: number };
+      const newBalance = wallet.balance_cp + rewardCoinsCp;
+      if (!Number.isSafeInteger(newBalance)) {
+        throw new Error("A carteira do jogador atingiria um valor máximo permitido.");
+      }
+      database.prepare(
+        "UPDATE campaign_wallets SET balance_cp = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+      ).run(newBalance, now, campaign.id, playerId);
+      database.prepare(
+        "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+        "VALUES (?, ?, ?, ?, 'credit', ?, ?, ?)",
+      ).run(randomUUID(), campaign.id, playerId, account.id, rewardCoinsCp,
+        "Recompensa da missão: " + quest.title, now);
+      economyUpdated = true;
+    }
+
+    if (body.approved && rewardItems.length > 0) {
+      const addItem = database.prepare(
+        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, quantity, created_at, updated_at) " +
+        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+      );
+      const addTransaction = database.prepare(
+        "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+        "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
+      );
+      for (const item of rewardItems) {
+        addItem.run(randomUUID(), campaign.id, playerId, item.name, item.description, item.category, item.quantity, now, now);
+        addTransaction.run(randomUUID(), campaign.id, playerId, account.id,
+          "Recompensa da missão: " + item.name + " ×" + item.quantity + " · " + quest.title, now);
+      }
+      economyUpdated = true;
+    }
+
     database.prepare(
       "UPDATE campaign_quest_player_states SET status = ?, review_message = ?, reward_text = ?, xp_awarded = ?, " +
-      "completion_notice_dismissed = 0, updated_at = ? WHERE quest_id = ? AND player_user_id = ?",
+      "reward_coins_cp = ?, reward_items_json = ?, completion_notice_dismissed = 0, updated_at = ? " +
+      "WHERE quest_id = ? AND player_user_id = ?",
     ).run(body.approved ? "completed" : "needs_work", body.approved ? "" : feedback,
-      body.approved ? rewardText : "", body.approved ? xpAwarded : 0, now, questId, playerId);
+      body.approved ? rewardText : "", body.approved ? xpAwarded : 0,
+      body.approved ? rewardCoinsCp : 0,
+      body.approved ? JSON.stringify(rewardItems) : "[]",
+      now, questId, playerId);
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
-    throw error;
+    response.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível registrar as recompensas." });
+    return;
   }
 
   if (awardedCharacter) {
@@ -1987,6 +2105,7 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
     io.to("account:" + playerId).emit("campaign:character:update", payload);
     io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", payload);
   }
+  if (economyUpdated) emitEconomyUpdate(campaign.id, playerId, campaign.owner_user_id);
   emitQuestUpdate(campaign.id, campaign.owner_user_id);
   response.json({ ok: true, status: body.approved ? "completed" : "needs_work" });
 });
