@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 
 type ParticipantRole = "master" | "player";
@@ -23,6 +23,15 @@ type JoinResponse =
   | { ok: true; participant: Participant }
   | { ok: false; error: string };
 
+type ServerToClientEvents = {
+  "presence:update": (participants: Participant[]) => void;
+};
+
+type ClientToServerEvents = {
+  "session:join": (payload: { name: string; role: ParticipantRole }, acknowledge: (response: JoinResponse) => void) => void;
+  "activity:update": (activity: Activity) => void;
+};
+
 const activityLabels: Record<Activity, string> = {
   idle: "Disponível",
   reading: "Lendo conteúdo",
@@ -35,7 +44,10 @@ const activityLabels: Record<Activity, string> = {
 const activityOptions = Object.entries(activityLabels) as [Activity, string][];
 
 export default function App() {
-  const socket = useMemo<Socket>(() => io({ autoConnect: false }), []);
+  const socket = useMemo<Socket<ServerToClientEvents, ClientToServerEvents>>(
+    () => io<ServerToClientEvents, ClientToServerEvents>({ autoConnect: false }),
+    [],
+  );
   const [connected, setConnected] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [name, setName] = useState("");
@@ -74,7 +86,7 @@ export default function App() {
     };
   }, [socket]);
 
-  function joinSession(event: React.FormEvent<HTMLFormElement>) {
+  function joinSession(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     socket.connect();
