@@ -1918,12 +1918,14 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
   }
   const feedback = typeof body.feedback === "string" ? body.feedback.trim() : "";
   const rewardText = typeof body.rewardText === "string" ? body.rewardText.trim() : "";
-  const xpAwarded = body.xpAwarded === undefined ? 0 : body.xpAwarded;
+  const xpAwarded: number = body.xpAwarded === undefined
+    ? 0
+    : typeof body.xpAwarded === "number" ? body.xpAwarded : Number.NaN;
   if (!body.approved && (!feedback || feedback.length > 1000)) {
     response.status(400).json({ error: "Explique ao jogador o que ainda falta concluir (até 1.000 caracteres)." });
     return;
   }
-  if (body.approved && (typeof xpAwarded !== "number" || !Number.isInteger(xpAwarded) || xpAwarded < 0 || xpAwarded > 1000000 || rewardText.length > 2000)) {
+  if (body.approved && (!Number.isInteger(xpAwarded) || xpAwarded < 0 || xpAwarded > 1000000 || rewardText.length > 2000)) {
     response.status(400).json({ error: "Informe uma quantidade de XP entre 0 e 1.000.000 e uma descrição de recompensa válida." });
     return;
   }
@@ -1965,7 +1967,7 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
       "UPDATE campaign_quest_player_states SET status = ?, review_message = ?, reward_text = ?, xp_awarded = ?, " +
       "completion_notice_dismissed = 0, updated_at = ? WHERE quest_id = ? AND player_user_id = ?",
     ).run(body.approved ? "completed" : "needs_work", body.approved ? "" : feedback,
-      body.approved ? rewardText : "", body.approved ? xpAwarded as number : 0, now, questId, playerId);
+      body.approved ? rewardText : "", body.approved ? xpAwarded : 0, now, questId, playerId);
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
