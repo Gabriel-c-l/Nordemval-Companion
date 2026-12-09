@@ -6,6 +6,7 @@
 
 - Node.js 22.12 ou superior.
 - npm 10 ou superior.
+- Windows no computador anfitrião para o seletor nativo de pastas nesta versão.
 - Dispositivos conectados à mesma rede Wi-Fi ou LAN cabeada.
 
 ## Instalar dependências e iniciar
@@ -31,21 +32,22 @@ Não é necessário e-mail. Os nomes de conta são únicos dentro daquele servid
 
 ## Criar uma campanha e convidar jogadores
 
-1. No painel do Mestre, crie uma campanha.
-2. O servidor cria uma pasta própria em data/campaigns/<campaign-id>.
-3. A pasta começa com subpastas para assets, documents, exports e backups.
-4. Jogadores conectados aparecem na lista do Mestre.
-5. Escolha uma campanha e envie o convite.
-6. O jogador aceita ou recusa no próprio painel. Ao aceitar, a campanha aparece em sua lista.
+1. No painel do Mestre, informe o nome da campanha e clique em Criar.
+2. O servidor abre o seletor nativo de pastas do Windows no computador anfitrião.
+3. Escolha a pasta onde deseja armazenar a campanha. O Nordemval cria dentro dela uma pasta com o nome da campanha e um sufixo único.
+4. Dentro da campanha são criadas as subpastas assets, documents, exports e backups, além do arquivo campaign.json.
+5. Se cancelar o seletor, a campanha não será criada.
+6. Jogadores conectados aparecem na lista do Mestre.
+7. Escolha uma campanha e envie o convite. Jogadores que já participam ou já têm convite pendente aparecem com o botão desabilitado.
+8. O jogador aceita ou recusa o convite no próprio painel. Ao aceitar, a campanha aparece em sua lista.
 
 ## Armazenamento local
 
-Por padrão, os dados ficam na pasta data/ na raiz do repositório:
+Por padrão, a base de contas e metadados fica em data/nordemval.sqlite na raiz do repositório. Cada campanha fica na pasta escolhida pelo Mestre. O caminho selecionado é armazenado no banco de dados local.
 
-- data/nordemval.sqlite: contas, sessões de login, campanhas, membros e convites.
-- data/campaigns/<campaign-id>/: arquivos e dados de cada campanha.
+A pasta data/ é ignorada pelo Git. Faça backup do banco de dados e de todas as pastas de campanha para preservar as contas e campanhas. É possível definir outro local para o banco de dados com a variável de ambiente NORDEMVAL_DATA_DIR.
 
-A pasta data/ é ignorada pelo Git. Faça backup dela para preservar contas e campanhas. É possível definir outro local com a variável de ambiente NORDEMVAL_DATA_DIR.
+Campanhas criadas por versões anteriores podem continuar na pasta data/campaigns/<campaign-id>; novas campanhas usam a pasta escolhida no seletor.
 
 ## Limitações e segurança
 
@@ -53,6 +55,7 @@ A pasta data/ é ignorada pelo Git. Faça backup dela para preservar contas e ca
 - Todos os participantes devem conseguir acessar o computador pela rede local.
 - O primeiro protótipo suporta uma conta Mestre por servidor; os cadastros seguintes são de jogadores.
 - As senhas são derivadas com scrypt e nunca são armazenadas em texto puro. A autenticação do navegador usa cookies HttpOnly.
+- O seletor nativo de pastas desta versão é implementado para Windows. Outros sistemas operacionais precisam de um seletor específico antes de serem usados como host.
 - O servidor usa HTTP na LAN de desenvolvimento; não use redes públicas ou não confiáveis para dados sensíveis. HTTPS será necessário antes de qualquer exposição fora de uma rede confiável.
 - A presença em tempo real é mantida em memória. Se a conexão cair, o participante permanece como reconectando por até dois minutos e volta automaticamente quando o navegador se reconectar.
 - O servidor não consegue impedir que o sistema operacional suspenda a conexão durante o standby do celular; ele recupera a sessão quando o navegador retorna.
