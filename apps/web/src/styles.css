@@ -499,3 +499,59 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
   .quest-objective { padding: 8px; }
   .quest-objective-actions { justify-content: flex-start; flex-wrap: wrap; }
 }
+
+
+/* Quest participation, completion review and rewards */
+.quest-reviews-section, .quest-participants-section { margin-top: 15px; padding-top: 13px; border-top: 1px solid #e6e9e1; }
+.quest-review-card { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid #dce3d7; background: #f6f8f3; }
+.quest-review-player { display: flex; align-items: center; gap: 10px; }
+.quest-review-emblem { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border: 1px solid #d8dfd0; border-radius: 50%; color: #72866a; background: #eaf0e5; font-size: 16px; }
+.quest-review-player > div { display: flex; flex-direction: column; gap: 3px; }
+.quest-review-player strong { color: #3f4d39; font-size: 11px; }
+.quest-review-player small { color: #828a7b; font-size: 9px; }
+.quest-review-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quest-review-actions .primary-button, .quest-review-actions .secondary-button { min-height: 31px; padding: 0 10px; font-size: 10px; }
+.quest-review-form { display: flex; flex-direction: column; gap: 9px; padding-top: 10px; border-top: 1px solid #e0e5db; }
+.quest-review-form > p { margin: 0; color: #687261; font-size: 10px; line-height: 1.5; }
+.quest-review-form > label { display: flex; flex-direction: column; gap: 5px; margin: 0; color: #65705f; font-size: 9px; }
+.quest-review-form input, .quest-review-form textarea { min-height: 34px; font-size: 10px; }
+.quest-review-form textarea { line-height: 1.5; }
+.quest-participant-list { display: flex; flex-direction: column; gap: 1px; }
+.quest-participant-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #eceee8; }
+.quest-participant-row:last-child { border-bottom: 0; }
+.quest-participant-row > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.quest-participant-row strong { color: #4a5544; font-size: 10px; }
+.quest-participant-row small { color: #858c80; font-size: 9px; line-height: 1.4; }
+.participation-abandoned { color: #8b5b51; background: #f5e9e6; }
+.participation-completion_requested { color: #806a3f; background: #f4efdf; }
+.participation-needs_work { color: #895a46; background: #f6eae2; }
+.participation-completed { color: #416648; background: #e7efe5; }
+.quest-participation-banner { display: flex; flex-direction: column; gap: 5px; margin-top: 13px; padding: 12px 13px; border-left: 3px solid #aab59e; background: #f2f4ee; }
+.quest-participation-banner strong { color: #4c5946; font-size: 11px; }
+.quest-participation-banner p { margin: 0; color: #687261; font-size: 10px; line-height: 1.55; white-space: pre-wrap; }
+.quest-participation-banner small { color: #7d8577; font-size: 9px; line-height: 1.5; }
+.quest-participation-banner.pending { border-left-color: #b69b64; background: #f7f3e9; }
+.quest-participation-banner.needs-work { border-left-color: #b27c61; background: #f8eee8; }
+.quest-participation-banner.abandoned { border-left-color: #a9786e; background: #f5eeec; }
+.quest-participation-banner.completed { border-left-color: #7c9a76; background: #edf3e9; }
+.quest-player-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 13px; padding-top: 12px; border-top: 1px solid #e8eae3; }
+.quest-player-actions .primary-button, .quest-player-actions .secondary-button { min-height: 34px; padding: 0 11px; font-size: 10px; }
+.quest-reward-toast { position: fixed; z-index: 1000; right: 24px; bottom: 24px; display: flex; width: min(410px, calc(100vw - 32px)); gap: 13px; padding: 17px; border: 1px solid #cbd6c3; background: #fbfcf8; box-shadow: 0 16px 50px rgba(35, 47, 31, .22); animation: quest-reward-arrive .35s ease-out both; }
+.quest-reward-sparkle { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border-radius: 50%; color: #806d3d; background: #f2ecd9; font-size: 21px; }
+.quest-reward-content { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: flex-start; gap: 6px; }
+.quest-reward-content .eyebrow { margin: 0; color: #8a7a51; font-size: 8px; letter-spacing: .12em; }
+.quest-reward-content h3 { margin: 0; color: #3b4c36; font-family: Georgia, serif; font-size: 19px; font-weight: 600; }
+.quest-reward-content > strong { color: #59664e; font-size: 11px; }
+.quest-reward-content > p { margin: 0; color: #616b59; font-size: 10px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quest-reward-content > p.quest-reward-xp { color: #687e55; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.quest-reward-content > small { color: #909586; font-size: 9px; line-height: 1.45; }
+.quest-reward-content > button { margin-top: 5px; }
+@keyframes quest-reward-arrive { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 600px) {
+  .quest-review-actions { align-items: stretch; flex-direction: column; }
+  .quest-review-actions button { width: 100%; }
+  .quest-participant-row { align-items: flex-start; flex-direction: column; }
+  .quest-player-actions { align-items: stretch; flex-direction: column; }
+  .quest-player-actions button { width: 100%; }
+  .quest-reward-toast { right: 12px; bottom: 12px; width: calc(100vw - 24px); padding: 13px; }
+}
