@@ -975,7 +975,7 @@ app.put("/api/campaigns/:campaignId/characters/:playerId/admin", requireAuth, (r
     response.status(400).json({ error: error instanceof Error ? error.message : "Os valores enviados são inválidos." });
     return;
   }
-  next.hitPoints.current = Math.min(next.hitPoints.current, Math.max(next.hitPoints.maximum, next.hitPoints.temporary));
+  next.hitPoints.current = Math.min(next.hitPoints.current, next.hitPoints.maximum);
   next.resource.current = Math.min(next.resource.current, next.resource.maximum);
 
   const updatedAt = new Date().toISOString();
