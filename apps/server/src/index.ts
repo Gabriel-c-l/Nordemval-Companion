@@ -411,7 +411,7 @@ if (account.role !== "master") {
 }
 
 const campaign = database.prepare("SELECT id, name FROM campaigns WHERE id = ? AND owner_user_id = ?")
-  .get(request.params.campaignId, account.id) as { id: string; name: string } | undefined;
+  .get(String(request.params.campaignId), account.id) as { id: string; name: string } | undefined;
 if (!campaign) {
   response.status(404).json({ error: "Campanha não encontrada." });
   return;
@@ -498,7 +498,7 @@ if (typeof accept !== "boolean") {
 }
 
 const invitation = database.prepare("SELECT id, campaign_id, status FROM campaign_invitations WHERE id = ? AND invited_user_id = ?")
-  .get(request.params.invitationId, account.id) as { id: string; campaign_id: string; status: string } | undefined;
+  .get(String(request.params.invitationId), account.id) as { id: string; campaign_id: string; status: string } | undefined;
 if (!invitation) {
   response.status(404).json({ error: "Convite não encontrado." });
   return;
