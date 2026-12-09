@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { io } from "socket.io-client";
 
 type Currency = "cp" | "sp" | "ep" | "gp" | "pp";
@@ -215,7 +215,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
   }
 
-  function adjustWallet(event: React.FormEvent<HTMLFormElement>) {
+  function adjustWallet(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const amount = Number(currencyAmount);
     if (!selectedPlayerId || !Number.isInteger(amount) || amount <= 0) {
@@ -228,7 +228,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }), walletOperation === "add" ? "Moedas adicionadas à carteira." : "Moedas removidas da carteira.");
   }
 
-  function grantItem(event: React.FormEvent<HTMLFormElement>) {
+  function grantItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const quantity = Number(grantQuantity);
     if (!selectedPlayerId || !grantName.trim() || !Number.isInteger(quantity) || quantity <= 0) {
@@ -244,7 +244,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setGrantQuantity("1");
   }
 
-  function createShopItem(event: React.FormEvent<HTMLFormElement>) {
+  function createShopItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const priceGp = Number(shopPriceGp);
     if (!shopName.trim() || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
