@@ -239,7 +239,7 @@ broadcastPresence();
 function safeCampaignFolderName(name: string, id: string): string {
 const slug = name
   .normalize("NFKD")
-  .replace(/[\\u0300-\\u036f]/g, "")
+  .replace(/[\u0300-\u036f]/g, "")
   .toLocaleLowerCase("en")
   .replace(/[^a-z0-9]+/g, "-")
   .replace(/^-+|-+$/g, "")
@@ -692,6 +692,8 @@ const participant: OnlineParticipant = existing ?? {
 };
 participant.status = "online";
 participant.lastActivityAt = now;
+participant.campaignIds = getCampaignIdsForUser(account.id);
+participant.pendingCampaignIds = getPendingCampaignIdsForUser(account.id);
 participant.socketIds.add(socket.id);
 onlineParticipants.set(account.id, participant);
 participantIdBySocketId.set(socket.id, account.id);
