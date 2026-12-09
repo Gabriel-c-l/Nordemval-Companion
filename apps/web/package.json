@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
-    "typecheck": "tsc -b --pretty"
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit --pretty"
   },
   "dependencies": {
     "react": "^19.1.0",
