@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
+import { CampaignEconomy } from "./CampaignEconomy";
 
 type AccountRole = "master" | "player";
 type PresenceStatus = "online" | "reconnecting";
@@ -1271,6 +1272,14 @@ export default function App() {
             )}
           </section>
         )
+      )}
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
+        <CampaignEconomy
+          campaignId={selectedCampaignId}
+          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
+          isMaster={isMaster}
+        />
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
