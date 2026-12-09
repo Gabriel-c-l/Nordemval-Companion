@@ -2,55 +2,68 @@
 
 [English](README.md) | [Português](README.pt-BR.md)
 
-**Uma plataforma interativa para campanhas de RPG de mesa.**
+**Um ambiente de RPG de mesa acessado pelo navegador.**
 
-Nordemval Companion é um projeto pessoal de software desenvolvido para aproximar mestres e jogadores por meio de gerenciamento de campanhas, investigações interativas e comunicação em tempo real.
+Nordemval Companion conecta mestres e jogadores por meio de gerenciamento de campanha, investigações compartilhadas e comunicação em tempo real.
 
-## 🎯 Objetivos do Projeto
+## Plataforma Inicial
 
-Desenvolver uma aplicação web responsiva que ofereça ferramentas tanto para mestres quanto para jogadores, melhorando a organização das campanhas e proporcionando uma experiência narrativa mais imersiva.
+A primeira versão será executada no computador do mestre e acessada pelo navegador, usando a mesma rede local (LAN). Os jogadores não precisam instalar um aplicativo nem contratar uma hospedagem paga.
 
-## ✨ Funcionalidades Planejadas
+O computador que hospeda a aplicação precisa permanecer ligado enquanto o grupo estiver usando a plataforma. O acesso pela internet, fora da rede local, não faz parte da primeira versão.
 
-### Painel do Mestre
-- Monitoramento das atividades dos jogadores em tempo real.
-- Biblioteca de documentos, imagens, cartas, personagens e itens.
-- Distribuição de conteúdo para jogadores específicos ou para todo o grupo.
-- Anotações privadas e organização da história da campanha.
-- Acesso às anotações e aos murais de investigação dos jogadores.
-- Gerenciamento de loja e economia da campanha.
+## Áreas Planejadas
 
-### Área dos Jogadores
-- Fichas digitais de personagens.
-- Histórias e diários pessoais.
-- Gerenciamento de inventário e equipamentos.
-- Murais interativos de investigação com imagens, documentos, anotações e conexões arrastáveis.
-- Catálogo de personagens conhecidos com observações e descobertas pessoais.
+### Mestre
+- Acompanhar jogadores conectados e suas atividades atuais.
+- Organizar o conteúdo da campanha em uma biblioteca privada.
+- Distribuir documentos, imagens, cartas, personagens e itens para jogadores selecionados.
+- Manter anotações privadas e segredos da campanha.
+- Consultar anotações e murais de investigação dos jogadores conforme as permissões.
+- Gerenciar a loja e a economia da campanha.
 
-## 🛠️ Tecnologias
+### Jogadores
+- Consultar e atualizar fichas digitais de personagens.
+- Escrever histórias e diários dos personagens.
+- Gerenciar inventário e dinheiro.
+- Criar murais visuais de investigação com textos, imagens, documentos e conexões.
+- Manter anotações pessoais sobre personagens descobertos.
+- Receber conteúdos do mestre em tempo real.
 
-A stack tecnológica e a arquitetura serão definidas durante as etapas de planejamento e desenvolvimento.
+## Tecnologias
 
-## 📱 Plataforma
+A implementação inicial utiliza:
+- React e TypeScript para a aplicação web.
+- Node.js, Express e Socket.IO para o servidor local e os eventos em tempo real.
+- Vite para o ambiente de desenvolvimento.
 
-O objetivo inicial é desenvolver uma aplicação web responsiva para computadores e dispositivos móveis, com suporte à instalação como Progressive Web App (PWA).
+Persistência de dados, controle de acesso e edição colaborativa serão adicionados nas próximas etapas.
 
-## 📂 Estrutura do Projeto
+## Estrutura do Projeto
 
-O repositório será organizado para facilitar o desenvolvimento futuro, a documentação, os testes e o compartilhamento de código.
+```text
+apps/
+  web/       Aplicação React acessada pelo navegador
+  server/    API e servidor local em tempo real
+packages/
+  shared/    Tipos e utilitários compartilhados (planejado)
+docs/
+  product/
+  architecture/
+  design/
+  development/
+```
 
-## 🚧 Status do Projeto
+## Status do Desenvolvimento
 
-**Em planejamento e início de desenvolvimento.**
+**Implementação inicial.** A branch atual contém o primeiro protótipo de presença em tempo real na rede local. A interface de teste é intencionalmente básica e temporária; o visual definitivo será implementado a partir do trabalho no Figma.
 
-A arquitetura, a identidade visual e as principais funcionalidades ainda estão sendo planejadas. O desenvolvimento será realizado gradualmente.
+Consulte [Desenvolvimento Local e Testes na LAN](docs/development/local-testing.pt-BR.md) para ver as instruções de execução.
 
-## 🎨 Identidade Visual
+## Direção Visual
 
-A aplicação terá uma identidade visual própria, inspirada em sua temática de fantasia e investigação.
+O design visual está sendo desenvolvido separadamente no Figma. A estrutura e as funcionalidades serão implementadas gradualmente e depois alinhadas ao design aprovado.
 
-Antes da implementação das interfaces, serão exploradas e avaliadas três direções visuais distintas para estabelecer o sistema de design do projeto.
+## Autor
 
-## 👨‍💻 Autor
-
-Desenvolvido como projeto pessoal de engenharia de software e portfólio, inspirado na campanha de RPG de mesa Nordemval.
+Projeto pessoal de engenharia de software inspirado na campanha de RPG de mesa Nordemval.

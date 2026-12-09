@@ -78,11 +78,11 @@ Purchases must update player inventories and currency consistently.
 
 ## 5. Platform Strategy
 
-The initial platform will be a responsive web application.
+The first release will be a responsive browser application hosted on the Game Master's computer and accessed by other participants through the same local network (LAN).
 
-Progressive Web App (PWA) support is planned to allow installation on compatible mobile devices without requiring a separate native application.
+Players will not need to install an application. The host computer must remain powered on while the group uses the platform. Access from outside the local network is out of scope for the first release.
 
-Local hosting on the Game Master's computer and secure remote access will be evaluated during architecture planning.
+The hosting and storage layers should remain isolated from the product's core features so that a remote deployment can be considered later without redesigning the entire application.
 
 ## 6. Development Priorities
 
@@ -107,4 +107,4 @@ A complete virtual tabletop with tactical battle maps, voice chat, and automated
 
 This document describes the intended product vision. Architecture, implementation details, and individual features remain subject to evaluation during development.
 
-**Status:** Planning
+**Status:** Early implementation
