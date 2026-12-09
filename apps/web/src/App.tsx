@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 
 type ParticipantRole = "master" | "player";
+type PresenceStatus = "online" | "reconnecting";
 type Activity =
   | "idle"
   | "reading"
@@ -15,12 +16,19 @@ type Participant = {
   name: string;
   role: ParticipantRole;
   activity: Activity;
+  status: PresenceStatus;
   connectedAt: string;
   lastActivityAt: string;
 };
 
+type StoredSession = {
+  name: string;
+  role: ParticipantRole;
+  resumeToken: string;
+};
+
 type JoinResponse =
-  | { ok: true; participant: Participant }
+  | { ok: true; participant: Participant; resumeToken: string }
   | { ok: false; error: string };
 
 type ServerToClientEvents = {
@@ -28,9 +36,60 @@ type ServerToClientEvents = {
 };
 
 type ClientToServerEvents = {
-  "session:join": (payload: { name: string; role: ParticipantRole }, acknowledge: (response: JoinResponse) => void) => void;
+  "session:join": (
+    payload: { name: string; role: ParticipantRole; resumeToken?: string },
+    acknowledge: (response: JoinResponse) => void,
+  ) => void;
+  "session:leave": (acknowledge: (response: { ok: true }) => void) => void;
   "activity:update": (activity: Activity) => void;
 };
+
+const SESSION_STORAGE_KEY = "nordemval-companion-session-v1";
+
+function readStoredSession(): StoredSession | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+
+    const value: unknown = JSON.parse(raw);
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !("name" in value) ||
+      !("role" in value) ||
+      !("resumeToken" in value) ||
+      typeof value.name !== "string" ||
+      (value.role !== "master" && value.role !== "player") ||
+      typeof value.resumeToken !== "string"
+    ) {
+      return null;
+    }
+
+    return {
+      name: value.name,
+      role: value.role,
+      resumeToken: value.resumeToken,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSession(session: StoredSession): void {
+  try {
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // The session can still be used until this page is closed.
+  }
+}
+
+function clearStoredSession(): void {
+  try {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage restrictions; the socket can still be disconnected.
+  }
+}
 
 const activityLabels: Record<Activity, string> = {
   idle: "Disponível",
@@ -50,11 +109,12 @@ export default function App() {
   );
   const [connected, setConnected] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<ParticipantRole>("player");
+  const [name, setName] = useState(() => readStoredSession()?.name ?? "");
+  const [role, setRole] = useState<ParticipantRole>(() => readStoredSession()?.role ?? "player");
   const [self, setSelf] = useState<Participant | null>(null);
   const [activity, setActivity] = useState<Activity>("idle");
   const [error, setError] = useState("");
+  const [restoringSession, setRestoringSession] = useState(() => Boolean(readStoredSession()));
   const [serverStatus, setServerStatus] = useState<"checking" | "online" | "offline">("checking");
 
   useEffect(() => {
@@ -66,19 +126,62 @@ export default function App() {
       .then(() => setServerStatus("online"))
       .catch(() => setServerStatus("offline"));
 
-    socket.on("connect", () => setConnected(true));
+    function restoreSavedSession() {
+      const savedSession = readStoredSession();
+      if (!savedSession) {
+        setRestoringSession(false);
+        return;
+      }
+
+      setRestoringSession(true);
+      socket.emit(
+        "session:join",
+        {
+          name: savedSession.name,
+          role: savedSession.role,
+          resumeToken: savedSession.resumeToken,
+        },
+        (response: JoinResponse) => {
+          setRestoringSession(false);
+
+          if (!response.ok) {
+            clearStoredSession();
+            setSelf(null);
+            setError(response.error);
+            return;
+          }
+
+          saveStoredSession({
+            ...savedSession,
+            resumeToken: response.resumeToken,
+          });
+          setName(savedSession.name);
+          setRole(savedSession.role);
+          setSelf(response.participant);
+          setActivity(response.participant.activity);
+          setError("");
+        },
+      );
+    }
+
+    socket.on("connect", () => {
+      setConnected(true);
+      restoreSavedSession();
+    });
     socket.on("disconnect", () => {
       setConnected(false);
-      setSelf(null);
-      setParticipants([]);
+      // Keep the participant identity while Socket.IO reconnects automatically.
     });
     socket.on("connect_error", () => {
       setConnected(false);
-      setServerStatus("offline");
     });
     socket.on("presence:update", (nextParticipants: Participant[]) => {
       setParticipants(nextParticipants);
     });
+
+    if (readStoredSession()) {
+      socket.connect();
+    }
 
     return () => {
       socket.removeAllListeners();
@@ -89,24 +192,41 @@ export default function App() {
   function joinSession(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    socket.connect();
+    const submittedName = name.trim();
 
     const submitJoin = () => {
-      socket.emit("session:join", { name, role }, (response: JoinResponse) => {
-        if (!response.ok) {
-          setError(response.error);
-          return;
-        }
+      const storedSession = readStoredSession();
+      socket.emit(
+        "session:join",
+        {
+          name: submittedName,
+          role,
+          resumeToken: storedSession?.resumeToken,
+        },
+        (response: JoinResponse) => {
+          if (!response.ok) {
+            setError(response.error);
+            return;
+          }
 
-        setSelf(response.participant);
-        setActivity("idle");
-      });
+          saveStoredSession({
+            name: submittedName,
+            role,
+            resumeToken: response.resumeToken,
+          });
+          setName(submittedName);
+          setSelf(response.participant);
+          setActivity(response.participant.activity);
+          setRestoringSession(false);
+        },
+      );
     };
 
     if (socket.connected) {
       submitJoin();
     } else {
       socket.once("connect", submitJoin);
+      socket.connect();
     }
   }
 
@@ -116,9 +236,18 @@ export default function App() {
   }
 
   function leaveSession() {
-    socket.disconnect();
+    clearStoredSession();
     setSelf(null);
+    setName("");
     setParticipants([]);
+    setRestoringSession(false);
+
+    if (socket.connected) {
+      socket.emit("session:leave", () => socket.disconnect());
+    } else {
+      socket.disconnect();
+    }
+
     setConnected(false);
   }
 
@@ -150,49 +279,66 @@ export default function App() {
               <p className="eyebrow">SESSION / 001</p>
               <h2>Sessão de campanha</h2>
             </div>
-            <span className={`connection-pill ${connected ? "is-online" : ""}`}>
-              {connected ? "Conectado" : "Fora da sessão"}
+            <span className={`connection-pill ${connected && self ? "is-online" : self ? "is-reconnecting" : ""}`}>
+              {self ? (connected ? "Conectado" : "Reconectando…") : "Fora da sessão"}
             </span>
           </div>
 
           {!self ? (
-            <form className="join-form" onSubmit={joinSession}>
-              <label htmlFor="participant-name">Seu nome de exibição</label>
-              <input
-                id="participant-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Ex.: Mestre, Felipe, Eric"
-                minLength={2}
-                maxLength={32}
-                required
-              />
+            restoringSession ? (
+              <div className="restore-state">
+                <strong>Recuperando sua sessão…</strong>
+                <p>Reconectando ao Nordemval automaticamente.</p>
+                <button className="secondary-button" type="button" onClick={() => {
+                  clearStoredSession();
+                  setRestoringSession(false);
+                  setName("");
+                  setError("");
+                  socket.disconnect();
+                  setConnected(false);
+                }}>
+                  Entrar com outro perfil
+                </button>
+              </div>
+            ) : (
+              <form className="join-form" onSubmit={joinSession}>
+                <label htmlFor="participant-name">Seu nome de exibição</label>
+                <input
+                  id="participant-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Ex.: Mestre, Felipe, Eric"
+                  minLength={2}
+                  maxLength={32}
+                  required
+                />
 
-              <label htmlFor="participant-role">Perfil</label>
-              <select
-                id="participant-role"
-                value={role}
-                onChange={(event) => setRole(event.target.value as ParticipantRole)}
-              >
-                <option value="master">Mestre</option>
-                <option value="player">Jogador</option>
-              </select>
+                <label htmlFor="participant-role">Perfil</label>
+                <select
+                  id="participant-role"
+                  value={role}
+                  onChange={(event) => setRole(event.target.value as ParticipantRole)}
+                >
+                  <option value="master">Mestre</option>
+                  <option value="player">Jogador</option>
+                </select>
 
-              {error && <p className="error-message">{error}</p>}
-              <button className="primary-button" type="submit" disabled={serverStatus !== "online"}>
-                Entrar na sessão
-              </button>
-              {serverStatus === "offline" && (
-                <p className="help-text">O servidor não respondeu. Verifique se o ambiente está rodando.</p>
-              )}
-            </form>
+                {error && <p className="error-message">{error}</p>}
+                <button className="primary-button" type="submit" disabled={serverStatus !== "online"}>
+                  Entrar na sessão
+                </button>
+                {serverStatus === "offline" && (
+                  <p className="help-text">O servidor não respondeu. Verifique se o ambiente está rodando.</p>
+                )}
+              </form>
+            )
           ) : (
             <div className="joined-state">
               <div className="joined-summary">
                 <span className="avatar">{self.name.slice(0, 1).toUpperCase()}</span>
                 <div>
                   <strong>{self.name}</strong>
-                  <span>{self.role === "master" ? "Mestre" : "Jogador"} · conectado agora</span>
+                  <span>{self.role === "master" ? "Mestre" : "Jogador"} · {connected ? "conectado" : "reconectando conexão"}</span>
                 </div>
               </div>
 
@@ -238,7 +384,9 @@ export default function App() {
                     <strong>{participant.name}{participant.id === self?.id ? " (você)" : ""}</strong>
                     <span>{participant.role === "master" ? "Mestre" : "Jogador"}</span>
                   </div>
-                  <span className="activity-label">{activityLabels[participant.activity]}</span>
+                  <span className={`activity-label ${participant.status === "reconnecting" ? "is-reconnecting" : ""}`}>
+                    {participant.status === "reconnecting" ? "Reconectando…" : activityLabels[participant.activity]}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -248,7 +396,7 @@ export default function App() {
 
       <footer className="dev-footer">
         <span>Nordemval Companion · Local prototype</span>
-        <span>WebSocket presence test · No persistence yet</span>
+        <span>Automatic resume · 2-minute reconnect grace period</span>
       </footer>
     </main>
   );
