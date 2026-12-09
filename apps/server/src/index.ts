@@ -1474,7 +1474,8 @@ app.patch("/api/campaigns/:campaignId/library/:fileId", requireAuth, (request, r
     response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível atualizar as permissões." });
     return;
   }
-  const recipients = accessLevel === "all" ? getCampaignLibraryPlayers(campaign.id).map((player) => player.id) : playerIds;
+  // Notify every campaign member so clients that just lost access refresh and remove the file from their lists.
+  const recipients = getCampaignLibraryPlayers(campaign.id).map((player) => player.id);
   emitLibraryChange(campaign.id, fileId, file.original_name, recipients, account.id);
   response.json({ ok: true });
 });
