@@ -317,8 +317,12 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                     <div className="economy-player-heading"><strong>{player.playerName}</strong><span>{formatCoins(player.balanceCp)}</span></div>
                     <p>{player.inventory.length} item(ns) no inventário</p>
                     <div className="economy-mini-inventory">
-                      {player.inventory.slice(0, 4).map((item) => <span key={item.id}>{item.name} ×{item.quantity}</span>)}
-                      {player.inventory.length > 4 && <span>+{player.inventory.length - 4} outro(s)</span>}
+                      {player.inventory.length === 0 ? <span>Nenhum item</span> : player.inventory.map((item) => (
+                        <span className="economy-mini-item" key={item.id}>
+                          {item.name} ×{item.quantity}
+                          <button type="button" aria-label={"Remover " + item.name} title="Remover item" onClick={() => revokeItem(player.playerId, item)} disabled={busy}>×</button>
+                        </span>
+                      ))}
                     </div>
                   </article>
                 ))}
