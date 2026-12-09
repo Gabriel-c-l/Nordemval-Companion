@@ -4,7 +4,7 @@
 
 ## Requisitos
 
-- Node.js 22 ou superior.
+- Node.js 22.12 ou superior (Node.js 26 LTS também é compatível).
 - npm 10 ou superior.
 - Dispositivos conectados à mesma rede Wi-Fi ou LAN cabeada.
 
