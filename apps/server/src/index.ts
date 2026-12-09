@@ -1768,7 +1768,7 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
     };
   });
 
-  response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [] });
+  response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [], currentPlayerId: isMasterOwner ? null : account.id });
 });
 
 app.post("/api/campaigns/:campaignId/quests", requireAuth, (request, response) => {
