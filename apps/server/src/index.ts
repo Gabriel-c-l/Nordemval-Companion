@@ -58,6 +58,7 @@ type ServerToClientEvents = {
   "campaign:economy:update": (payload: { campaignId: string; playerId: string }) => void;
   "campaign:library:update": (payload: { campaignId: string; fileId: string; fileName: string }) => void;
   "campaign:journal:update": (payload: { campaignId: string; playerId: string; entryId: string }) => void;
+  "campaign:quests:update": (payload: { campaignId: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
 type InterServerEvents = Record<string, never>;
@@ -221,6 +222,36 @@ CREATE TABLE IF NOT EXISTS campaign_journal_entries (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_quests (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'completed', 'archived')),
+  access_level TEXT NOT NULL DEFAULT 'all' CHECK (access_level IN ('all', 'selected')),
+  created_by_user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_quest_access (
+  quest_id TEXT NOT NULL REFERENCES campaign_quests(id) ON DELETE CASCADE,
+  player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (quest_id, player_user_id)
+);
+CREATE TABLE IF NOT EXISTS campaign_quest_objectives (
+  id TEXT PRIMARY KEY,
+  quest_id TEXT NOT NULL REFERENCES campaign_quests(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  assigned_player_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed')),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS campaign_quests_campaign_idx ON campaign_quests(campaign_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS campaign_quest_access_player_idx ON campaign_quest_access(player_user_id, quest_id);
+CREATE INDEX IF NOT EXISTS campaign_quest_objectives_quest_idx ON campaign_quest_objectives(quest_id, sort_order, created_at);
 CREATE INDEX IF NOT EXISTS campaign_journal_player_idx ON campaign_journal_entries(campaign_id, player_user_id, entry_date DESC);
 CREATE INDEX IF NOT EXISTS campaign_journal_shared_idx ON campaign_journal_entries(campaign_id, visibility, entry_date DESC);
 CREATE INDEX IF NOT EXISTS campaign_library_folder_idx ON campaign_library_folders(campaign_id, name);
@@ -1574,6 +1605,403 @@ app.get("/api/campaigns/:campaignId/library/:fileId/download", requireAuth, (req
   response.setHeader("Cache-Control", "private, no-store");
   if (inline) response.setHeader("Content-Security-Policy", "sandbox");
   response.send(content);
+});
+
+
+
+type QuestStatus = "draft" | "active" | "completed" | "archived";
+type QuestAccessLevel = "all" | "selected";
+type QuestObjectiveStatus = "pending" | "in_progress" | "completed";
+
+type QuestRow = {
+  id: string;
+  campaign_id: string;
+  title: string;
+  description: string;
+  status: QuestStatus;
+  access_level: QuestAccessLevel;
+  created_at: string;
+  updated_at: string;
+};
+
+type QuestObjectiveRow = {
+  id: string;
+  quest_id: string;
+  title: string;
+  description: string;
+  assigned_player_id: string | null;
+  assigned_player_name: string | null;
+  status: QuestObjectiveStatus;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+function campaignForQuests(campaignId: string, account: Account): { id: string; owner_user_id: string } | null {
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(campaignId) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign) return null;
+  if (account.role === "master") return campaign.owner_user_id === account.id ? campaign : null;
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  return membership ? campaign : null;
+}
+
+function getCampaignQuestPlayers(campaignId: string): Array<{ id: string; name: string }> {
+  const rows = database.prepare(
+    "SELECT u.id, u.display_name FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
+    "WHERE m.campaign_id = ? AND u.role = 'player' ORDER BY u.display_name COLLATE NOCASE",
+  ).all(campaignId) as Array<{ id: string; display_name: string }>;
+  return rows.map((row) => ({ id: row.id, name: row.display_name }));
+}
+
+function emitQuestUpdate(campaignId: string, ownerId: string): void {
+  const payload = { campaignId };
+  const members = database.prepare(
+    "SELECT user_id FROM campaign_members WHERE campaign_id = ?",
+  ).all(campaignId) as Array<{ user_id: string }>;
+  const recipients = new Set([ownerId, ...members.map((member) => member.user_id)]);
+  for (const userId of recipients) {
+    io.to("account:" + userId).emit("campaign:quests:update", payload);
+  }
+}
+
+function readQuestInput(body: unknown): {
+  title: string;
+  description: string;
+  status: QuestStatus;
+  accessLevel: QuestAccessLevel;
+  playerIds: string[];
+} | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const value = body as Record<string, unknown>;
+  const title = typeof value.title === "string" ? value.title.trim() : "";
+  const description = typeof value.description === "string" ? value.description.trim() : "";
+  const status = value.status;
+  const accessLevel = value.accessLevel;
+  const playerIds = Array.isArray(value.playerIds)
+    ? [...new Set(value.playerIds.filter((item): item is string => typeof item === "string"))]
+    : [];
+  if (title.length < 2 || title.length > 120 || description.length > 5000 ||
+      (status !== "draft" && status !== "active" && status !== "completed" && status !== "archived") ||
+      (accessLevel !== "all" && accessLevel !== "selected") ||
+      (accessLevel === "selected" && playerIds.length === 0)) return null;
+  return { title, description, status, accessLevel, playerIds };
+}
+
+function questPlayerIdsAreValid(campaignId: string, playerIds: string[]): boolean {
+  const validIds = new Set(getCampaignQuestPlayers(campaignId).map((player) => player.id));
+  return playerIds.every((playerId) => validIds.has(playerId));
+}
+
+function readQuestObjectiveInput(body: unknown): {
+  title: string;
+  description: string;
+  assignedPlayerId: string | null;
+} | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const value = body as Record<string, unknown>;
+  const title = typeof value.title === "string" ? value.title.trim() : "";
+  const description = typeof value.description === "string" ? value.description.trim() : "";
+  const assignedPlayerId = value.assignedPlayerId === null || value.assignedPlayerId === undefined || value.assignedPlayerId === ""
+    ? null
+    : typeof value.assignedPlayerId === "string" ? value.assignedPlayerId : "__invalid__";
+  if (!title || title.length > 140 || description.length > 1500 || assignedPlayerId === "__invalid__") return null;
+  return { title, description, assignedPlayerId };
+}
+
+app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+    return;
+  }
+
+  const isMasterOwner = account.role === "master";
+  const questRows = (isMasterOwner
+    ? database.prepare(
+        "SELECT id, campaign_id, title, description, status, access_level, created_at, updated_at " +
+        "FROM campaign_quests WHERE campaign_id = ? ORDER BY updated_at DESC, created_at DESC",
+      ).all(campaign.id)
+    : database.prepare(
+        "SELECT q.id, q.campaign_id, q.title, q.description, q.status, q.access_level, q.created_at, q.updated_at " +
+        "FROM campaign_quests q WHERE q.campaign_id = ? AND q.status <> 'draft' AND " +
+        "(q.access_level = 'all' OR EXISTS (SELECT 1 FROM campaign_quest_access a " +
+        "WHERE a.quest_id = q.id AND a.player_user_id = ?)) ORDER BY q.updated_at DESC, q.created_at DESC",
+      ).all(campaign.id, account.id)) as QuestRow[];
+
+  const quests = questRows.map((quest) => {
+    const objectives = database.prepare(
+      "SELECT o.id, o.quest_id, o.title, o.description, o.assigned_player_id, " +
+      "u.display_name AS assigned_player_name, o.status, o.sort_order, o.created_at, o.updated_at " +
+      "FROM campaign_quest_objectives o LEFT JOIN users u ON u.id = o.assigned_player_id " +
+      "WHERE o.quest_id = ? ORDER BY o.sort_order, o.created_at",
+    ).all(quest.id) as QuestObjectiveRow[];
+    const accessPlayerIds = isMasterOwner
+      ? (database.prepare("SELECT player_user_id FROM campaign_quest_access WHERE quest_id = ?")
+          .all(quest.id) as Array<{ player_user_id: string }>).map((item) => item.player_user_id)
+      : [];
+    return {
+      id: quest.id,
+      campaignId: quest.campaign_id,
+      title: quest.title,
+      description: quest.description,
+      status: quest.status,
+      accessLevel: quest.access_level,
+      accessPlayerIds,
+      createdAt: quest.created_at,
+      updatedAt: quest.updated_at,
+      objectives: objectives.map((objective) => ({
+        id: objective.id,
+        title: objective.title,
+        description: objective.description,
+        assignedPlayerId: objective.assigned_player_id,
+        assignedPlayerName: objective.assigned_player_name,
+        status: objective.status,
+        sortOrder: objective.sort_order,
+        createdAt: objective.created_at,
+        updatedAt: objective.updated_at,
+      })),
+    };
+  });
+
+  response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [] });
+});
+
+app.post("/api/campaigns/:campaignId/quests", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode criar missões." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const input = readQuestInput(request.body);
+  if (!input) {
+    response.status(400).json({ error: "Informe um título, descrição, situação e visibilidade válidos. Missões selecionadas precisam ter ao menos um jogador." });
+    return;
+  }
+  if (!questPlayerIdsAreValid(campaign.id, input.playerIds)) {
+    response.status(400).json({ error: "Um ou mais jogadores selecionados não participam desta campanha." });
+    return;
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.prepare(
+      "INSERT INTO campaign_quests (id, campaign_id, title, description, status, access_level, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, campaign.id, input.title, input.description, input.status, input.accessLevel, account.id, now, now);
+    const addAccess = database.prepare("INSERT INTO campaign_quest_access (quest_id, player_user_id) VALUES (?, ?)");
+    if (input.accessLevel === "selected") {
+      for (const playerId of input.playerIds) addAccess.run(id, playerId);
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.status(201).json({ id });
+});
+
+app.patch("/api/campaigns/:campaignId/quests/:questId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode editar missões." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const input = readQuestInput(request.body);
+  if (!input) {
+    response.status(400).json({ error: "Informe dados válidos para a missão. Missões selecionadas precisam ter ao menos um jogador." });
+    return;
+  }
+  if (!questPlayerIdsAreValid(campaign.id, input.playerIds)) {
+    response.status(400).json({ error: "Um ou mais jogadores selecionados não participam desta campanha." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const exists = database.prepare("SELECT 1 AS found FROM campaign_quests WHERE id = ? AND campaign_id = ?")
+    .get(questId, campaign.id);
+  if (!exists) {
+    response.status(404).json({ error: "Missão não encontrada." });
+    return;
+  }
+  const now = new Date().toISOString();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.prepare(
+      "UPDATE campaign_quests SET title = ?, description = ?, status = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+    ).run(input.title, input.description, input.status, input.accessLevel, now, questId, campaign.id);
+    database.prepare("DELETE FROM campaign_quest_access WHERE quest_id = ?").run(questId);
+    if (input.accessLevel === "selected") {
+      const addAccess = database.prepare("INSERT INTO campaign_quest_access (quest_id, player_user_id) VALUES (?, ?)");
+      for (const playerId of input.playerIds) addAccess.run(questId, playerId);
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true });
+});
+
+app.delete("/api/campaigns/:campaignId/quests/:questId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode excluir missões." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const result = database.prepare("DELETE FROM campaign_quests WHERE id = ? AND campaign_id = ?")
+    .run(questId, campaign.id);
+  if (Number(result.changes) === 0) {
+    response.status(404).json({ error: "Missão não encontrada." });
+    return;
+  }
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true });
+});
+
+app.post("/api/campaigns/:campaignId/quests/:questId/objectives", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode criar objetivos." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const quest = database.prepare("SELECT 1 AS found FROM campaign_quests WHERE id = ? AND campaign_id = ?")
+    .get(questId, campaign.id);
+  if (!quest) {
+    response.status(404).json({ error: "Missão não encontrada." });
+    return;
+  }
+  const input = readQuestObjectiveInput(request.body);
+  if (!input) {
+    response.status(400).json({ error: "Informe um título e uma descrição válidos para o objetivo." });
+    return;
+  }
+  if (input.assignedPlayerId && !campaignPlayerExists(campaign.id, input.assignedPlayerId)) {
+    response.status(400).json({ error: "O jogador selecionado não participa desta campanha." });
+    return;
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  const sortRow = database.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM campaign_quest_objectives WHERE quest_id = ?")
+    .get(questId) as { next_order: number };
+  database.prepare(
+    "INSERT INTO campaign_quest_objectives (id, quest_id, title, description, assigned_player_id, status, sort_order, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+  ).run(id, questId, input.title, input.description, input.assignedPlayerId, sortRow.next_order, now, now);
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.status(201).json({ id });
+});
+
+app.patch("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const objectiveId = String(request.params.objectiveId);
+  const quest = database.prepare("SELECT id, status FROM campaign_quests WHERE id = ? AND campaign_id = ?")
+    .get(questId, campaign.id) as { id: string; status: QuestStatus } | undefined;
+  if (!quest) {
+    response.status(404).json({ error: "Missão não encontrada." });
+    return;
+  }
+  const current = database.prepare(
+    "SELECT id, assigned_player_id FROM campaign_quest_objectives WHERE id = ? AND quest_id = ?",
+  ).get(objectiveId, questId) as { id: string; assigned_player_id: string | null } | undefined;
+  if (!current) {
+    response.status(404).json({ error: "Objetivo não encontrado." });
+    return;
+  }
+
+  const body = request.body && typeof request.body === "object" && !Array.isArray(request.body)
+    ? request.body as Record<string, unknown> : {};
+  const allowedStatuses: QuestObjectiveStatus[] = ["pending", "in_progress", "completed"];
+  const now = new Date().toISOString();
+
+  if (account.role === "player") {
+    if (quest.status !== "active" || current.assigned_player_id !== account.id ||
+        Object.keys(body).some((key) => key !== "status") ||
+        !allowedStatuses.includes(body.status as QuestObjectiveStatus)) {
+      response.status(403).json({ error: "Você só pode atualizar o andamento de objetivos ativos atribuídos a você." });
+      return;
+    }
+    database.prepare(
+      "UPDATE campaign_quest_objectives SET status = ?, updated_at = ? WHERE id = ? AND quest_id = ? AND assigned_player_id = ?",
+    ).run(body.status, now, objectiveId, questId, account.id);
+  } else {
+    const input = readQuestObjectiveInput(body);
+    const status = body.status;
+    if (!input || !allowedStatuses.includes(status as QuestObjectiveStatus)) {
+      response.status(400).json({ error: "Informe título, descrição, responsável e andamento válidos." });
+      return;
+    }
+    if (input.assignedPlayerId && !campaignPlayerExists(campaign.id, input.assignedPlayerId)) {
+      response.status(400).json({ error: "O jogador selecionado não participa desta campanha." });
+      return;
+    }
+    database.prepare(
+      "UPDATE campaign_quest_objectives SET title = ?, description = ?, assigned_player_id = ?, status = ?, updated_at = ? " +
+      "WHERE id = ? AND quest_id = ?",
+    ).run(input.title, input.description, input.assignedPlayerId, status, now, objectiveId, questId);
+  }
+
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true });
+});
+
+app.delete("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode excluir objetivos." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const objectiveId = String(request.params.objectiveId);
+  const result = database.prepare(
+    "DELETE FROM campaign_quest_objectives WHERE id = ? AND quest_id = ? AND EXISTS " +
+    "(SELECT 1 FROM campaign_quests WHERE id = ? AND campaign_id = ?)",
+  ).run(objectiveId, questId, questId, campaign.id);
+  if (Number(result.changes) === 0) {
+    response.status(404).json({ error: "Objetivo não encontrado." });
+    return;
+  }
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true });
 });
 
 
