@@ -22,7 +22,7 @@ activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt:
 };
 type PublicParticipant = Omit<OnlineParticipant, "socketIds">;
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
-type CampaignNote = { authorId: string; authorName: string; content: string; updatedAt: string };
+type CampaignNote = { campaignId: string; authorId: string; authorName: string; content: string; updatedAt: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ClientToServerEvents = {
   "activity:update": (activity: Activity) => void;
@@ -380,12 +380,14 @@ function getCampaignFolderPath(campaign: {
 }
 
 function campaignNoteFromRow(row: {
+  campaign_id: string;
   author_user_id: string;
   display_name: string;
   content: string;
   updated_at: string;
 }): CampaignNote {
   return {
+    campaignId: row.campaign_id,
     authorId: row.author_user_id,
     authorName: row.display_name,
     content: row.content,
@@ -407,7 +409,7 @@ function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | n
   if (!campaign) return null;
 
   const notes = database.prepare(
-    "SELECT n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+    "SELECT n.campaign_id, n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
     "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
   ).all(campaignId) as Array<{
     author_user_id: string;
@@ -599,13 +601,13 @@ app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => 
 
   const rows = isMasterOwner
     ? database.prepare(
-        "SELECT n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+        "SELECT n.campaign_id, n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
         "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
-      ).all(campaign.id) as Array<{ author_user_id: string; display_name: string; content: string; updated_at: string }>
+      ).all(campaign.id) as Array<{ campaign_id: string; author_user_id: string; display_name: string; content: string; updated_at: string }>
     : database.prepare(
-        "SELECT n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+        "SELECT n.campaign_id, n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
         "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? AND n.author_user_id = ?",
-      ).all(campaign.id, account.id) as Array<{ author_user_id: string; display_name: string; content: string; updated_at: string }>;
+      ).all(campaign.id, account.id) as Array<{ campaign_id: string; author_user_id: string; display_name: string; content: string; updated_at: string }>;
 
   response.json({
     notes: rows.map(campaignNoteFromRow),
@@ -998,6 +1000,7 @@ socket.on("campaign:note:update", (payload) => {
   ).run(campaign.id, account.id, payload.content, updatedAt);
 
   const note: CampaignNote = {
+    campaignId: campaign.id,
     authorId: account.id,
     authorName: account.name,
     content: payload.content,
