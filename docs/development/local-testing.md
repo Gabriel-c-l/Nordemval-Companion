@@ -41,6 +41,18 @@ No email is required. Account names are unique within that local server.
 7. Select a campaign and send the invitation. Players who already joined or have a pending invitation are shown with the invite button disabled.
 8. The player accepts or declines from their panel. Accepted campaigns appear in their campaign list.
 
+## Campaign notes and deletion
+
+1. Sign in as a player and open a campaign from the campaign list.
+2. Type in the note field. In another window/device signed in as the Master, verify that the text appears while the player types.
+3. Sign in as another player and write a note. It should appear in a separate block without replacing the first player's note.
+4. As a player, verify there is no save button or autosave interval control.
+5. As the Master, open the campaign and test manual save. The file should be created at `documents/notes.md`.
+6. Change the autosave interval to 5, 10, or 20 minutes. The preference should remain selected after reopening the campaign.
+7. Make a change and wait for the selected interval. The same `notes.md` should be updated without extra or numbered copies.
+8. As the Master, click Delete and cancel the confirmation: the campaign and folder must remain.
+9. Repeat deletion and confirm: the campaign should disappear from participants' panels and its entire folder should be removed.
+
 ## Local storage
 
 By default, account and campaign metadata are stored in data/nordemval.sqlite at the repository root. Each campaign's files live in the folder selected by the Master. The selected path is stored in the local database.
