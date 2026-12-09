@@ -426,7 +426,7 @@ if (!onlineTarget || onlineTarget.status !== "online" || !onlineTarget.socketId)
   return;
 }
 
-const membership = database.prepare("SELECT 1 AS exists FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
+const membership = database.prepare("SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
   .get(campaign.id, target.id);
 if (membership) {
   response.status(409).json({ error: "Este jogador já participa da campanha." });
