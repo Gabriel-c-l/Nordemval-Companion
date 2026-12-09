@@ -203,7 +203,7 @@ export default function App() {
       notes: CampaignNote[];
       autosaveIntervalMinutes: 5 | 10 | 20 | null;
       lastSavedAt: string | null;
-      storagePath: string | null;
+      notesFilePath: string | null;
     }>("/api/campaigns/" + selectedCampaignId + "/notes")
       .then((response) => {
         if (cancelled) return;
@@ -214,7 +214,7 @@ export default function App() {
           setAutosaveIntervalMinutes(response.autosaveIntervalMinutes);
         }
         setNotesLastSavedAtByCampaign((current) => ({ ...current, [selectedCampaignId]: response.lastSavedAt }));
-        setCampaignStoragePath(response.storagePath);
+        setCampaignStoragePath(response.notesFilePath);
         setNotesReady(true);
       })
       .catch((error: unknown) => {
@@ -701,7 +701,7 @@ export default function App() {
                 </button>
               </div>
               <p className="notes-storage-path">
-                <strong>Local da campanha no computador do Mestre:</strong>
+                <strong>Arquivo de anotações no computador do Mestre:</strong>
                 <code>{campaignStoragePath || "Caminho não informado"}</code>
               </p>
               <p className="notes-save-status">
