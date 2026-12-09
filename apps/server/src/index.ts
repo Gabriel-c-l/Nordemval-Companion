@@ -16,9 +16,9 @@ id: string; display_name: string; character_name: string | null; role: AccountRo
 password_hash?: string; password_salt?: string;
 };
 type OnlineParticipant = Account & {
-activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt: string; socketId: string | null;
+activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt: string; socketIds: Set<string>;
 };
-type PublicParticipant = Omit<OnlineParticipant, "socketId">;
+type PublicParticipant = Omit<OnlineParticipant, "socketIds">;
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ClientToServerEvents = { "activity:update": (activity: Activity) => void };
@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS campaign_invitations (
 CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS campaign_members_user_id_idx ON campaign_members(user_id);
 CREATE INDEX IF NOT EXISTS campaign_invitations_user_id_idx ON campaign_invitations(invited_user_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS one_master_account_idx ON users(role) WHERE role = 'master';
 `.replace(/^ /gm, ""));
 
 database.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(new Date().toISOString());
@@ -204,7 +205,7 @@ return value === "idle" || value === "reading" || value === "investigating" ||
 }
 
 function toPublicParticipant(participant: OnlineParticipant): PublicParticipant {
-const { socketId: _socketId, ...safeParticipant } = participant;
+const { socketIds: _socketIds, ...safeParticipant } = participant;
 return safeParticipant;
 }
 
@@ -220,9 +221,9 @@ if (timer) {
   clearTimeout(timer);
   reconnectTimers.delete(accountId);
 }
-if (participant.socketId) {
-  participantIdBySocketId.delete(participant.socketId);
-  io.sockets.sockets.get(participant.socketId)?.disconnect(true);
+for (const socketId of participant.socketIds) {
+  participantIdBySocketId.delete(socketId);
+  io.sockets.sockets.get(socketId)?.disconnect(true);
 }
 onlineParticipants.delete(accountId);
 broadcastPresence();
@@ -308,6 +309,10 @@ try {
   response.status(201).json({ account: toAccount(row) });
 } catch (error) {
   const message = error instanceof Error ? error.message : "";
+  if (message.includes("UNIQUE constraint failed: users.role")) {
+    response.status(409).json({ error: "Este servidor já possui uma conta Mestre." });
+    return;
+  }
   if (message.includes("UNIQUE constraint failed")) {
     response.status(409).json({ error: "Já existe uma conta com esse nome neste servidor." });
     return;
@@ -421,7 +426,7 @@ if (!target || target.role !== "player") {
 }
 
 const onlineTarget = onlineParticipants.get(target.id);
-if (!onlineTarget || onlineTarget.status !== "online" || !onlineTarget.socketId) {
+if (!onlineTarget || onlineTarget.status !== "online" || onlineTarget.socketIds.size === 0) {
   response.status(409).json({ error: "Este jogador não está conectado neste momento." });
   return;
 }
@@ -541,20 +546,18 @@ if (previousTimer) {
 }
 
 const existing = onlineParticipants.get(account.id);
-if (existing?.socketId && existing.socketId !== socket.id) {
-  participantIdBySocketId.delete(existing.socketId);
-  io.sockets.sockets.get(existing.socketId)?.disconnect(true);
-}
-
 const now = new Date().toISOString();
-const participant: OnlineParticipant = {
+const participant: OnlineParticipant = existing ?? {
   ...account,
-  activity: existing?.activity ?? "idle",
+  activity: "idle",
   status: "online",
-  connectedAt: existing?.connectedAt ?? now,
+  connectedAt: now,
   lastActivityAt: now,
-  socketId: socket.id,
+  socketIds: new Set<string>(),
 };
+participant.status = "online";
+participant.lastActivityAt = now;
+participant.socketIds.add(socket.id);
 onlineParticipants.set(account.id, participant);
 participantIdBySocketId.set(socket.id, account.id);
 socket.join("account:" + account.id);
@@ -562,7 +565,7 @@ broadcastPresence();
 
 socket.on("activity:update", (activity) => {
   const current = onlineParticipants.get(account.id);
-  if (!current || current.socketId !== socket.id || !isActivity(activity)) return;
+  if (!current || !current.socketIds.has(socket.id) || !isActivity(activity)) return;
   current.activity = activity;
   current.lastActivityAt = new Date().toISOString();
   broadcastPresence();
@@ -574,16 +577,21 @@ socket.on("disconnect", () => {
   participantIdBySocketId.delete(socket.id);
 
   const current = onlineParticipants.get(mappedAccountId);
-  if (!current || current.socketId !== socket.id) return;
-  current.socketId = null;
-  current.status = "reconnecting";
+  if (!current) return;
+  current.socketIds.delete(socket.id);
 
+  if (current.socketIds.size > 0) {
+    broadcastPresence();
+    return;
+  }
+
+  current.status = "reconnecting";
   const previousDisconnectTimer = reconnectTimers.get(mappedAccountId);
   if (previousDisconnectTimer) clearTimeout(previousDisconnectTimer);
 
   const timer = setTimeout(() => {
     const latest = onlineParticipants.get(mappedAccountId);
-    if (latest?.status === "reconnecting" && latest.socketId === null) {
+    if (latest?.status === "reconnecting" && latest.socketIds.size === 0) {
       onlineParticipants.delete(mappedAccountId);
       reconnectTimers.delete(mappedAccountId);
       broadcastPresence();
