@@ -252,6 +252,20 @@ CREATE TABLE IF NOT EXISTS campaign_quest_objectives (
 CREATE INDEX IF NOT EXISTS campaign_quests_campaign_idx ON campaign_quests(campaign_id, status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS campaign_quest_access_player_idx ON campaign_quest_access(player_user_id, quest_id);
 CREATE INDEX IF NOT EXISTS campaign_quest_objectives_quest_idx ON campaign_quest_objectives(quest_id, sort_order, created_at);
+CREATE TABLE IF NOT EXISTS campaign_quest_player_states (
+  quest_id TEXT NOT NULL REFERENCES campaign_quests(id) ON DELETE CASCADE,
+  player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('abandoned', 'completion_requested', 'needs_work', 'completed')),
+  review_message TEXT NOT NULL DEFAULT '',
+  reward_text TEXT NOT NULL DEFAULT '',
+  xp_awarded INTEGER NOT NULL DEFAULT 0 CHECK (xp_awarded >= 0),
+  completion_notice_dismissed INTEGER NOT NULL DEFAULT 0 CHECK (completion_notice_dismissed IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (quest_id, player_user_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_quest_player_states_player_idx ON campaign_quest_player_states(player_user_id, status);
+
 CREATE INDEX IF NOT EXISTS campaign_journal_player_idx ON campaign_journal_entries(campaign_id, player_user_id, entry_date DESC);
 CREATE INDEX IF NOT EXISTS campaign_journal_shared_idx ON campaign_journal_entries(campaign_id, visibility, entry_date DESC);
 CREATE INDEX IF NOT EXISTS campaign_library_folder_idx ON campaign_library_folders(campaign_id, name);
@@ -1712,6 +1726,38 @@ function readQuestObjectiveInput(body: unknown): {
   return { title, description, assignedPlayerId };
 }
 
+
+type QuestPlayerStateStatus = "active" | "abandoned" | "completion_requested" | "needs_work" | "completed";
+type QuestPlayerStateRow = {
+  player_user_id: string;
+  player_name: string;
+  status: QuestPlayerStateStatus;
+  review_message: string;
+  reward_text: string;
+  xp_awarded: number;
+  completion_notice_dismissed: number;
+  updated_at: string | null;
+};
+
+function serializeQuestPlayerState(row: QuestPlayerStateRow): Record<string, unknown> {
+  return {
+    playerId: row.player_user_id,
+    playerName: row.player_name,
+    status: row.status,
+    reviewMessage: row.review_message,
+    rewardText: row.reward_text,
+    xpAwarded: row.xp_awarded,
+    notificationPending: row.status === "completed" && row.completion_notice_dismissed === 0,
+    updatedAt: row.updated_at,
+  };
+}
+
+function playerCanAccessQuest(questId: string, accessLevel: QuestAccessLevel, playerId: string): boolean {
+  return accessLevel === "all" || Boolean(database.prepare(
+    "SELECT 1 AS found FROM campaign_quest_access WHERE quest_id = ? AND player_user_id = ?",
+  ).get(questId, playerId));
+}
+
 app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) => {
   const account = getAccount(request);
   const campaign = campaignForQuests(String(request.params.campaignId), account);
@@ -1744,6 +1790,28 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
       ? (database.prepare("SELECT player_user_id FROM campaign_quest_access WHERE quest_id = ?")
           .all(quest.id) as Array<{ player_user_id: string }>).map((item) => item.player_user_id)
       : [];
+    const playerStates = isMasterOwner
+      ? (database.prepare(
+          "SELECT u.id AS player_user_id, u.display_name AS player_name, COALESCE(ps.status, 'active') AS status, " +
+          "COALESCE(ps.review_message, '') AS review_message, COALESCE(ps.reward_text, '') AS reward_text, " +
+          "COALESCE(ps.xp_awarded, 0) AS xp_awarded, COALESCE(ps.completion_notice_dismissed, 1) AS completion_notice_dismissed, " +
+          "ps.updated_at FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
+          "LEFT JOIN campaign_quest_player_states ps ON ps.quest_id = ? AND ps.player_user_id = u.id " +
+          "WHERE m.campaign_id = ? AND u.role = 'player' AND (? = 'all' OR EXISTS (" +
+          "SELECT 1 FROM campaign_quest_access qa WHERE qa.quest_id = ? AND qa.player_user_id = u.id)) " +
+          "ORDER BY u.display_name COLLATE NOCASE",
+        ).all(quest.id, campaign.id, quest.access_level, quest.id) as QuestPlayerStateRow[])
+        .map(serializeQuestPlayerState)
+      : [];
+    const stateRow = !isMasterOwner
+      ? database.prepare(
+          "SELECT ? AS player_user_id, u.display_name AS player_name, COALESCE(ps.status, 'active') AS status, " +
+          "COALESCE(ps.review_message, '') AS review_message, COALESCE(ps.reward_text, '') AS reward_text, " +
+          "COALESCE(ps.xp_awarded, 0) AS xp_awarded, COALESCE(ps.completion_notice_dismissed, 1) AS completion_notice_dismissed, " +
+          "ps.updated_at FROM users u LEFT JOIN campaign_quest_player_states ps ON ps.quest_id = ? AND ps.player_user_id = u.id " +
+          "WHERE u.id = ?",
+        ).get(account.id, quest.id, account.id) as QuestPlayerStateRow | undefined
+      : undefined;
     return {
       id: quest.id,
       campaignId: quest.campaign_id,
@@ -1752,6 +1820,8 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
       status: quest.status,
       accessLevel: quest.access_level,
       accessPlayerIds,
+      playerStates,
+      playerState: stateRow ? serializeQuestPlayerState(stateRow) : null,
       createdAt: quest.created_at,
       updatedAt: quest.updated_at,
       objectives: objectives.map((objective) => ({
@@ -1769,6 +1839,177 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
   });
 
   response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [], currentPlayerId: isMasterOwner ? null : account.id });
+});
+
+
+app.post("/api/campaigns/:campaignId/quests/:questId/participation", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "player") {
+    response.status(403).json({ error: "Somente jogadores podem alterar a própria participação." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou você não participa dela." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const quest = database.prepare(
+    "SELECT id, status, access_level FROM campaign_quests WHERE id = ? AND campaign_id = ?",
+  ).get(questId, campaign.id) as { id: string; status: QuestStatus; access_level: QuestAccessLevel } | undefined;
+  if (!quest || quest.status !== "active" || !playerCanAccessQuest(questId, quest.access_level, account.id)) {
+    response.status(404).json({ error: "Missão não encontrada ou indisponível para você." });
+    return;
+  }
+  const action = request.body?.action;
+  if (action !== "abandon" && action !== "request_completion") {
+    response.status(400).json({ error: "Ação de participação inválida." });
+    return;
+  }
+  const current = database.prepare(
+    "SELECT status FROM campaign_quest_player_states WHERE quest_id = ? AND player_user_id = ?",
+  ).get(questId, account.id) as { status: QuestPlayerStateStatus } | undefined;
+  if (action === "request_completion") {
+    if (current && current.status !== "needs_work" && current.status !== "active") {
+      response.status(409).json({ error: "Esta missão já possui uma solicitação ou uma decisão registrada." });
+      return;
+    }
+  } else if (current && (current.status === "completed" || current.status === "abandoned")) {
+    response.status(409).json({ error: "Você já encerrou sua participação nesta missão." });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const nextStatus: QuestPlayerStateStatus = action === "abandon" ? "abandoned" : "completion_requested";
+  database.prepare(
+    "INSERT INTO campaign_quest_player_states (quest_id, player_user_id, status, review_message, reward_text, xp_awarded, completion_notice_dismissed, created_at, updated_at) " +
+    "VALUES (?, ?, ?, '', '', 0, 1, ?, ?) ON CONFLICT(quest_id, player_user_id) DO UPDATE SET " +
+    "status = excluded.status, review_message = '', reward_text = '', xp_awarded = 0, completion_notice_dismissed = 1, updated_at = excluded.updated_at",
+  ).run(questId, account.id, nextStatus, now, now);
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true, status: nextStatus });
+});
+
+app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode avaliar a conclusão de uma missão." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const playerId = String(request.params.playerId);
+  const quest = database.prepare(
+    "SELECT id, access_level FROM campaign_quests WHERE id = ? AND campaign_id = ?",
+  ).get(questId, campaign.id) as { id: string; access_level: QuestAccessLevel } | undefined;
+  if (!quest || !playerCanAccessQuest(questId, quest.access_level, playerId) || !campaignPlayerExists(campaign.id, playerId)) {
+    response.status(404).json({ error: "Missão ou jogador não encontrado." });
+    return;
+  }
+  const body = request.body && typeof request.body === "object" && !Array.isArray(request.body)
+    ? request.body as Record<string, unknown> : {};
+  if (typeof body.approved !== "boolean") {
+    response.status(400).json({ error: "Informe se a missão foi concluída." });
+    return;
+  }
+  const feedback = typeof body.feedback === "string" ? body.feedback.trim() : "";
+  const rewardText = typeof body.rewardText === "string" ? body.rewardText.trim() : "";
+  const xpAwarded = body.xpAwarded === undefined ? 0 : body.xpAwarded;
+  if (!body.approved && (!feedback || feedback.length > 1000)) {
+    response.status(400).json({ error: "Explique ao jogador o que ainda falta concluir (até 1.000 caracteres)." });
+    return;
+  }
+  if (body.approved && (typeof xpAwarded !== "number" || !Number.isInteger(xpAwarded) || xpAwarded < 0 || xpAwarded > 1000000 || rewardText.length > 2000)) {
+    response.status(400).json({ error: "Informe uma quantidade de XP entre 0 e 1.000.000 e uma descrição de recompensa válida." });
+    return;
+  }
+  const currentState = database.prepare(
+    "SELECT status FROM campaign_quest_player_states WHERE quest_id = ? AND player_user_id = ?",
+  ).get(questId, playerId) as { status: QuestPlayerStateStatus } | undefined;
+  if (!currentState || currentState.status !== "completion_requested") {
+    response.status(409).json({ error: "Não existe uma solicitação de conclusão pendente para este jogador." });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  let awardedCharacter: CharacterSheetData | null = null;
+  let characterLevelUpRequested = false;
+  if (body.approved && xpAwarded > 0) {
+    const row = database.prepare(
+      "SELECT data_json, level_up_requested FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+    ).get(campaign.id, playerId) as { data_json: string; level_up_requested: number } | undefined;
+    const currentCharacter = row ? parseCharacterSheet(row.data_json) : null;
+    if (!row || !currentCharacter) {
+      response.status(409).json({ error: "O jogador ainda não possui uma ficha válida para receber XP. Defina XP manualmente depois que a ficha for criada." });
+      return;
+    }
+    awardedCharacter = {
+      ...currentCharacter,
+      experience: Math.min(99999999, currentCharacter.experience + xpAwarded),
+    };
+    characterLevelUpRequested = row.level_up_requested === 1;
+  }
+
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    if (awardedCharacter) {
+      database.prepare(
+        "UPDATE campaign_characters SET data_json = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+      ).run(JSON.stringify(awardedCharacter), now, campaign.id, playerId);
+    }
+    database.prepare(
+      "UPDATE campaign_quest_player_states SET status = ?, review_message = ?, reward_text = ?, xp_awarded = ?, " +
+      "completion_notice_dismissed = 0, updated_at = ? WHERE quest_id = ? AND player_user_id = ?",
+    ).run(body.approved ? "completed" : "needs_work", body.approved ? "" : feedback,
+      body.approved ? rewardText : "", body.approved ? xpAwarded as number : 0, now, questId, playerId);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+
+  if (awardedCharacter) {
+    const player = database.prepare("SELECT display_name FROM users WHERE id = ?").get(playerId) as { display_name: string };
+    const payload = {
+      campaignId: campaign.id,
+      playerId,
+      playerName: player.display_name,
+      character: awardedCharacter,
+      updatedAt: now,
+      levelUpRequested: characterLevelUpRequested,
+    };
+    io.to("account:" + playerId).emit("campaign:character:update", payload);
+    io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", payload);
+  }
+  emitQuestUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true, status: body.approved ? "completed" : "needs_work" });
+});
+
+app.post("/api/campaigns/:campaignId/quests/:questId/notice-dismiss", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "player") {
+    response.status(403).json({ error: "Somente o jogador pode dispensar a própria notificação." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+    return;
+  }
+  const questId = String(request.params.questId);
+  const result = database.prepare(
+    "UPDATE campaign_quest_player_states SET completion_notice_dismissed = 1 " +
+    "WHERE quest_id = ? AND player_user_id = ? AND status = 'completed'",
+  ).run(questId, account.id);
+  if (Number(result.changes) === 0) {
+    response.status(404).json({ error: "Notificação de conclusão não encontrada." });
+    return;
+  }
+  response.json({ ok: true });
 });
 
 app.post("/api/campaigns/:campaignId/quests", requireAuth, (request, response) => {
