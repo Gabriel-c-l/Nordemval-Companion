@@ -124,7 +124,7 @@ function NumericInput({ label, value, min = 0, max = 99999999, className = "", d
         pattern="[0-9]*"
         value={draft}
         disabled={disabled}
-        onFocus={() => setFocused(true)}
+        onFocus={(event) => { setFocused(true); event.currentTarget.select(); }}
         onChange={(event) => {
           const nextValue = event.target.value;
           if (/^\d*$/.test(nextValue)) setDraft(nextValue);
