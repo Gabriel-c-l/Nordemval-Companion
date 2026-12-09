@@ -1197,10 +1197,10 @@ function normalizeLibraryFolder(value: unknown): string {
   return cleaned || "Geral";
 }
 
-function campaignForLibrary(campaignId: string, account: Account): { id: string; owner_user_id: string } | null {
+function campaignForLibrary(campaignId: string, account: Account): { id: string; owner_user_id: string; folder_name: string; storage_path: string | null } | null {
   const campaign = database.prepare(
-    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
-  ).get(campaignId) as { id: string; owner_user_id: string } | undefined;
+    "SELECT id, owner_user_id, folder_name, storage_path FROM campaigns WHERE id = ?",
+  ).get(campaignId) as { id: string; owner_user_id: string; folder_name: string; storage_path: string | null } | undefined;
   if (!campaign) return null;
   if (account.role === "master") return campaign.owner_user_id === account.id ? campaign : null;
   const membership = database.prepare(
