@@ -306,6 +306,10 @@ export default function App() {
   const [notesBusy, setNotesBusy] = useState(false);
   const [characterSheet, setCharacterSheet] = useState<CharacterSheet>(() => emptyCharacterSheet());
   const [characterReady, setCharacterReady] = useState(false);
+  const [characterExists, setCharacterExists] = useState(false);
+  const [levelUpRequested, setLevelUpRequested] = useState(false);
+  const [characterCreateBusy, setCharacterCreateBusy] = useState(false);
+  const [savingCharacterPlayerId, setSavingCharacterPlayerId] = useState<string | null>(null);
   const [characterDirty, setCharacterDirty] = useState(false);
   const [characterSaveStatus, setCharacterSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
   const [characterRetry, setCharacterRetry] = useState(0);
@@ -315,6 +319,8 @@ export default function App() {
   const [newEntryCategory, setNewEntryCategory] = useState<CharacterEntryCategory>("passive");
   const [newEntrySource, setNewEntrySource] = useState("");
   const characterRevisionRef = useRef(0);
+  const selectedCampaignRef = useRef<string | null>(null);
+  selectedCampaignRef.current = selectedCampaignId;
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -359,8 +365,16 @@ export default function App() {
     socket.on("campaign:character:update", (payload) => {
       setCampaignCharacters((current) => [
         ...current.filter((item) => item.playerId !== payload.playerId || item.campaignId !== payload.campaignId),
-        { campaignId: payload.campaignId, playerId: payload.playerId, playerName: payload.playerName, character: payload.character, updatedAt: payload.updatedAt },
+        { campaignId: payload.campaignId, playerId: payload.playerId, playerName: payload.playerName, character: payload.character, updatedAt: payload.updatedAt, levelUpRequested: payload.levelUpRequested },
       ].sort((a, b) => a.playerName.localeCompare(b.playerName, "pt-BR")));
+      if (account?.role === "player" && payload.playerId === account.id && payload.campaignId === selectedCampaignRef.current) {
+        characterRevisionRef.current += 1;
+        setCharacterSheet(payload.character);
+        setCharacterExists(true);
+        setLevelUpRequested(payload.levelUpRequested);
+        setCharacterDirty(false);
+        setCharacterSaveStatus("saved");
+      }
     });
     socket.on("campaign:notes:saved", ({ campaignId, savedAt }: { campaignId: string; savedAt: string }) => {
       setNotesLastSavedAtByCampaign((current) => ({ ...current, [campaignId]: savedAt }));
@@ -457,6 +471,8 @@ export default function App() {
   useEffect(() => {
     if (!account || !selectedCampaignId) {
       setCharacterReady(false);
+      setCharacterExists(false);
+      setLevelUpRequested(false);
       setCharactersReady(false);
       setCampaignCharacters([]);
       setCharacterDirty(false);
@@ -466,7 +482,7 @@ export default function App() {
     let cancelled = false;
     setCharacterReady(false);
     setCharactersReady(false);
-    apiRequest<{ character: CharacterSheet | null; updatedAt: string | null } | { characters: CampaignCharacter[] }>(
+    apiRequest<{ character: CharacterSheet | null; updatedAt: string | null; levelUpRequested: boolean } | { characters: CampaignCharacter[] }>(
       "/api/campaigns/" + selectedCampaignId + "/characters",
     )
       .then((response) => {
@@ -474,6 +490,8 @@ export default function App() {
         if (account.role === "player" && "character" in response) {
           characterRevisionRef.current += 1;
           setCharacterSheet(response.character ?? emptyCharacterSheet(account.characterName ?? ""));
+          setCharacterExists(response.character !== null);
+          setLevelUpRequested(response.levelUpRequested);
           setCharacterDirty(false);
           setCharacterSaveStatus(response.character ? "saved" : "idle");
           setCharacterReady(true);
@@ -494,7 +512,7 @@ export default function App() {
   }, [account?.id, account?.role, account?.characterName, selectedCampaignId]);
 
   useEffect(() => {
-    if (!account || account.role !== "player" || !selectedCampaignId || !characterReady || !characterDirty) return;
+    if (!account || account.role !== "player" || !selectedCampaignId || !characterReady || !characterExists || !characterDirty) return;
     const campaignId = selectedCampaignId;
     const snapshot = characterSheet;
     const revision = characterRevisionRef.current;
@@ -514,7 +532,7 @@ export default function App() {
       }
     }, 650);
     return () => window.clearTimeout(timeout);
-  }, [account?.id, account?.role, selectedCampaignId, characterReady, characterDirty, characterSheet, characterRetry]);
+  }, [account?.id, account?.role, selectedCampaignId, characterReady, characterExists, characterDirty, characterSheet, characterRetry]);
 
   useEffect(() => {
     if (!account || account.role !== "player" || !selectedCampaignId || !notesReady || !noteDraftDirty) return;
