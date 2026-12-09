@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer } from "node:http";
@@ -22,11 +22,18 @@ activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt:
 };
 type PublicParticipant = Omit<OnlineParticipant, "socketIds">;
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
+type CampaignNote = { campaignId: string; authorId: string; authorName: string; content: string; updatedAt: string };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
-type ClientToServerEvents = { "activity:update": (activity: Activity) => void };
+type ClientToServerEvents = {
+  "activity:update": (activity: Activity) => void;
+  "campaign:note:update": (payload: { campaignId: string; content: string }) => void;
+};
 type ServerToClientEvents = {
 "presence:update": (participants: PublicParticipant[]) => void;
 "campaign:invitation": (invitation: Invitation) => void;
+  "campaign:note:update": (note: CampaignNote) => void;
+  "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
+  "campaign:deleted": (campaignId: string) => void;
 };
 type InterServerEvents = Record<string, never>;
 type SocketData = { account: Account };
@@ -92,6 +99,14 @@ CREATE TABLE IF NOT EXISTS campaign_invitations (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_notes (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  author_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, author_user_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_notes_campaign_id_idx ON campaign_notes(campaign_id);
 CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS campaign_members_user_id_idx ON campaign_members(user_id);
 CREATE INDEX IF NOT EXISTS campaign_invitations_user_id_idx ON campaign_invitations(invited_user_id, status);
@@ -104,6 +119,15 @@ const campaignColumns = database.prepare("PRAGMA table_info(campaigns)").all() a
 if (!campaignColumns.some((column) => column.name === "storage_path")) {
   database.exec("ALTER TABLE campaigns ADD COLUMN storage_path TEXT");
 }
+if (!campaignColumns.some((column) => column.name === "notes_autosave_minutes")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN notes_autosave_minutes INTEGER NOT NULL DEFAULT 10");
+}
+if (!campaignColumns.some((column) => column.name === "notes_last_saved_at")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN notes_last_saved_at TEXT");
+}
+if (!campaignColumns.some((column) => column.name === "notes_dirty")) {
+  database.exec("ALTER TABLE campaigns ADD COLUMN notes_dirty INTEGER NOT NULL DEFAULT 0");
+}
 
 const AUTH_COOKIE_NAME = "nordemval_session";
 const AUTH_SESSION_DAYS = 30;
@@ -111,6 +135,7 @@ const RECONNECT_GRACE_PERIOD_MS = 2 * 60 * 1000;
 const onlineParticipants = new Map<string, OnlineParticipant>();
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const participantIdBySocketId = new Map<string, string>();
+const campaignAutosaveTimers = new Map<string, ReturnType<typeof setInterval>>();
 
 app.use(express.json({ limit: "1mb" }));
 
@@ -339,6 +364,103 @@ function campaignToApi(row: { id: string; name: string; created_at: string; owne
 return { id: row.id, name: row.name, createdAt: row.created_at, ownerName: row.owner_name };
 }
 
+function getCampaignFolderPath(campaign: {
+  id: string;
+  folder_name: string;
+  storage_path: string | null;
+}): string {
+  const folderPath = campaign.storage_path
+    ? resolve(campaign.storage_path)
+    : resolve(dataDirectory, "campaigns", campaign.id);
+
+  if (campaign.storage_path && basename(folderPath) !== campaign.folder_name) {
+    throw new Error("O caminho armazenado da campanha não corresponde à pasta registrada.");
+  }
+  if (folderPath === resolve(dirname(folderPath)) || folderPath === resolve(dataDirectory)) {
+    throw new Error("O caminho da campanha não é seguro para esta operação.");
+  }
+  return folderPath;
+}
+
+function campaignNoteFromRow(row: {
+  campaign_id: string;
+  author_user_id: string;
+  display_name: string;
+  content: string;
+  updated_at: string;
+}): CampaignNote {
+  return {
+    campaignId: row.campaign_id,
+    authorId: row.author_user_id,
+    authorName: row.display_name,
+    content: row.content,
+    updatedAt: row.updated_at,
+  };
+}
+
+function saveCampaignNotesToDisk(campaignId: string, force: boolean): string | null {
+  const campaign = database.prepare(
+    "SELECT id, name, owner_user_id, folder_name, storage_path, notes_last_saved_at, notes_dirty FROM campaigns WHERE id = ?",
+  ).get(campaignId) as {
+    id: string;
+    name: string;
+    owner_user_id: string;
+    folder_name: string;
+    storage_path: string | null;
+    notes_last_saved_at: string | null;
+    notes_dirty: number;
+  } | undefined;
+  if (!campaign) return null;
+
+  const notes = database.prepare(
+    "SELECT n.campaign_id, n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+    "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
+  ).all(campaignId) as Array<{
+    author_user_id: string;
+    display_name: string;
+    content: string;
+    updated_at: string;
+  }>;
+
+  if (!force && campaign.notes_dirty === 0) {
+    return null;
+  }
+
+  const folderPath = getCampaignFolderPath(campaign);
+  const documentsPath = join(folderPath, "documents");
+  mkdirSync(documentsPath, { recursive: true });
+
+  const sections = notes
+    .filter((note) => note.content.trim().length > 0)
+    .map((note) => {
+      const authorName = note.display_name.replace(/[\r\n]+/g, " ");
+      return "## " + authorName + "\n\n" + note.content.trim() + "\n";
+    });
+  const document = "# Anotações — " + campaign.name.replace(/[\r\n]+/g, " ") +
+    "\n\n" + (sections.length > 0 ? sections.join("\n") : "_Nenhuma anotação registrada._") + "\n";
+  writeFileSync(join(documentsPath, "notes.md"), document, "utf8");
+
+  const savedAt = new Date().toISOString();
+  database.prepare("UPDATE campaigns SET notes_last_saved_at = ?, notes_dirty = 0 WHERE id = ?").run(savedAt, campaignId);
+  io.to("account:" + campaign.owner_user_id).emit("campaign:notes:saved", { campaignId, savedAt });
+  return savedAt;
+}
+
+function startCampaignAutosave(campaignId: string, intervalMinutes: number): void {
+  const previous = campaignAutosaveTimers.get(campaignId);
+  if (previous) clearInterval(previous);
+  const timer = setInterval(() => {
+    try {
+      saveCampaignNotesToDisk(campaignId, false);
+    } catch (error) {
+      console.error("Falha no autosave da campanha " + campaignId + ":", error);
+    }
+  }, intervalMinutes * 60 * 1000);
+  timer.unref();
+  campaignAutosaveTimers.set(campaignId, timer);
+}
+
+
 app.get("/api/health", (_request, response) => {
 response.json({ status: "ok", service: "nordemval-local-server", timestamp: new Date().toISOString() });
 });
@@ -446,6 +568,102 @@ clearAuthCookie(response);
 response.json({ ok: true });
 });
 
+
+app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id, notes_autosave_minutes, notes_last_saved_at FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as {
+    id: string;
+    owner_user_id: string;
+    notes_autosave_minutes: number;
+    notes_last_saved_at: string | null;
+  } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  const isMasterOwner = account.role === "master" && campaign.owner_user_id === account.id;
+  if (account.role === "master" && !isMasterOwner) {
+    response.status(403).json({ error: "Você não administra esta campanha." });
+    return;
+  }
+  if (account.role === "player") {
+    const membership = database.prepare(
+      "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+    ).get(campaign.id, account.id);
+    if (!membership) {
+      response.status(403).json({ error: "Você não participa desta campanha." });
+      return;
+    }
+  }
+
+  const rows = isMasterOwner
+    ? database.prepare(
+        "SELECT n.campaign_id, n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+        "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
+      ).all(campaign.id) as Array<{ campaign_id: string; author_user_id: string; display_name: string; content: string; updated_at: string }>
+    : database.prepare(
+        "SELECT n.campaign_id, n.author_user_id, u.display_name, n.content, n.updated_at FROM campaign_notes n " +
+        "INNER JOIN users u ON u.id = n.author_user_id WHERE n.campaign_id = ? AND n.author_user_id = ?",
+      ).all(campaign.id, account.id) as Array<{ campaign_id: string; author_user_id: string; display_name: string; content: string; updated_at: string }>;
+
+  response.json({
+    notes: rows.map(campaignNoteFromRow),
+    autosaveIntervalMinutes: isMasterOwner ? campaign.notes_autosave_minutes : null,
+    lastSavedAt: campaign.notes_last_saved_at,
+  });
+});
+
+app.post("/api/campaigns/:campaignId/notes/save", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode salvar as anotações da campanha." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign || campaign.owner_user_id !== account.id) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  try {
+    const savedAt = saveCampaignNotesToDisk(campaign.id, true);
+    response.json({ savedAt, message: "Anotações salvas no arquivo da campanha." });
+  } catch (error) {
+    response.status(500).json({
+      error: error instanceof Error ? error.message : "Não foi possível salvar as anotações.",
+    });
+  }
+});
+
+app.put("/api/campaigns/:campaignId/notes/autosave", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode configurar o salvamento automático." });
+    return;
+  }
+  const intervalMinutes = request.body?.intervalMinutes;
+  if (![5, 10, 20].includes(intervalMinutes)) {
+    response.status(400).json({ error: "Escolha um intervalo de 5, 10 ou 20 minutos." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign || campaign.owner_user_id !== account.id) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  database.prepare("UPDATE campaigns SET notes_autosave_minutes = ? WHERE id = ?")
+    .run(intervalMinutes, campaign.id);
+  startCampaignAutosave(campaign.id, intervalMinutes);
+  response.json({ intervalMinutes });
+});
+
 app.get("/api/campaigns", requireAuth, (request, response) => {
 const account = getAccount(request);
 const rows = database.prepare(`
@@ -499,6 +717,7 @@ try {
   database.prepare("INSERT INTO campaign_members (campaign_id, user_id, joined_at) VALUES (?, ?, ?)")
     .run(id, account.id, createdAt);
   database.exec("COMMIT");
+  startCampaignAutosave(id, 10);
 
   const masterPresence = onlineParticipants.get(account.id);
   if (masterPresence && !masterPresence.campaignIds.includes(id)) {
@@ -519,6 +738,59 @@ try {
     error: error instanceof Error ? error.message : "Não foi possível criar a campanha no local escolhido.",
   });
 }
+});
+
+
+app.delete("/api/campaigns/:campaignId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode excluir campanhas." });
+    return;
+  }
+
+  const campaign = database.prepare(
+    "SELECT id, folder_name, storage_path FROM campaigns WHERE id = ? AND owner_user_id = ?",
+  ).get(String(request.params.campaignId), account.id) as {
+    id: string;
+    folder_name: string;
+    storage_path: string | null;
+  } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  const affectedRows = database.prepare(
+    "SELECT user_id FROM campaign_members WHERE campaign_id = ? " +
+    "UNION SELECT invited_user_id AS user_id FROM campaign_invitations WHERE campaign_id = ? AND status = 'pending'",
+  ).all(campaign.id, campaign.id) as Array<{ user_id: string }>;
+
+  try {
+    const folderPath = getCampaignFolderPath(campaign);
+    rmSync(folderPath, { recursive: true, force: true });
+    database.prepare("DELETE FROM campaigns WHERE id = ?").run(campaign.id);
+  } catch (error) {
+    response.status(500).json({
+      error: error instanceof Error ? error.message : "Não foi possível excluir a campanha e sua pasta.",
+    });
+    return;
+  }
+
+  const timer = campaignAutosaveTimers.get(campaign.id);
+  if (timer) {
+    clearInterval(timer);
+    campaignAutosaveTimers.delete(campaign.id);
+  }
+  for (const member of affectedRows) {
+    const participant = onlineParticipants.get(member.user_id);
+    if (participant) {
+      participant.campaignIds = participant.campaignIds.filter((id) => id !== campaign.id);
+      participant.pendingCampaignIds = participant.pendingCampaignIds.filter((id) => id !== campaign.id);
+    }
+    io.to("account:" + member.user_id).emit("campaign:deleted", campaign.id);
+  }
+  broadcastPresence();
+  response.json({ ok: true, deletedCampaignId: campaign.id });
 });
 
 app.post("/api/campaigns/:campaignId/invitations", requireAuth, (request, response) => {
@@ -708,6 +980,36 @@ socket.on("activity:update", (activity) => {
   broadcastPresence();
 });
 
+socket.on("campaign:note:update", (payload) => {
+  if (account.role !== "player" || !payload || typeof payload.campaignId !== "string" ||
+      typeof payload.content !== "string" || payload.content.length > 100000) return;
+
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(payload.campaignId) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign) return;
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  if (!membership) return;
+
+  const updatedAt = new Date().toISOString();
+  database.prepare(
+    "INSERT INTO campaign_notes (campaign_id, author_user_id, content, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(campaign_id, author_user_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
+  ).run(campaign.id, account.id, payload.content, updatedAt);
+  database.prepare("UPDATE campaigns SET notes_dirty = 1 WHERE id = ?").run(campaign.id);
+
+  const note: CampaignNote = {
+    campaignId: campaign.id,
+    authorId: account.id,
+    authorName: account.name,
+    content: payload.content,
+    updatedAt,
+  };
+  io.to("account:" + campaign.owner_user_id).emit("campaign:note:update", note);
+});
+
 socket.on("disconnect", () => {
   const mappedAccountId = participantIdBySocketId.get(socket.id);
   if (!mappedAccountId) return;
@@ -738,6 +1040,13 @@ socket.on("disconnect", () => {
   broadcastPresence();
 });
 });
+
+const campaignsWithAutosave = database.prepare(
+  "SELECT id, notes_autosave_minutes FROM campaigns",
+).all() as Array<{ id: string; notes_autosave_minutes: number }>;
+for (const campaign of campaignsWithAutosave) {
+  startCampaignAutosave(campaign.id, campaign.notes_autosave_minutes);
+}
 
 const port = Number(process.env.PORT ?? 3001);
 const host = process.env.HOST ?? "0.0.0.0";

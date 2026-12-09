@@ -41,6 +41,18 @@ Não é necessário e-mail. Os nomes de conta são únicos dentro daquele servid
 7. Escolha uma campanha e envie o convite. Jogadores que já participam ou já têm convite pendente aparecem com o botão desabilitado.
 8. O jogador aceita ou recusa o convite no próprio painel. Ao aceitar, a campanha aparece em sua lista.
 
+## Anotações e exclusão de campanhas
+
+1. Entre como jogador e abra uma campanha da sua lista.
+2. Escreva no campo de anotação e confirme, em outra janela/dispositivo conectado como Mestre, que o texto aparece enquanto é digitado.
+3. Entre como outro jogador e escreva uma anotação; ela deve aparecer em um bloco separado, sem substituir a anotação do primeiro jogador.
+4. Como jogador, confirme que não há botão de salvar nem controle de intervalo.
+5. Como Mestre, abra a campanha e teste o salvamento manual. O arquivo deve ser criado em `documents/notes.md`.
+6. Altere o intervalo de autosave para 5, 10 ou 20 minutos. A preferência deve continuar selecionada ao reabrir a campanha.
+7. Faça uma alteração e aguarde o intervalo escolhido. O mesmo `notes.md` deve ser atualizado, sem arquivos extras ou cópias numeradas.
+8. Como Mestre, clique em Excluir e cancele a confirmação: a campanha e a pasta devem permanecer.
+9. Repita a exclusão e confirme: a campanha deve sumir dos painéis dos participantes e sua pasta inteira deve ser removida.
+
 ## Armazenamento local
 
 Por padrão, a base de contas e metadados fica em data/nordemval.sqlite na raiz do repositório. Cada campanha fica na pasta escolhida pelo Mestre. O caminho selecionado é armazenado no banco de dados local.
