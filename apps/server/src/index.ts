@@ -268,7 +268,8 @@ const script = [
 ].join("\n");
 
 return new Promise((resolvePath, reject) => {
-  const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script], {
+  const powershellPath = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const child = spawn(powershellPath, ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script], {
     windowsHide: false,
     stdio: ["ignore", "pipe", "pipe"],
   });
