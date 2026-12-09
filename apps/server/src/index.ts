@@ -1960,7 +1960,7 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", 
     }
     database.prepare(
       "UPDATE campaign_quest_objectives SET status = ?, updated_at = ? WHERE id = ? AND quest_id = ? AND assigned_player_id = ?",
-    ).run(body.status, now, objectiveId, questId, account.id);
+    ).run(body.status as QuestObjectiveStatus, now, objectiveId, questId, account.id);
   } else {
     const input = readQuestObjectiveInput(body);
     const status = body.status;
@@ -1975,7 +1975,7 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", 
     database.prepare(
       "UPDATE campaign_quest_objectives SET title = ?, description = ?, assigned_player_id = ?, status = ?, updated_at = ? " +
       "WHERE id = ? AND quest_id = ?",
-    ).run(input.title, input.description, input.assignedPlayerId, status, now, objectiveId, questId);
+    ).run(input.title, input.description, input.assignedPlayerId, status as QuestObjectiveStatus, now, objectiveId, questId);
   }
 
   emitQuestUpdate(campaign.id, campaign.owner_user_id);
