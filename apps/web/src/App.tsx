@@ -195,13 +195,13 @@ export default function App() {
     setBusy(true);
     setOperationMessage("Escolha a pasta de destino na janela do Windows.");
     try {
-      const response = await apiRequest<{ campaign: Campaign }>("/api/campaigns", {
+      const response = await apiRequest<{ campaign: Campaign; storage: string }>("/api/campaigns", {
         method: "POST",
         body: JSON.stringify({ name: campaignName }),
       });
       setCampaigns((current) => [response.campaign, ...current]);
       setCampaignName("");
-      setOperationMessage("Campanha criada na pasta escolhida.");
+      setOperationMessage("Campanha criada em: " + response.storage);
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível criar a campanha.");
     } finally {
