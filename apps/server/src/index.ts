@@ -39,6 +39,12 @@ type CharacterSheetData = {
   entries: CharacterEntry[];
 };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
+const LEVEL_XP_THRESHOLDS = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000] as const;
+function nextEligibleLevel(level: number, experience: number): number | null {
+  const nextLevel = level + 1;
+  if (nextLevel > 20) return null;
+  return experience >= LEVEL_XP_THRESHOLDS[nextLevel - 1] ? nextLevel : null;
+}
 type ClientToServerEvents = {
   "activity:update": (activity: Activity) => void;
   "campaign:note:update": (payload: { campaignId: string; content: string }) => void;
@@ -47,7 +53,7 @@ type ServerToClientEvents = {
 "presence:update": (participants: PublicParticipant[]) => void;
 "campaign:invitation": (invitation: Invitation) => void;
   "campaign:note:update": (note: CampaignNote) => void;
-  "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheetData; updatedAt: string }) => void;
+  "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheetData; updatedAt: string; levelUpRequested: boolean }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
@@ -127,6 +133,7 @@ CREATE TABLE IF NOT EXISTS campaign_characters (
   player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   data_json TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  level_up_requested INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (campaign_id, player_user_id)
 );
 CREATE INDEX IF NOT EXISTS campaign_notes_campaign_id_idx ON campaign_notes(campaign_id);
@@ -138,6 +145,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_master_account_idx ON users(role) WHERE ro
 `.replace(/^ /gm, ""));
 
 database.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(new Date().toISOString());
+
+
+const characterColumns = database.prepare("PRAGMA table_info(campaign_characters)").all() as Array<{ name: string }>;
+if (!characterColumns.some((column) => column.name === "level_up_requested")) {
+  database.exec("ALTER TABLE campaign_characters ADD COLUMN level_up_requested INTEGER NOT NULL DEFAULT 0");
+}
 
 const campaignColumns = database.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string }>;
 if (!campaignColumns.some((column) => column.name === "storage_path")) {
@@ -695,7 +708,7 @@ app.get("/api/campaigns/:campaignId/characters", requireAuth, (request, response
 
   if (isMasterOwner) {
     const rows = database.prepare(
-      "SELECT u.id AS player_id, u.display_name AS player_name, c.data_json, c.updated_at " +
+      "SELECT u.id AS player_id, u.display_name AS player_name, c.data_json, c.updated_at, c.level_up_requested " +
       "FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
       "LEFT JOIN campaign_characters c ON c.campaign_id = m.campaign_id AND c.player_user_id = m.user_id " +
       "WHERE m.campaign_id = ? AND u.role = 'player' ORDER BY u.display_name COLLATE NOCASE",
@@ -704,6 +717,7 @@ app.get("/api/campaigns/:campaignId/characters", requireAuth, (request, response
       player_name: string;
       data_json: string | null;
       updated_at: string | null;
+      level_up_requested: number | null;
     }>;
     response.json({
       characters: rows.map((row) => ({
@@ -712,18 +726,79 @@ app.get("/api/campaigns/:campaignId/characters", requireAuth, (request, response
         playerName: row.player_name,
         character: parseCharacterSheet(row.data_json),
         updatedAt: row.updated_at,
+        levelUpRequested: row.level_up_requested === 1,
       })),
     });
     return;
   }
 
   const row = database.prepare(
-    "SELECT data_json, updated_at FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
-  ).get(campaign.id, account.id) as { data_json: string; updated_at: string } | undefined;
+    "SELECT data_json, updated_at, level_up_requested FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+  ).get(campaign.id, account.id) as { data_json: string; updated_at: string; level_up_requested: number } | undefined;
   response.json({
     character: row ? parseCharacterSheet(row.data_json) : null,
     updatedAt: row?.updated_at ?? null,
+    levelUpRequested: row?.level_up_requested === 1,
   });
+});
+
+app.post("/api/campaigns/:campaignId/character", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "player") {
+    response.status(403).json({ error: "Somente jogadores podem criar a própria ficha." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  if (!membership) {
+    response.status(403).json({ error: "Você não participa desta campanha." });
+    return;
+  }
+
+  const character = normalizeCharacterSheet(request.body);
+  if (!character || !character.name.trim()) {
+    response.status(400).json({ error: "Informe pelo menos o nome do personagem." });
+    return;
+  }
+
+  // XP, level and combat resources are initialized by the Master, never by the player.
+  character.level = 1;
+  character.experience = 0;
+  character.hitPoints = { current: 0, maximum: 0, temporary: 0 };
+  character.resource = { name: character.resource.name, current: 0, maximum: 0 };
+  const updatedAt = new Date().toISOString();
+  try {
+    database.prepare(
+      "INSERT INTO campaign_characters (campaign_id, player_user_id, data_json, updated_at, level_up_requested) VALUES (?, ?, ?, ?, 0)",
+    ).run(campaign.id, account.id, JSON.stringify(character), updatedAt);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) {
+      response.status(409).json({ error: "A ficha deste personagem já foi criada. Peça ao Mestre para alterar os dados bloqueados." });
+      return;
+    }
+    response.status(500).json({ error: "Não foi possível criar a ficha." });
+    return;
+  }
+
+  const payload = {
+    campaignId: campaign.id,
+    playerId: account.id,
+    playerName: account.name,
+    character,
+    updatedAt,
+    levelUpRequested: false,
+  };
+  const owner = database.prepare("SELECT owner_user_id FROM campaigns WHERE id = ?").get(campaign.id) as { owner_user_id: string };
+  io.to("account:" + owner.owner_user_id).emit("campaign:character:update", payload);
+  response.status(201).json({ character, updatedAt, levelUpRequested: false, message: "Ficha criada." });
 });
 
 app.put("/api/campaigns/:campaignId/character", requireAuth, (request, response) => {
@@ -748,26 +823,179 @@ app.put("/api/campaigns/:campaignId/character", requireAuth, (request, response)
     return;
   }
 
-  const character = normalizeCharacterSheet(request.body);
-  if (!character) {
+  const existing = database.prepare(
+    "SELECT data_json, level_up_requested FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+  ).get(campaign.id, account.id) as { data_json: string; level_up_requested: number } | undefined;
+  if (!existing) {
+    response.status(409).json({ error: "Crie sua ficha antes de editar as informações." });
+    return;
+  }
+
+  const savedCharacter = parseCharacterSheet(existing.data_json);
+  const submittedCharacter = normalizeCharacterSheet(request.body);
+  if (!savedCharacter || !submittedCharacter) {
     response.status(400).json({ error: "Os dados da ficha são inválidos." });
+    return;
+  }
+
+  // Once created, the player may only change ability scores and the manually maintained powers list.
+  // Identity, level, XP, hit points and resource values are controlled by the Master.
+  const character: CharacterSheetData = {
+    ...savedCharacter,
+    abilities: submittedCharacter.abilities,
+    entries: submittedCharacter.entries,
+  };
+  const updatedAt = new Date().toISOString();
+  database.prepare(
+    "UPDATE campaign_characters SET data_json = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+  ).run(JSON.stringify(character), updatedAt, campaign.id, account.id);
+
+  const payload = {
+    campaignId: campaign.id,
+    playerId: account.id,
+    playerName: account.name,
+    character,
+    updatedAt,
+    levelUpRequested: existing.level_up_requested === 1,
+  };
+  io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", payload);
+  response.json({ character, updatedAt, levelUpRequested: payload.levelUpRequested, message: "Ficha salva." });
+});
+
+app.post("/api/campaigns/:campaignId/character/level-up-request", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "player") {
+    response.status(403).json({ error: "Somente jogadores podem solicitar a evolução do próprio personagem." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, account.id);
+  if (!membership) {
+    response.status(403).json({ error: "Você não participa desta campanha." });
+    return;
+  }
+
+  const row = database.prepare(
+    "SELECT data_json, level_up_requested FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+  ).get(campaign.id, account.id) as { data_json: string; level_up_requested: number } | undefined;
+  const character = row ? parseCharacterSheet(row.data_json) : null;
+  if (!character) {
+    response.status(404).json({ error: "Ficha não encontrada." });
+    return;
+  }
+  const eligibleLevel = nextEligibleLevel(character.level, character.experience);
+  if (!eligibleLevel) {
+    response.status(409).json({ error: "Seu personagem ainda não atingiu o XP necessário para o próximo nível." });
+    return;
+  }
+  if (row?.level_up_requested === 1) {
+    response.status(409).json({ error: "Sua solicitação de evolução já foi enviada ao Mestre." });
     return;
   }
 
   const updatedAt = new Date().toISOString();
   database.prepare(
-    "INSERT INTO campaign_characters (campaign_id, player_user_id, data_json, updated_at) VALUES (?, ?, ?, ?) " +
-    "ON CONFLICT(campaign_id, player_user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at",
-  ).run(campaign.id, account.id, JSON.stringify(character), updatedAt);
-
+    "UPDATE campaign_characters SET level_up_requested = 1, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+  ).run(updatedAt, campaign.id, account.id);
   io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", {
     campaignId: campaign.id,
     playerId: account.id,
     playerName: account.name,
     character,
     updatedAt,
+    levelUpRequested: true,
   });
-  response.json({ character, updatedAt, message: "Ficha salva." });
+  response.json({ ok: true, eligibleLevel, updatedAt, message: "Solicitação de evolução enviada ao Mestre." });
+});
+
+app.put("/api/campaigns/:campaignId/characters/:playerId/admin", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode administrar XP, vida e recursos." });
+    return;
+  }
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id FROM campaigns WHERE id = ?",
+  ).get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign || campaign.owner_user_id !== account.id) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+
+  const playerId = String(request.params.playerId);
+  const membership = database.prepare(
+    "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+  ).get(campaign.id, playerId);
+  if (!membership) {
+    response.status(404).json({ error: "Jogador não encontrado nesta campanha." });
+    return;
+  }
+  const row = database.prepare(
+    "SELECT data_json, level_up_requested FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+  ).get(campaign.id, playerId) as { data_json: string; level_up_requested: number } | undefined;
+  const current = row ? parseCharacterSheet(row.data_json) : null;
+  if (!current) {
+    response.status(409).json({ error: "O jogador ainda não criou a ficha." });
+    return;
+  }
+
+  const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+  const readInt = (key: string, fallback: number, min: number, max: number): number => {
+    const value = body[key];
+    if (value === undefined) return fallback;
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Valor inválido para " + key + ".");
+    return Math.max(min, Math.min(max, Math.trunc(value)));
+  };
+  let next: CharacterSheetData;
+  try {
+    next = {
+      ...current,
+      level: readInt("level", current.level, 1, 20),
+      experience: readInt("experience", current.experience, 0, 99999999),
+      hitPoints: {
+        current: readInt("currentHitPoints", current.hitPoints.current, 0, 9999),
+        maximum: readInt("maximumHitPoints", current.hitPoints.maximum, 0, 9999),
+        temporary: readInt("temporaryHitPoints", current.hitPoints.temporary, 0, 9999),
+      },
+      resource: {
+        ...current.resource,
+        current: readInt("currentResource", current.resource.current, 0, 9999),
+        maximum: readInt("maximumResource", current.resource.maximum, 0, 9999),
+      },
+    };
+  } catch (error) {
+    response.status(400).json({ error: error instanceof Error ? error.message : "Os valores enviados são inválidos." });
+    return;
+  }
+  next.hitPoints.current = Math.min(next.hitPoints.current, Math.max(next.hitPoints.maximum, next.hitPoints.temporary));
+  next.resource.current = Math.min(next.resource.current, next.resource.maximum);
+
+  const updatedAt = new Date().toISOString();
+  const levelUpRequested = next.level > current.level ? 0 : row?.level_up_requested ?? 0;
+  database.prepare(
+    "UPDATE campaign_characters SET data_json = ?, updated_at = ?, level_up_requested = ? WHERE campaign_id = ? AND player_user_id = ?",
+  ).run(JSON.stringify(next), updatedAt, levelUpRequested, campaign.id, playerId);
+
+  const player = database.prepare("SELECT display_name FROM users WHERE id = ?").get(playerId) as { display_name: string };
+  const payload = {
+    campaignId: campaign.id,
+    playerId,
+    playerName: player.display_name,
+    character: next,
+    updatedAt,
+    levelUpRequested: levelUpRequested === 1,
+  };
+  io.to("account:" + playerId).emit("campaign:character:update", payload);
+  io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", payload);
+  response.json({ ...payload, message: "Ficha do jogador atualizada." });
 });
 
 app.get("/api/campaigns/:campaignId/notes", requireAuth, (request, response) => {
