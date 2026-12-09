@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 
 type AccountRole = "master" | "player";
@@ -21,11 +21,28 @@ type Participant = Account & {
 };
 type Campaign = { id: string; name: string; createdAt: string; ownerName: string };
 type CampaignNote = { campaignId: string; authorId: string; authorName: string; content: string; updatedAt: string };
+type CharacterEntryCategory = "passive" | "ability" | "spell" | "other";
+type CharacterEntry = { id: string; name: string; category: CharacterEntryCategory; source: string; notes: string };
+type CharacterSheet = {
+  name: string;
+  species: string;
+  className: string;
+  subclass: string;
+  background: string;
+  level: number;
+  experience: number;
+  hitPoints: { current: number; maximum: number; temporary: number };
+  resource: { name: string; current: number; maximum: number };
+  abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
+  entries: CharacterEntry[];
+};
+type CampaignCharacter = { playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
   "campaign:invitation": (invitation: Invitation) => void;
   "campaign:note:update": (note: CampaignNote) => void;
+  "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheet; updatedAt: string }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
@@ -63,6 +80,22 @@ function formatDate(value: string): string {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
+function emptyCharacterSheet(name = ""): CharacterSheet {
+  return {
+    name,
+    species: "",
+    className: "",
+    subclass: "",
+    background: "",
+    level: 1,
+    experience: 0,
+    hitPoints: { current: 1, maximum: 1, temporary: 0 },
+    resource: { name: "", current: 0, maximum: 0 },
+    abilities: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+    entries: [],
+  };
+}
+
 export default function App() {
   const socket = useMemo<Socket<ServerToClientEvents, ClientToServerEvents>>(
     () => io({ autoConnect: false }) as Socket<ServerToClientEvents, ClientToServerEvents>,
@@ -95,6 +128,17 @@ export default function App() {
   const [notesLastSavedAtByCampaign, setNotesLastSavedAtByCampaign] = useState<Record<string, string | null>>({});
   const [campaignStoragePath, setCampaignStoragePath] = useState<string | null>(null);
   const [notesBusy, setNotesBusy] = useState(false);
+  const [characterSheet, setCharacterSheet] = useState<CharacterSheet>(() => emptyCharacterSheet());
+  const [characterReady, setCharacterReady] = useState(false);
+  const [characterDirty, setCharacterDirty] = useState(false);
+  const [characterSaveStatus, setCharacterSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "error">("idle");
+  const [characterRetry, setCharacterRetry] = useState(0);
+  const [campaignCharacters, setCampaignCharacters] = useState<CampaignCharacter[]>([]);
+  const [charactersReady, setCharactersReady] = useState(false);
+  const [newEntryName, setNewEntryName] = useState("");
+  const [newEntryCategory, setNewEntryCategory] = useState<CharacterEntryCategory>("passive");
+  const [newEntrySource, setNewEntrySource] = useState("");
+  const characterRevisionRef = useRef(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -135,6 +179,12 @@ export default function App() {
         ...current.filter((item) => item.authorId !== note.authorId || item.campaignId !== note.campaignId),
         note,
       ].sort((a, b) => a.authorName.localeCompare(b.authorName, "pt-BR")));
+    });
+    socket.on("campaign:character:update", (payload) => {
+      setCampaignCharacters((current) => [
+        ...current.filter((item) => item.playerId !== payload.playerId),
+        { playerId: payload.playerId, playerName: payload.playerName, character: payload.character, updatedAt: payload.updatedAt },
+      ].sort((a, b) => a.playerName.localeCompare(b.playerName, "pt-BR")));
     });
     socket.on("campaign:notes:saved", ({ campaignId, savedAt }: { campaignId: string; savedAt: string }) => {
       setNotesLastSavedAtByCampaign((current) => ({ ...current, [campaignId]: savedAt }));
@@ -226,6 +276,69 @@ export default function App() {
 
     return () => { cancelled = true; };
   }, [account?.id, selectedCampaignId]);
+
+
+  useEffect(() => {
+    if (!account || !selectedCampaignId) {
+      setCharacterReady(false);
+      setCharactersReady(false);
+      setCampaignCharacters([]);
+      setCharacterDirty(false);
+      return;
+    }
+
+    let cancelled = false;
+    setCharacterReady(false);
+    setCharactersReady(false);
+    apiRequest<{ character: CharacterSheet | null; updatedAt: string | null } | { characters: CampaignCharacter[] }>(
+      "/api/campaigns/" + selectedCampaignId + "/characters",
+    )
+      .then((response) => {
+        if (cancelled) return;
+        if (account.role === "player" && "character" in response) {
+          characterRevisionRef.current += 1;
+          setCharacterSheet(response.character ?? emptyCharacterSheet(account.characterName ?? ""));
+          setCharacterDirty(false);
+          setCharacterSaveStatus(response.character ? "saved" : "idle");
+          setCharacterReady(true);
+        } else if (account.role === "master" && "characters" in response) {
+          setCampaignCharacters(response.characters);
+          setCharactersReady(true);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setOperationMessage(error instanceof Error ? error.message : "Não foi possível carregar as fichas.");
+          setCharacterReady(false);
+          setCharactersReady(false);
+        }
+      });
+
+    return () => { cancelled = true; };
+  }, [account?.id, account?.role, account?.characterName, selectedCampaignId]);
+
+  useEffect(() => {
+    if (!account || account.role !== "player" || !selectedCampaignId || !characterReady || !characterDirty) return;
+    const campaignId = selectedCampaignId;
+    const snapshot = characterSheet;
+    const revision = characterRevisionRef.current;
+    const timeout = window.setTimeout(async () => {
+      setCharacterSaveStatus("saving");
+      try {
+        await apiRequest<{ character: CharacterSheet; updatedAt: string }>(
+          "/api/campaigns/" + campaignId + "/character",
+          { method: "PUT", body: JSON.stringify(snapshot) },
+        );
+        if (characterRevisionRef.current === revision) {
+          setCharacterDirty(false);
+          setCharacterSaveStatus("saved");
+        }
+      } catch {
+        if (characterRevisionRef.current === revision) setCharacterSaveStatus("error");
+      }
+    }, 650);
+    return () => window.clearTimeout(timeout);
+  }, [account?.id, account?.role, selectedCampaignId, characterReady, characterDirty, characterSheet, characterRetry]);
 
   useEffect(() => {
     if (!account || account.role !== "player" || !selectedCampaignId || !notesReady || !noteDraftDirty) return;
@@ -398,6 +511,46 @@ export default function App() {
   function updateActivity(nextActivity: Activity) {
     setActivity(nextActivity);
     socket.emit("activity:update", nextActivity);
+  }
+
+  function updateCharacter(patch: Partial<CharacterSheet>) {
+    characterRevisionRef.current += 1;
+    setCharacterSheet((current) => ({ ...current, ...patch }));
+    setCharacterDirty(true);
+    setCharacterSaveStatus("pending");
+  }
+
+  function updateCharacterHitPoints(field: keyof CharacterSheet["hitPoints"], value: number) {
+    updateCharacter({ hitPoints: { ...characterSheet.hitPoints, [field]: value } });
+  }
+
+  function updateCharacterResource(field: keyof CharacterSheet["resource"], value: string | number) {
+    updateCharacter({ resource: { ...characterSheet.resource, [field]: value } });
+  }
+
+  function updateCharacterAbility(field: keyof CharacterSheet["abilities"], value: number) {
+    updateCharacter({ abilities: { ...characterSheet.abilities, [field]: value } });
+  }
+
+  function addCharacterEntry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const entryName = newEntryName.trim();
+    if (!entryName) return;
+    updateCharacter({
+      entries: [...characterSheet.entries, {
+        id: "entry-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
+        name: entryName,
+        category: newEntryCategory,
+        source: newEntrySource.trim(),
+        notes: "",
+      }],
+    });
+    setNewEntryName("");
+    setNewEntrySource("");
+  }
+
+  function removeCharacterEntry(entryId: string) {
+    updateCharacter({ entries: characterSheet.entries.filter((entry) => entry.id !== entryId) });
   }
 
   if (booting) {
