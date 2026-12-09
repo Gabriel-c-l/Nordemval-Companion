@@ -4,45 +4,55 @@
 
 ## Requirements
 
-- Node.js 22.12 or later (Node.js 26 LTS is also supported).
-- npm 10 or later.
+- Node.js 22.12 or newer.
+- npm 10 or newer.
 - Devices connected to the same Wi-Fi or wired LAN.
 
-## Install dependencies
+## Install and start
 
-From the repository root:
+From the repository root, open PowerShell and run:
 
-```bash
-npm install
-```
+    npm install
+    npm run dev
 
-## Start the development environment
+The web application is available at http://localhost:5173. The API and Socket.IO server run on port 3001.
 
-```bash
-npm run dev
-```
+## First server setup
 
-The web client is available at `http://localhost:5173` on the host computer. The API and Socket.IO server run on port `3001`.
+1. Open the site on the computer that will host the campaigns.
+2. Create the first account. It becomes the server's Master account.
+3. Enter an account name and a password with at least 8 characters. The Master's character name is optional.
+4. Share the host computer's LAN address with players.
+5. Each player creates an account using an account name, character name, and password.
+6. Once the Master account exists, new registrations are player accounts.
+7. Players who log in appear in the Master's online-user list.
 
-## Open it on a phone
+No email is required. Account names are unique within that local server.
 
-1. Find the host computer's local IPv4 address.
-   - Windows: run `ipconfig` in PowerShell and look for the IPv4 address of the active Wi-Fi or Ethernet adapter.
-2. Keep the development server running.
-3. On a phone connected to the same network, open `http://HOST-LAN-IP:5173`, replacing the placeholder with the host computer's actual address.
-4. If the page does not load, check the Windows firewall and make sure the router does not isolate wireless clients from one another.
+## Create a campaign and invite players
 
-## First test
+1. Create a campaign from the Master panel.
+2. The server creates a dedicated folder at data/campaigns/<campaign-id>.
+3. Initial subfolders are assets, documents, exports, and backups.
+4. Online players appear in the Master's list.
+5. Select a campaign and send an invitation.
+6. The player accepts or declines from their panel. Accepted campaigns appear in their campaign list.
 
-1. Open the page on the host computer and join as the Game Master.
-2. Open the same URL on another device and join as a player.
-3. Change the player's activity and verify that the participant list updates on both devices.
-4. Close the browser tab and verify that the participant disappears.
+## Local storage
 
-## Current limitations
+By default, data is stored in the repository root's data/ folder:
 
-- Presence exists only in server memory and is cleared when the server restarts.
-- There is no user authentication or campaign permission model yet.
-- There is no persistent content library, character sheet, inventory, or investigation board yet.
-- The activity selector simulates activity; later features will set activity automatically.
-- The current interface is intentionally temporary and will be replaced using the approved Figma design.
+- data/nordemval.sqlite: accounts, login sessions, campaigns, memberships, and invitations.
+- data/campaigns/<campaign-id>/: each campaign's files and data.
+
+The data/ folder is ignored by Git. Back it up to preserve accounts and campaigns. Set NORDEMVAL_DATA_DIR to use a different location.
+
+## Limitations and security
+
+- The Master's computer must remain powered on with the server running.
+- All participants must be able to reach the host over the local network.
+- The first prototype supports one Master account per server; subsequent registrations are player accounts.
+- Passwords are scrypt-derived and never stored in plaintext. Browser authentication uses HttpOnly cookies.
+- The development LAN server uses HTTP; do not use untrusted or public networks for sensitive data. HTTPS is required before exposing the service beyond a trusted network.
+- Real-time presence is held in memory. After a connection drops, a participant stays in reconnecting state for up to two minutes and returns automatically when the browser reconnects.
+- The server cannot prevent the phone OS from suspending a connection during standby; it restores the session when the browser resumes.
