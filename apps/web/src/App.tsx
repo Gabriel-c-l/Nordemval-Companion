@@ -45,7 +45,7 @@ const activityOptions = Object.entries(activityLabels) as [Activity, string][];
 
 export default function App() {
   const socket = useMemo<Socket<ServerToClientEvents, ClientToServerEvents>>(
-    () => io<ServerToClientEvents, ClientToServerEvents>({ autoConnect: false }),
+    () => io({ autoConnect: false }) as Socket<ServerToClientEvents, ClientToServerEvents>,
     [],
   );
   const [connected, setConnected] = useState(false);
