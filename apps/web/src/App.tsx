@@ -248,7 +248,7 @@ export default function App() {
   }
 
   if (booting) {
-    return <main className="dev-shell"><section className="auth-panel"><p className="eyebrow">NORDEМVAL COMPANION</p><h1>Iniciando servidor local…</h1></section></main>;
+    return <main className="dev-shell"><section className="auth-panel"><p className="eyebrow">NORDEMVAL COMPANION</p><h1>Iniciando servidor local…</h1></section></main>;
   }
 
   if (!account) {
