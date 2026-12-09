@@ -36,7 +36,7 @@ type CharacterSheet = {
   abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
   entries: CharacterEntry[];
 };
-type CampaignCharacter = { playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null };
+type CampaignCharacter = { campaignId: string; playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
@@ -61,6 +61,20 @@ const activityLabels: Record<Activity, string> = {
   "browsing-content": "Explorando arquivos",
 };
 const activityOptions = Object.entries(activityLabels) as [Activity, string][];
+const entryCategoryLabels: Record<CharacterEntryCategory, string> = {
+  passive: "Passiva",
+  ability: "Habilidade",
+  spell: "Magia",
+  other: "Outro",
+};
+const abilityLabels: Record<keyof CharacterSheet["abilities"], string> = {
+  strength: "Força",
+  dexterity: "Destreza",
+  constitution: "Constituição",
+  intelligence: "Inteligência",
+  wisdom: "Sabedoria",
+  charisma: "Carisma",
+};
 
 async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
@@ -182,8 +196,8 @@ export default function App() {
     });
     socket.on("campaign:character:update", (payload) => {
       setCampaignCharacters((current) => [
-        ...current.filter((item) => item.playerId !== payload.playerId),
-        { playerId: payload.playerId, playerName: payload.playerName, character: payload.character, updatedAt: payload.updatedAt },
+        ...current.filter((item) => item.playerId !== payload.playerId || item.campaignId !== payload.campaignId),
+        { campaignId: payload.campaignId, playerId: payload.playerId, playerName: payload.playerName, character: payload.character, updatedAt: payload.updatedAt },
       ].sort((a, b) => a.playerName.localeCompare(b.playerName, "pt-BR")));
     });
     socket.on("campaign:notes:saved", ({ campaignId, savedAt }: { campaignId: string; savedAt: string }) => {
