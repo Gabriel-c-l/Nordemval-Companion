@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -50,6 +51,7 @@ function makeApi(baseUrl) {
     const headers = {};
     if (options.cookie) headers.Cookie = options.cookie;
     if (options.origin !== false) headers.Origin = options.origin ?? baseUrl;
+    if (options.secFetchSite) headers["Sec-Fetch-Site"] = options.secFetchSite;
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
     const response = await fetch(baseUrl + path, {
       method: options.method ?? "GET",
@@ -253,6 +255,54 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.match(setup.response.headers.get("cache-control") ?? "", /no-store/i);
   });
 
+  await t.test("does not cache auth responses and validates login input bounds", async () => {
+    const registration = await api.request("/api/auth/register", {
+      method: "POST",
+      body: {
+        name: "Jogador Teste",
+        characterName: "Personagem Teste",
+        password: "correct-horse-456",
+        role: "player",
+      },
+    });
+    assert.equal(registration.response.status, 201, registration.text);
+    assert.match(registration.response.headers.get("cache-control") ?? "", /no-store/i);
+    const registeredCookie = registration.response.headers.get("set-cookie") ?? "";
+    assert.match(registeredCookie, /HttpOnly/i);
+    assert.match(registeredCookie, /SameSite=Lax/i);
+    assert.match(registeredCookie, /Max-Age=/i);
+
+    const failedLogin = await api.request("/api/auth/login", {
+      method: "POST",
+      body: { name: "Jogador Teste", password: "incorrect-password" },
+    });
+    assert.equal(failedLogin.response.status, 401);
+    assert.match(failedLogin.response.headers.get("cache-control") ?? "", /no-store/i);
+
+    const successfulLogin = await api.request("/api/auth/login", {
+      method: "POST",
+      body: { name: "Jogador Teste", password: "correct-horse-456" },
+    });
+    assert.equal(successfulLogin.response.status, 200);
+    assert.match(successfulLogin.response.headers.get("cache-control") ?? "", /no-store/i);
+
+    const unauthenticatedMe = await api.request("/api/auth/me");
+    assert.equal(unauthenticatedMe.response.status, 401);
+    assert.match(unauthenticatedMe.response.headers.get("cache-control") ?? "", /no-store/i);
+
+    const oversizedName = await api.request("/api/auth/login", {
+      method: "POST",
+      body: { name: "n".repeat(33), password: "correct-horse-456" },
+    });
+    assert.equal(oversizedName.response.status, 400);
+
+    const oversizedPassword = await api.request("/api/auth/login", {
+      method: "POST",
+      body: { name: "Jogador Teste", password: "p".repeat(129) },
+    });
+    assert.equal(oversizedPassword.response.status, 400);
+  });
+
   await t.test("isolates campaign endpoints by membership", async () => {
     const ownCampaign = await api.request("/api/campaigns/" + campaignA + "/economy", {
       cookie: playerOne.cookie,
@@ -395,6 +445,23 @@ test("security integration: campaign isolation, private data, files and sessions
     );
     assert.equal(crossOriginMutation.response.status, 403);
 
+    const missingOriginCrossSiteMutation = await api.request(
+      "/api/campaigns/" + campaignA + "/journal",
+      {
+        method: "POST",
+        cookie: playerTwo.cookie,
+        origin: false,
+        secFetchSite: "cross-site",
+        body: {
+          title: "Entrada sem origem",
+          content: "Não deve ser criada",
+          entryDate: "2026-12-05",
+          visibility: "private",
+        },
+      },
+    );
+    assert.equal(missingOriginCrossSiteMutation.response.status, 403);
+
     await assert.rejects(
       connectSocket(baseUrl, playerOne.cookie, "http://attacker.example"),
     );
@@ -534,6 +601,36 @@ test("security integration: campaign isolation, private data, files and sessions
     } finally {
       firstSocket.close();
       secondSocket.close();
+    }
+  });
+
+  await t.test("rejects and removes expired authentication sessions", async () => {
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const expiredAt = new Date(Date.now() - 60_000).toISOString();
+    const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    try {
+      database.prepare(
+        "INSERT INTO auth_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+      ).run(tokenHash, playerTwo.account.id, expiredAt, expiredAt);
+    } finally {
+      database.close();
+    }
+
+    const expiredSession = await api.request("/api/auth/me", {
+      cookie: "nordemval_session=" + token,
+    });
+    assert.equal(expiredSession.response.status, 401);
+    assert.match(expiredSession.response.headers.get("cache-control") ?? "", /no-store/i);
+
+    const verificationDatabase = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    try {
+      const remaining = verificationDatabase.prepare(
+        "SELECT 1 AS found FROM auth_sessions WHERE token_hash = ?",
+      ).get(tokenHash);
+      assert.equal(remaining, undefined, "expired session should be deleted after validation");
+    } finally {
+      verificationDatabase.close();
     }
   });
 

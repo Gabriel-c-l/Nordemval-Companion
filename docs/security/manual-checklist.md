@@ -33,8 +33,16 @@ Use separate browser profiles or private windows so the accounts do not share co
 - [ ] Verify personal boards are scoped to the selected player and a player cannot read another player's personal board by changing the player ID in the URL or query.
 - [ ] Verify a player cannot edit or delete another player's general-board cards.
 
+## Authentication input and caching
+
+- [ ] Confirm registration and login responses include `Cache-Control: no-store`, including failed login and unauthenticated `/api/auth/me` responses.
+- [ ] Confirm login rejects names longer than 32 characters and passwords outside the registered 8–128 character range.
+- [ ] Confirm expired sessions are rejected and removed when next presented.
+- [ ] Confirm the session cookie remains `HttpOnly` and `SameSite=Lax`; only enable `Secure` when serving the app over HTTPS.
+
 ## Request origin and sessions
 
+- [ ] Confirm a state-changing request without an `Origin` header but with `Sec-Fetch-Site: cross-site` is rejected.
 - [ ] Confirm ordinary actions still work when using the app through the LAN URL (for example, `http://<host-ip>:5173`).
 - [ ] From a different website origin, try a state-changing API request with the browser. It should be rejected; the local Vite proxy must preserve the original Host header for same-origin actions.
 - [ ] Confirm a cross-origin Socket.IO handshake is rejected.

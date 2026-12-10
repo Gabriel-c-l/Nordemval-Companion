@@ -526,6 +526,15 @@ app.use((request, response, next) => {
 });
 app.use(express.json({ limit: "1mb" }));
 
+// Authentication and setup responses contain account/session state. Never let
+// browsers or intermediate caches retain either successful or failed results.
+app.use((request, response, next) => {
+  if (request.path === "/api/setup" || request.path === "/api/auth" || request.path.startsWith("/api/auth/")) {
+    response.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
+
 function normalizeName(value: string): string {
 return value.trim().normalize("NFKC").toLocaleLowerCase("pt-BR");
 }
@@ -1003,8 +1012,10 @@ try {
 app.post("/api/auth/login", (request, response) => {
 const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
 const password = typeof request.body?.password === "string" ? request.body.password : "";
-if (!name || !password) {
-  response.status(400).json({ error: "Informe seu nome e senha." });
+// Match the registration limits before hashing or querying. This also prevents
+// oversized credentials from consuming unnecessary CPU and memory.
+if (name.length < 2 || name.length > 32 || password.length < 8 || password.length > 128) {
+  response.status(400).json({ error: "Informe nome e senha válidos." });
   return;
 }
 
