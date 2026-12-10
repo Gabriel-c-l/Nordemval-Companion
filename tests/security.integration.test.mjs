@@ -190,6 +190,21 @@ test("security integration: campaign isolation, private data, files and sessions
       master.account.id, playerTwo.account.id,
     ], now);
 
+    const insertQuest = database.prepare(
+      "INSERT INTO campaign_quests (id, campaign_id, title, description, image_asset_id, npc_id, status, access_level, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, '', NULL, NULL, ?, ?, ?, ?, ?)",
+    );
+    insertQuest.run("quest-shared-active", campaignA, "Missão compartilhada", "active", "all", master.account.id, now, now);
+    insertQuest.run("quest-selected-active", campaignA, "Missão selecionada", "active", "selected", master.account.id, now, now);
+    insertQuest.run("quest-draft-hidden", campaignA, "Missão em rascunho", "draft", "all", master.account.id, now, now);
+    database.prepare(
+      "INSERT INTO campaign_quest_access (quest_id, player_user_id) VALUES (?, ?)",
+    ).run("quest-selected-active", playerTwo.account.id);
+    database.prepare(
+      "INSERT INTO campaign_quest_objectives (id, quest_id, title, description, image_asset_id, assigned_player_id, status, sort_order, created_at, updated_at) " +
+      "VALUES (?, ?, ?, '', NULL, ?, 'pending', 0, ?, ?)",
+    ).run("objective-player-one", "quest-shared-active", "Encontrar a pista", playerOne.account.id, now, now);
+
     const insertJournal = database.prepare(
       "INSERT INTO campaign_journal_entries (id, campaign_id, player_user_id, title, content, entry_date, visibility, created_at, updated_at) " +
       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -328,6 +343,50 @@ test("security integration: campaign isolation, private data, files and sessions
 
     const playerTwoCampaigns = await api.request("/api/campaigns", { cookie: playerTwo.cookie });
     assert.deepEqual(new Set(playerTwoCampaigns.data.campaigns.map((item) => item.id)), new Set([campaignA, campaignB]));
+  });
+
+  await t.test("enforces quest visibility and objective assignment", async () => {
+    const masterQuests = await api.request("/api/campaigns/" + campaignA + "/quests", {
+      cookie: master.cookie,
+    });
+    assert.equal(masterQuests.response.status, 200);
+    assert.deepEqual(
+      new Set(masterQuests.data.quests.map((quest) => quest.id)),
+      new Set(["quest-shared-active", "quest-selected-active", "quest-draft-hidden"]),
+    );
+
+    const firstPlayerQuests = await api.request("/api/campaigns/" + campaignA + "/quests", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(firstPlayerQuests.response.status, 200);
+    assert.deepEqual(firstPlayerQuests.data.quests.map((quest) => quest.id), ["quest-shared-active"]);
+
+    const secondPlayerQuests = await api.request("/api/campaigns/" + campaignA + "/quests", {
+      cookie: playerTwo.cookie,
+    });
+    assert.equal(secondPlayerQuests.response.status, 200);
+    assert.deepEqual(
+      new Set(secondPlayerQuests.data.quests.map((quest) => quest.id)),
+      new Set(["quest-shared-active", "quest-selected-active"]),
+    );
+
+    const hiddenParticipation = await api.request(
+      "/api/campaigns/" + campaignA + "/quests/quest-selected-active/participation",
+      { method: "POST", cookie: playerOne.cookie, body: { action: "request_completion" } },
+    );
+    assert.equal(hiddenParticipation.response.status, 404);
+
+    const assignedObjective = await api.request(
+      "/api/campaigns/" + campaignA + "/quests/quest-shared-active/objectives/objective-player-one",
+      { method: "PATCH", cookie: playerOne.cookie, body: { status: "in_progress" } },
+    );
+    assert.equal(assignedObjective.response.status, 200);
+
+    const unassignedObjective = await api.request(
+      "/api/campaigns/" + campaignA + "/quests/quest-shared-active/objectives/objective-player-one",
+      { method: "PATCH", cookie: playerTwo.cookie, body: { status: "completed" } },
+    );
+    assert.equal(unassignedObjective.response.status, 403);
   });
 
   await t.test("keeps journal entries private and enforces entry ownership", async () => {
