@@ -1364,6 +1364,11 @@ function getCampaignQuestPlayers(campaignId: string): Array<{ id: string; name: 
   return rows.map((row) => ({ id: row.id, name: row.display_name }));
 }
 
+function questPlayerIdsAreValid(campaignId: string, playerIds: string[]): boolean {
+  const validIds = new Set(getCampaignQuestPlayers(campaignId).map((player) => player.id));
+  return playerIds.every((playerId) => validIds.has(playerId));
+}
+
 function playerCanAccessNpc(campaignId: string, npcId: string | null, playerId: string): boolean {
   if (!npcId) return false;
   const npc = database.prepare("SELECT access_level FROM campaign_npcs WHERE id = ? AND campaign_id = ?")
@@ -1685,6 +1690,7 @@ registerQuestRoutes(app, {
   getAccount,
   campaignForQuests,
   getCampaignQuestPlayers,
+  questPlayerIdsAreValid,
   playerCanAccessNpc,
   playerCanAccessQuest,
   campaignPlayerExists,
