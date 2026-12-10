@@ -810,6 +810,10 @@ test("security integration: campaign isolation, private data, files and sessions
   });
 
   await t.test("creates consistent backups and restores the database with campaign assets", async () => {
+    const anonymousCannotListBackups = await api.request("/api/backups");
+    assert.equal(anonymousCannotListBackups.response.status, 401);
+    assert.match(anonymousCannotListBackups.response.headers.get("cache-control") ?? "", /no-store/i);
+
     const playerCannotListBackups = await api.request("/api/backups", { cookie: playerOne.cookie });
     assert.equal(playerCannotListBackups.response.status, 403);
 
