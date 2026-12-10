@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type TouchEvent as ReactTouchEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { io } from "socket.io-client";
 
 type CardKind = "clue" | "theory" | "person" | "place" | "event" | "note";
@@ -98,6 +98,12 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     startScrollLeft: number;
     startScrollTop: number;
   } | null>(null);
+  const pinchRef = useRef<{
+    startDistance: number;
+    startZoom: number;
+    contentX: number;
+    contentY: number;
+  } | null>(null);
 
   const maxCardRight = data.cards.reduce((max, card) => Math.max(max, card.x + 248 + 48), 360);
   const maxCardBottom = data.cards.reduce((max, card) => Math.max(max, card.y + 320 + 48), 500);
@@ -163,6 +169,71 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = previousOverflow; };
   }, [immersive]);
+
+  function applyZoomAtPoint(nextZoom: number, clientX: number, clientY: number, contentX: number, contentY: number): void {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    setZoom(nextZoom);
+    window.requestAnimationFrame(() => {
+      viewport.scrollLeft = contentX * nextZoom - (clientX - rect.left);
+      viewport.scrollTop = contentY * nextZoom - (clientY - rect.top);
+    });
+  }
+
+  function zoomAtClientPoint(nextZoom: number, clientX: number, clientY: number): void {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    const contentX = (viewport.scrollLeft + clientX - rect.left) / zoom;
+    const contentY = (viewport.scrollTop + clientY - rect.top) / zoom;
+    applyZoomAtPoint(nextZoom, clientX, clientY, contentX, contentY);
+  }
+
+  function handleWheelZoom(event: ReactWheelEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    const nextZoom = Math.max(0.25, Math.min(1.5, zoom * Math.exp(-event.deltaY * 0.0015)));
+    zoomAtClientPoint(nextZoom, event.clientX, event.clientY);
+  }
+
+  function handleTouchStart(event: ReactTouchEvent<HTMLDivElement>): void {
+    if (event.touches.length < 2) return;
+    event.preventDefault();
+    const first = event.touches[0];
+    const second = event.touches[1];
+    const midpointX = (first.clientX + second.clientX) / 2;
+    const midpointY = (first.clientY + second.clientY) / 2;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    pinchRef.current = {
+      startDistance: Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY),
+      startZoom: zoom,
+      contentX: (viewport.scrollLeft + midpointX - rect.left) / zoom,
+      contentY: (viewport.scrollTop + midpointY - rect.top) / zoom,
+    };
+    panRef.current = null;
+    dragRef.current = null;
+    setIsPanning(false);
+    setDraggingCardId(null);
+  }
+
+  function handleTouchMove(event: ReactTouchEvent<HTMLDivElement>): void {
+    const pinch = pinchRef.current;
+    if (!pinch || event.touches.length < 2) return;
+    event.preventDefault();
+    const first = event.touches[0];
+    const second = event.touches[1];
+    const midpointX = (first.clientX + second.clientX) / 2;
+    const midpointY = (first.clientY + second.clientY) / 2;
+    const distance = Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY);
+    const nextZoom = Math.max(0.25, Math.min(1.5, pinch.startZoom * distance / pinch.startDistance));
+    applyZoomAtPoint(nextZoom, midpointX, midpointY, pinch.contentX, pinch.contentY);
+  }
+
+  function handleTouchEnd(event: ReactTouchEvent<HTMLDivElement>): void {
+    if (event.touches.length < 2) pinchRef.current = null;
+  }
 
   function fitBoard(): void {
     const viewport = viewportRef.current;
@@ -508,6 +579,11 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
             onPointerMove={moveDraggedCard}
             onPointerUp={(event) => void finishPointer(event)}
             onPointerCancel={(event) => void finishPointer(event)}
+            onWheel={handleWheelZoom}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
           >
             <div className="investigation-board-scaled" style={{ width: canvasWidth * zoom, height: canvasHeight * zoom }}>
             <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight, transform: "scale(" + zoom + ")", transformOrigin: "top left" }}>
