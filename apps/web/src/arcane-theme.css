@@ -1033,7 +1033,7 @@ summary:focus-visible {
   animation: portal-sigil 5s ease-in-out infinite alternate;
 }
 .magical-book .book-cover {
-  fill: url("#arcaneBookCover");
+  fill: #493767;
   stroke: #efd28b;
   stroke-width: 1.7;
 }
