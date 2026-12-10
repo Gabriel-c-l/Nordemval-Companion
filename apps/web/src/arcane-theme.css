@@ -2251,3 +2251,236 @@ summary:focus-visible {
     animation: none !important;
   }
 }
+
+
+/* Final polish for nested fields and states: no stray paper-white controls. */
+.quest-add-objective,
+.quest-review-form,
+.quest-reward-section,
+.quest-reward-coin-grid,
+.quest-reward-item-form,
+.quest-reward-item-fields,
+.quest-settings-row,
+.quest-recipient-list,
+.quest-inline-empty {
+  border: 1px solid rgba(169, 146, 213, .22);
+  border-radius: 9px;
+  color: #ded6f1;
+  background: linear-gradient(145deg, rgba(39, 34, 72, .78), rgba(18, 20, 42, .9));
+}
+.quest-add-objective,
+.quest-review-form,
+.quest-reward-section,
+.quest-reward-item-form {
+  padding: 12px;
+}
+.quest-inline-empty {
+  color: #a8a2bc;
+}
+.quest-review-emblem,
+.quest-reward-sparkle {
+  border: 1px solid rgba(222, 191, 126, .48);
+  color: #f1d58f;
+  background: radial-gradient(circle, rgba(154, 115, 205, .5), rgba(45, 38, 74, .95));
+  box-shadow: 0 0 15px rgba(156, 120, 218, .16);
+}
+.quest-objective-symbol {
+  border: 1px solid rgba(220, 190, 126, .38);
+  color: #f0d18a;
+  background: rgba(118, 84, 157, .28);
+}
+.quest-objective-edit,
+.quest-objective-fields,
+.quest-objective-player,
+.quest-reward-item-top,
+.quest-reward-delivered-items {
+  border-color: rgba(169, 146, 213, .2);
+  color: #d5cce9;
+  background: rgba(17, 19, 42, .58);
+}
+.quest-reward-delivered-items {
+  border-left: 2px solid #8b73cb;
+  border-radius: 0 8px 8px 0;
+}
+.quest-participation-banner {
+  border: 1px solid rgba(174, 151, 219, .27);
+  border-left: 3px solid #a88ae4;
+  border-radius: 9px;
+  color: #e2d8f5;
+  background: rgba(85, 64, 133, .22);
+}
+.quest-participation-banner.pending {
+  border-left-color: #d7b66e;
+  background: rgba(119, 87, 44, .22);
+}
+.quest-participation-banner.needs-work {
+  border-left-color: #dc967d;
+  background: rgba(127, 62, 59, .2);
+}
+.quest-participation-banner.abandoned {
+  border-left-color: #a88d9d;
+  background: rgba(88, 63, 88, .24);
+}
+.quest-participation-banner.completed {
+  border-left-color: #75cfc2;
+  background: rgba(36, 100, 87, .21);
+}
+.quest-reward-delivered-items img,
+.quest-delivered-item img {
+  border: 1px solid rgba(214, 183, 109, .38);
+  border-radius: 7px;
+}
+.quest-player-actions,
+.quest-review-actions,
+.quest-objective-actions {
+  border-top-color: rgba(171, 148, 215, .16);
+}
+.quest-reward-xp,
+.quest-reward-coins {
+  color: #f1d693;
+}
+
+/* Character sheet details and private journal pages. */
+.character-panel {
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(127, 91, 190, .12), transparent 42%),
+    linear-gradient(145deg, #1d1b38, #111428);
+}
+.character-vital-card,
+.character-ability,
+.character-entry-card,
+.campaign-note-card,
+.master-character-card {
+  border: 1px solid rgba(169, 146, 213, .22);
+  border-radius: 9px;
+  color: #e8e1f7;
+  background: linear-gradient(145deg, rgba(39, 35, 71, .9), rgba(17, 20, 42, .96));
+}
+.character-ability span,
+.character-vital-title strong,
+.character-number-fields label {
+  color: #d9cef2;
+}
+.character-vital-title span,
+.character-vital-caption {
+  color: #aba4c0;
+}
+.character-field input,
+.character-field select,
+.character-field textarea {
+  border-color: rgba(165, 142, 210, .31);
+  color: #eeeafa;
+  background: #12142a;
+}
+.character-entry-card {
+  border-left: 2px solid rgba(217, 184, 117, .6);
+}
+.character-entry-card strong {
+  color: #f0e8ff;
+}
+.campaign-note-card {
+  padding: 14px;
+}
+.journal-editor > label:nth-of-type(3) textarea {
+  color: #e6def7;
+  border-color: rgba(170, 145, 216, .3);
+  background-color: #12142a;
+  background-image: repeating-linear-gradient(
+    transparent 0 27px,
+    rgba(163, 139, 211, .09) 28px,
+    rgba(163, 139, 211, .09) 29px,
+    transparent 30px
+  );
+}
+.journal-editor-footer span,
+.journal-entry-meta,
+.journal-sidebar-heading {
+  color: #aaa3bf;
+}
+.journal-privacy-note strong {
+  color: #e8d296;
+}
+.planning-private-field {
+  padding: 12px;
+  border: 1px dashed rgba(218, 183, 111, .45);
+  border-radius: 9px;
+  color: #e2d7f2;
+  background: linear-gradient(145deg, rgba(99, 69, 112, .23), rgba(22, 22, 45, .82));
+}
+.planning-private-field > label,
+.planning-private-field label {
+  color: #f0dba8;
+}
+.planning-tabs button {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #b5adca;
+  background: transparent;
+}
+.planning-tabs button:hover {
+  color: #eee5fc;
+  background: rgba(137, 100, 201, .16);
+}
+.planning-tabs button.active {
+  border-color: rgba(221, 190, 124, .48);
+  color: #f7e5b5;
+  background: linear-gradient(145deg, rgba(117, 83, 169, .46), rgba(43, 37, 74, .88));
+}
+.planning-status {
+  color: #dfca96;
+  border-color: rgba(220, 190, 126, .36);
+  background: rgba(116, 88, 49, .2);
+}
+.planning-link-chips span {
+  color: #dccdf6;
+  border: 1px solid rgba(171, 145, 217, .26);
+  background: rgba(109, 78, 159, .2);
+}
+.planning-arc-card,
+.planning-session-card {
+  border-color: rgba(169, 146, 213, .23);
+  border-radius: 10px;
+  color: #e8e0f8;
+  background: linear-gradient(145deg, rgba(38, 34, 70, .9), rgba(16, 19, 40, .96));
+}
+.planning-session-date {
+  color: #e6c77e;
+}
+.known-character-note {
+  color: #d8cfee;
+  border-left: 2px solid #9a7bd2;
+  background: rgba(91, 68, 132, .22);
+}
+
+/* More intentional color for the smaller controls and status chips. */
+.character-progress,
+.quest-progress-track {
+  background: rgba(147, 125, 184, .2);
+}
+.quest-objective-actions button,
+.quest-review-actions button {
+  flex-shrink: 0;
+}
+.investigation-import-notes small,
+.investigation-board-picker > span,
+.investigation-orientation-hint {
+  color: #aaa4bf;
+}
+.investigation-board-help,
+.investigation-permissions-note {
+  color: #9993af;
+}
+.quest-player-card .help-text,
+.known-character-form .help-text,
+.library-player-hint {
+  color: #a8a1bd;
+}
+.character-create-footer,
+.character-footer-hint {
+  color: #a8a1bd;
+}
+.character-save-error {
+  border-color: rgba(218, 145, 165, .3);
+  color: #f0bdc7;
+  background: rgba(117, 48, 73, .2);
+}
