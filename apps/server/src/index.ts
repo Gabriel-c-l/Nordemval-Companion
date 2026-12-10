@@ -1393,16 +1393,6 @@ function emitQuestUpdate(campaignId: string, ownerId: string): void {
   emitInvestigationUpdate(campaignId, ownerId);
 }
 
-function emitNpcUpdate(campaignId: string, ownerId: string): void {
-  const recipients = new Set([
-    ownerId,
-    ...(database.prepare("SELECT user_id FROM campaign_members WHERE campaign_id = ?")
-      .all(campaignId) as Array<{ user_id: string }>).map((member) => member.user_id),
-  ]);
-  for (const userId of recipients) io.to("account:" + userId).emit("campaign:npcs:update", { campaignId });
-  emitInvestigationUpdate(campaignId, ownerId);
-}
-
 registerPlanningRoutes(app, {
   database,
   requireAuth,
