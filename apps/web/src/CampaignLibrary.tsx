@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { io } from "socket.io-client";
 
 type AccessLevel = "private" | "all" | "selected";
@@ -99,7 +100,7 @@ function MasterFileCard({ campaignId, file, folders, players, busy, onSave, onDe
     file.accessLevel === "selected" ? file.accessPlayerIds.length + " jogador(es)" : "Somente Mestre";
 
   return (
-    <article className="library-file-card" id={"source-library-" + file.id}>
+    <article className="library-file-card">
       <div className="library-file-main">
         {file.mimeType.startsWith("image/") ? <img className="library-image-thumb" src={downloadPath(campaignId, file.id, true)} alt={file.name} /> :
         <span className="library-file-icon" aria-hidden="true">▤</span>
@@ -154,9 +155,9 @@ function MasterFileCard({ campaignId, file, folders, players, busy, onSave, onDe
   );
 }
 
-type Props = { campaignId: string; campaignName: string; isMaster: boolean };
+type Props = { campaignId: string; campaignName: string; isMaster: boolean; soundEnabled: boolean };
 
-export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
+export function CampaignLibrary({ campaignId, campaignName, isMaster, soundEnabled }: Props) {
   const [data, setData] = useState<LibraryData>(emptyLibrary);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -169,6 +170,8 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
   const [uploadAccess, setUploadAccess] = useState<AccessLevel>("private");
   const [uploadPlayerIds, setUploadPlayerIds] = useState<string[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+  const bookAudioRef = useRef<AudioContext | null>(null);
 
   async function refresh() {
     const response = await request<LibraryData>("/api/campaigns/" + campaignId + "/library");
@@ -322,6 +325,27 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
       (file.name + " " + file.description + " " + file.folderName).toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR"));
     return folderMatches && searchMatches;
   });
+  const selectedBook = data.files.find((file) => file.id === selectedBookId) ?? null;
+
+  function openBook(fileId: string) {
+    setSelectedBookId(fileId);
+    if (!soundEnabled || !("AudioContext" in window)) return;
+    const audio = bookAudioRef.current ?? new AudioContext(); bookAudioRef.current = audio; void audio.resume();
+    const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.32), audio.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let index = 0; index < samples.length; index += 1) samples[index] = (Math.random() * 2 - 1) * (1 - index / samples.length);
+    const pageTurn = audio.createBufferSource(); pageTurn.buffer = buffer;
+    const filter = audio.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 1250;
+    const volume = audio.createGain(); volume.gain.setValueAtTime(0.0001, audio.currentTime); volume.gain.exponentialRampToValueAtTime(0.035, audio.currentTime + 0.04); volume.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.31);
+    pageTurn.connect(filter); filter.connect(volume); volume.connect(audio.destination); pageTurn.start();
+  }
+
+  useEffect(() => {
+    if (!selectedBook) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setSelectedBookId(null); };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedBook]);
 
   return (
     <section className="panel library-panel">
@@ -414,13 +438,28 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
                 {data.folders.map((folder) => <option key={folder.id} value={folder.name}>{folder.name}</option>)}
               </select>}
             </div>
+            {visibleFiles.length > 0 && <div className="enchanted-library-room">
+              <div className="library-room-heading"><span className="library-room-glyph">✧</span><div><span>ACERVO DA CAMPANHA</span><strong>Escolha um tomo</strong></div><small>{visibleFiles.length} {visibleFiles.length === 1 ? "volume" : "volumes"}</small></div>
+              <div className="library-bookshelf">
+                <div className="library-book-row">{visibleFiles.map((file, index) => <button type="button" className={"library-volume spine-" + (index % 6)} key={file.id} id={"source-library-" + file.id} onClick={() => openBook(file.id)} aria-label={"Abrir o livro " + file.name}>
+                  <span className="library-volume-edge" />
+                  <span className="library-volume-rune">{file.mimeType.startsWith("image/") ? "✧" : file.mimeType === "application/pdf" ? "◈" : "✦"}</span>
+                  <strong>{file.name}</strong>
+                  <small>{file.folderName}</small>
+                  <span className="library-volume-seal">✦</span>
+                </button>)}</div>
+                <div className="library-shelf-plank" />
+                <div className="library-shelf-light" />
+              </div>
+              <p className="library-room-hint">Toque em um volume para abri-lo e revelar o que guarda.</p>
+            </div>}
             {visibleFiles.length === 0 ? (
               <div className="empty-state compact-empty">
                 <strong>{isMaster ? "Nenhum arquivo nesta seleção" : "Nenhum conteúdo compartilhado ainda"}</strong>
                 <p>{isMaster ? "Adicione arquivos à biblioteca ou escolha outra pasta." : "Quando o Mestre compartilhar mapas, cartas ou documentos, eles aparecerão aqui."}</p>
               </div>
             ) : isMaster ? (
-              <div className="library-file-list">
+              <details className="library-catalog-details"><summary>Administrar descrições, pastas e permissões</summary><div className="library-file-list">
                 {visibleFiles.map((file) => (
                   <MasterFileCard
                     key={file.id}
@@ -433,31 +472,24 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
                     onDelete={(item) => void deleteFile(item)}
                   />
                 ))}
-              </div>
+              </div></details>
             ) : (
-              <div className="library-file-list">
-                {visibleFiles.map((file) => (
-                  <article className="library-file-card" key={file.id} id={"source-library-" + file.id}>
-                    <div className="library-file-main">
-                      {file.mimeType.startsWith("image/") ? <img className="library-image-thumb" src={downloadPath(campaignId, file.id, true)} alt={file.name} /> :
-                        <span className="library-file-icon" aria-hidden="true">▤</span>}
-                      <div className="library-file-info">
-                        <strong>{file.name}</strong>
-                        <span>{file.folderName} · {formatSize(file.sizeBytes)} · Compartilhado em {formatDate(file.updatedAt)}</span>
-                        {file.description && <p>{file.description}</p>}
-                      </div>
-                      <div className="library-file-actions">
-                        {isPreviewable(file.mimeType) && <a href={downloadPath(campaignId, file.id, true)} target="_blank" rel="noreferrer">Visualizar</a>}
-                        <a href={downloadPath(campaignId, file.id)}>Baixar</a>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
+              <p className="library-room-hint library-player-hint">Os livros compartilhados com você aparecem na estante acima.</p>
             )}
           </section>
         </>
       )}
+      {selectedBook && createPortal(<div className="library-book-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedBookId(null); }}>
+        <article className="library-book-opening" key={selectedBook.id} role="dialog" aria-modal="true" aria-labelledby="library-book-title">
+          <div className="library-book-cover-reveal" aria-hidden="true"><span>✧</span><strong>{selectedBook.name}</strong><small>NORDEMVAL · {selectedBook.folderName}</small><i /></div>
+          <header className="library-book-toolbar"><div><span>VOLUME · {selectedBook.folderName.toLocaleUpperCase("pt-BR")}</span><h2 id="library-book-title">{selectedBook.name}</h2></div><div className="library-book-actions">{isPreviewable(selectedBook.mimeType) && <a href={downloadPath(campaignId, selectedBook.id, true)} target="_blank" rel="noreferrer">Abrir original ↗</a>}<a href={downloadPath(campaignId, selectedBook.id)}>Baixar ↓</a><button type="button" disabled={visibleFiles.findIndex((file) => file.id === selectedBook.id) <= 0} onClick={() => { const index = visibleFiles.findIndex((file) => file.id === selectedBook.id); if (index > 0) openBook(visibleFiles[index - 1].id); }} aria-label="Livro anterior">‹</button><button type="button" disabled={visibleFiles.findIndex((file) => file.id === selectedBook.id) < 0 || visibleFiles.findIndex((file) => file.id === selectedBook.id) >= visibleFiles.length - 1} onClick={() => { const index = visibleFiles.findIndex((file) => file.id === selectedBook.id); if (index >= 0 && index < visibleFiles.length - 1) openBook(visibleFiles[index + 1].id); }} aria-label="Próximo livro">›</button><button type="button" onClick={() => setSelectedBookId(null)} aria-label="Fechar livro">✕</button></div></header>
+          <div className="library-book-spread">
+            <aside className="library-book-left-page"><span className="book-page-mark">✦ NORDEMVAL ✦</span>{selectedBook.mimeType.startsWith("image/") && <img src={downloadPath(campaignId, selectedBook.id, true)} alt={selectedBook.name} />}{selectedBook.description && <p>{selectedBook.description}</p>}<small>{formatSize(selectedBook.sizeBytes)} · Atualizado {formatDate(selectedBook.updatedAt)}</small><span className="book-page-number">✧</span></aside>
+            <div className="library-book-right-page">{isPreviewable(selectedBook.mimeType) ? <iframe title={"Conteúdo de " + selectedBook.name} src={downloadPath(campaignId, selectedBook.id, true)} /> : <div className="book-sealed-content"><span>◈</span><strong>Este tomo guarda um arquivo selado</strong><p>Baixe o volume para abrir seu conteúdo.</p><a className="primary-button" href={downloadPath(campaignId, selectedBook.id)}>Deslacrar e baixar</a></div>}<span className="book-page-number">{visibleFiles.findIndex((file) => file.id === selectedBook.id) + 1}</span></div>
+          </div>
+          <footer className="library-book-footer"><span>Guardado em <strong>{selectedBook.folderName}</strong></span><span>{selectedBook.accessLevel === "all" ? "Compartilhado com a companhia" : selectedBook.accessLevel === "selected" ? "Compartilhado com jogadores escolhidos" : "Arquivo privado do Mestre"}</span></footer>
+        </article>
+      </div>, document.body)}
     </section>
   );
 }

@@ -572,12 +572,14 @@ export default function App() {
         setAccount(response.account);
         setHasMaster(true);
         setRole("player");
+        playMagicChime();
       } else {
         const response = await apiRequest<{ account: Account }>("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({ name, password }),
         });
         setAccount(response.account);
+        playMagicChime();
       }
       setPassword("");
     } catch (error) {
@@ -724,14 +726,21 @@ export default function App() {
     setActiveSection(section);
     const nextActivity: Activity = section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
     updateActivity(nextActivity);
-    if (soundEnabled) {
-      const context = audioContextRef.current ?? new AudioContext();
-      audioContextRef.current = context;
+    playMagicChime();
+  }
+
+  function playMagicChime() {
+    if (!soundEnabled || typeof window === "undefined" || !("AudioContext" in window)) return;
+    const context = audioContextRef.current ?? new AudioContext();
+    audioContextRef.current = context;
+    void context.resume();
+    [523.25, 783.99].forEach((frequency, index) => {
       const tone = context.createOscillator(); const volume = context.createGain();
-      tone.type = "sine"; tone.frequency.value = 587.33; volume.gain.setValueAtTime(0.0001, context.currentTime);
-      volume.gain.exponentialRampToValueAtTime(0.035, context.currentTime + 0.018); volume.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.13);
-      tone.connect(volume); volume.connect(context.destination); tone.start(); tone.stop(context.currentTime + 0.14);
-    }
+      const start = context.currentTime + index * 0.075;
+      tone.type = "sine"; tone.frequency.value = frequency;
+      volume.gain.setValueAtTime(0.0001, start); volume.gain.exponentialRampToValueAtTime(0.027, start + 0.024); volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.46);
+      tone.connect(volume); volume.connect(context.destination); tone.start(start); tone.stop(start + 0.48);
+    });
   }
 
   function updateCharacter(patch: Partial<CharacterSheet>) {
@@ -835,6 +844,7 @@ export default function App() {
             <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
             <h1>Nordemval Companion</h1>
           </div>
+          <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Ativar sons"}</button>
           <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
         </header>
 
@@ -842,14 +852,14 @@ export default function App() {
           <p className="eyebrow">SEU CADERNO DE CAMPANHA</p>
           <h2>Histórias grandiosas começam com uma boa preparação.</h2>
           <p>Reúna personagens, lugares, pistas e ideias. A aventura continua nas mãos de quem conta.</p>
-          <div className="auth-emblem" aria-hidden="true">✦</div>
+          <div className="auth-emblem" aria-hidden="true"><svg viewBox="0 0 120 96" className="magical-book"><path className="book-glow" d="M60 12 65 31 83 24 74 42 94 47 75 54 83 73 64 64 58 84 53 63 32 70 43 52 24 44 45 39 38 19 55 30Z"/><path className="book-pages" d="M13 36Q36 29 59 43V84Q36 70 13 77Z"/><path className="book-pages" d="M107 36Q84 29 61 43V84Q84 70 107 77Z"/><path className="book-cover" d="M9 31Q35 25 60 40V89Q35 73 9 80Z"/><path className="book-cover" d="M111 31Q85 25 60 40V89Q85 73 111 80Z"/><path className="book-rune" d="M27 44Q40 41 51 49M27 53Q40 50 51 58M93 44Q80 41 69 49M93 53Q80 50 69 58M60 43V84"/><circle className="book-spark" cx="16" cy="17" r="2"/><circle className="book-spark" cx="101" cy="19" r="2.5"/><circle className="book-spark" cx="105" cy="92" r="1.8"/></svg></div>
           <span>ABRA O LIVRO · ACENDA A IMAGINAÇÃO · PREPARE-SE</span>
         </section>
         <section className="auth-panel">
           <div className="panel-heading">
             <div>
               <p className="eyebrow">{authMode === "register" ? "CRIAR CONTA" : "ACESSAR CONTA"}</p>
-              <h2>{authMode === "register" ? (hasMaster ? "Criar conta de jogador" : "Configurar conta do Mestre") : "Entrar no Nordemval"}</h2>
+              <h2>{authMode === "register" ? (hasMaster ? "Criar conta de jogador" : "Despertar como Mestre") : "A aventura espera"}</h2>
             </div>
           </div>
 
@@ -885,7 +895,7 @@ export default function App() {
 
             {authError && <p className="error-message">{authError}</p>}
             <button className="primary-button" type="submit" disabled={busy}>
-              {busy ? "Aguarde…" : authMode === "register" ? "Criar conta" : "Entrar"}
+              {busy ? "Preparando…" : authMode === "register" ? "Criar minha conta" : "Abrir o portal"}
             </button>
           </form>
 
@@ -935,14 +945,19 @@ export default function App() {
 
       {selectedCampaignId && <div className="active-campaign-ribbon"><span>REGISTRO ATUAL</span><strong>{campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name}</strong><button type="button" onClick={() => { setSelectedCampaignId(null); navigateSection("home"); }}>Trocar campanha</button></div>}
 
-      <section className="dev-banner">
+      <section className="dev-banner" style={{ display: activeSection === "home" ? undefined : "none" }}>
         <strong>Servidor local</strong>
         <span>Contas, convites e campanhas são armazenados no computador que hospeda o Nordemval.</span>
       </section>
 
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
 
-      <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}><div className="dashboard-grid">
+      <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}>
+      <section className="campaign-arrival">
+        <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>A próxima grande história começa na sua mesa.</h2><p>Reúna as peças do mundo, prepare os caminhos e deixe a aventura nascer das escolhas de vocês.</p><small>O MESTRE IMAGINA · A COMPANHIA DÁ VIDA</small></div>
+        <div className="campaign-portal" aria-hidden="true"><i /><i /><i /><span>✦</span><b>✧</b><em>◈</em></div>
+      </section>
+      <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-heading">
             <div>
@@ -1328,6 +1343,7 @@ export default function App() {
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
+          soundEnabled={soundEnabled}
         /></div>
       )}
 
