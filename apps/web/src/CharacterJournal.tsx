@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { io } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 
 type Visibility = "private" | "master";
 type JournalEntry = {
@@ -74,15 +74,14 @@ export function CharacterJournal({ campaignId, campaignName, isMaster }: Props) 
       })
       .finally(() => { if (active) setLoading(false); });
 
-    const socket = io({ autoConnect: false });
-    socket.on("campaign:journal:update", (payload: { campaignId: string; playerId: string; entryId: string }) => {
+    const handleJournalUpdate = (payload: { campaignId: string; playerId: string; entryId: string }) => {
       if (payload?.campaignId !== campaignId) return;
       void load().then(() => {
         if (active) setMessage(isMaster ? "Um diário compartilhado foi atualizado." : "Diário atualizado em outro dispositivo.");
       }).catch(() => undefined);
-    });
-    socket.connect();
-    return () => { active = false; socket.disconnect(); };
+    };
+    campaignSocket.on("campaign:journal:update", handleJournalUpdate);
+    return () => { active = false; campaignSocket.off("campaign:journal:update", handleJournalUpdate); };
   }, [campaignId, isMaster]);
 
   useEffect(() => {

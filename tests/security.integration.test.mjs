@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -180,6 +180,11 @@ test("security integration: campaign isolation, private data, files and sessions
   const privateFileId = "library-private-file";
   const selectedFileId = "library-selected-file";
   const sharedFileId = "library-shared-file";
+  const selectedNpcAssetId = "asset-selected-npc";
+  const sharedNpcAssetId = "asset-shared-npc";
+  const selectedQuestAssetId = "asset-selected-quest";
+  const draftQuestAssetId = "asset-draft-quest";
+  const playerOrphanAssetId = "asset-player-orphan";
 
   const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
   try {
@@ -217,6 +222,34 @@ test("security integration: campaign isolation, private data, files and sessions
     );
     insertNpcNote.run("npc-shared", playerOne.account.id, "Observação do Jogador Um", now);
     insertNpcNote.run("npc-shared", playerTwo.account.id, "Observação do Jogador Dois", now);
+
+    const imageDirectory = join(dataDirectory, "campaigns", campaignA, "assets", "images");
+    mkdirSync(imageDirectory, { recursive: true });
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+    const insertAsset = database.prepare(
+      "INSERT INTO campaign_assets (id, campaign_id, uploaded_by_user_id, original_name, stored_name, mime_type, size_bytes, created_at) " +
+      "VALUES (?, ?, ?, ?, ?, 'image/png', ?, ?)",
+    );
+    const imageFixtures = [
+      { id: selectedNpcAssetId, uploader: playerOne.account.id },
+      { id: sharedNpcAssetId, uploader: master.account.id },
+      { id: selectedQuestAssetId, uploader: playerOne.account.id },
+      { id: draftQuestAssetId, uploader: master.account.id },
+      { id: playerOrphanAssetId, uploader: playerOne.account.id },
+    ];
+    for (const asset of imageFixtures) {
+      const storedName = asset.id + ".png";
+      writeFileSync(join(imageDirectory, storedName), pngBytes);
+      insertAsset.run(asset.id, campaignA, asset.uploader, storedName, storedName, pngBytes.length, now);
+    }
+    database.prepare("UPDATE campaign_npcs SET image_asset_id = ? WHERE id = ?")
+      .run(selectedNpcAssetId, "npc-selected");
+    database.prepare("UPDATE campaign_npcs SET image_asset_id = ? WHERE id = ?")
+      .run(sharedNpcAssetId, "npc-shared");
+    database.prepare("UPDATE campaign_quests SET image_asset_id = ? WHERE id = ?")
+      .run(selectedQuestAssetId, "quest-selected-active");
+    database.prepare("UPDATE campaign_quests SET image_asset_id = ? WHERE id = ?")
+      .run(draftQuestAssetId, "quest-draft-hidden");
 
     const insertJournal = database.prepare(
       "INSERT INTO campaign_journal_entries (id, campaign_id, player_user_id, title, content, entry_date, visibility, created_at, updated_at) " +
@@ -696,6 +729,42 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(editAnotherPlayersPersonalCard.response.status, 403);
   });
 
+  await t.test("enforces resource-level access for direct image URLs", async () => {
+    const fetchImage = async (imageId, cookie) => api.request(
+      "/api/campaigns/" + campaignA + "/images/" + imageId,
+      { cookie },
+    );
+
+    const privateNpcDeniedToUploader = await fetchImage(selectedNpcAssetId, playerOne.cookie);
+    assert.equal(privateNpcDeniedToUploader.response.status, 404,
+      "the uploader must not bypass a selected-player NPC restriction");
+    assert.match(privateNpcDeniedToUploader.response.headers.get("cache-control") ?? "", /no-store/i);
+    const privateNpcAllowedToSelectedPlayer = await fetchImage(selectedNpcAssetId, playerTwo.cookie);
+    assert.equal(privateNpcAllowedToSelectedPlayer.response.status, 200);
+    assert.match(privateNpcAllowedToSelectedPlayer.response.headers.get("cache-control") ?? "", /no-store/i);
+
+    const sharedNpcForFirstPlayer = await fetchImage(sharedNpcAssetId, playerOne.cookie);
+    const sharedNpcForSecondPlayer = await fetchImage(sharedNpcAssetId, playerTwo.cookie);
+    assert.equal(sharedNpcForFirstPlayer.response.status, 200);
+    assert.equal(sharedNpcForSecondPlayer.response.status, 200);
+
+    const selectedQuestDenied = await fetchImage(selectedQuestAssetId, playerOne.cookie);
+    assert.equal(selectedQuestDenied.response.status, 404);
+    const selectedQuestAllowed = await fetchImage(selectedQuestAssetId, playerTwo.cookie);
+    assert.equal(selectedQuestAllowed.response.status, 200);
+
+    const draftQuestDenied = await fetchImage(draftQuestAssetId, playerOne.cookie);
+    assert.equal(draftQuestDenied.response.status, 404);
+
+    const orphanAllowedToUploader = await fetchImage(playerOrphanAssetId, playerOne.cookie);
+    assert.equal(orphanAllowedToUploader.response.status, 200);
+    const orphanDeniedToOtherPlayer = await fetchImage(playerOrphanAssetId, playerTwo.cookie);
+    assert.equal(orphanDeniedToOtherPlayer.response.status, 404);
+
+    const masterCanReadAllCampaignImages = await fetchImage(selectedNpcAssetId, master.cookie);
+    assert.equal(masterCanReadAllCampaignImages.response.status, 200);
+  });
+
   await t.test("enforces library visibility on both listing and direct download", async () => {
     const masterLibrary = await api.request("/api/campaigns/" + campaignA + "/library", {
       cookie: master.cookie,
@@ -738,6 +807,66 @@ test("security integration: campaign isolation, private data, files and sessions
     const masterPrivateAllowed = await download(privateFileId, master.cookie);
     assert.equal(masterPrivateAllowed.status, 200);
     assert.equal(await masterPrivateAllowed.text(), "Conteúdo privado");
+  });
+
+  await t.test("creates consistent backups and restores the database with campaign assets", async () => {
+    const anonymousCannotListBackups = await api.request("/api/backups");
+    assert.equal(anonymousCannotListBackups.response.status, 401);
+    assert.match(anonymousCannotListBackups.response.headers.get("cache-control") ?? "", /no-store/i);
+
+    const playerCannotListBackups = await api.request("/api/backups", { cookie: playerOne.cookie });
+    assert.equal(playerCannotListBackups.response.status, 403);
+
+    const libraryDirectory = join(dataDirectory, "campaigns", campaignA, "assets", "library");
+    const sharedFilePath = join(libraryDirectory, "shared.txt");
+    const backupResponse = await api.request("/api/backups", {
+      method: "POST",
+      cookie: master.cookie,
+      body: {},
+    });
+    assert.equal(backupResponse.response.status, 201, backupResponse.text);
+    assert.equal(backupResponse.data.backup.campaignCount, 2);
+    const backupId = backupResponse.data.backup.id;
+    assert.match(backupResponse.data.backup.type, /manual/);
+
+    const playerCannotRestore = await api.request("/api/backups/" + backupId + "/restore", {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: {},
+    });
+    assert.equal(playerCannotRestore.response.status, 403);
+
+    writeFileSync(sharedFilePath, "conteúdo alterado após o backup", "utf8");
+    const mutateDatabase = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    try {
+      mutateDatabase.prepare(
+        "UPDATE campaign_notes SET content = ?, updated_at = ? WHERE campaign_id = ? AND author_user_id = ?",
+      ).run("conteúdo posterior ao backup", new Date().toISOString(), campaignA, playerOne.account.id);
+    } finally {
+      mutateDatabase.close();
+    }
+
+    const restored = await api.request("/api/backups/" + backupId + "/restore", {
+      method: "POST",
+      cookie: master.cookie,
+      body: {},
+    });
+    assert.equal(restored.response.status, 200, restored.text);
+    assert.equal(restored.data.ok, true);
+    assert.ok(restored.data.safetyBackupId);
+    assert.equal(restored.data.campaignCount, 2);
+
+    const restoredNotes = await api.request("/api/campaigns/" + campaignA + "/notes", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(restoredNotes.response.status, 200);
+    assert.equal(restoredNotes.data.notes[0].content, "Anotação privada um");
+    assert.equal(readFileSync(sharedFilePath, "utf8"), "Conteúdo para todos");
+
+    const backupList = await api.request("/api/backups", { cookie: master.cookie });
+    assert.equal(backupList.response.status, 200);
+    assert.ok(backupList.data.backups.some((item) => item.id === backupId && item.type === "manual"));
+    assert.ok(backupList.data.backups.some((item) => item.id === restored.data.safetyBackupId && item.type === "pre-restore"));
   });
 
   await t.test("logout revokes only the selected HTTP and Socket.IO session", async () => {

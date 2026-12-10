@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type TouchEvent as ReactTouchEvent, type WheelEvent as ReactWheelEvent } from "react";
-import { io } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type CardKind = "clue" | "theory" | "person" | "place" | "event" | "note";
@@ -270,23 +270,23 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
       .finally(() => { if (active) setLoading(false); });
     void refreshSources().catch(() => { if (active) setSourcesLoading(false); });
 
-    const socket = io({ autoConnect: false });
-    socket.on("campaign:investigation:update", (payload: { campaignId: string }) => {
+    const handleInvestigationUpdate = (payload: { campaignId: string }) => {
       if (payload?.campaignId !== campaignId) return;
       void load().catch(() => undefined);
-    });
-    for (const eventName of ["campaign:economy:update", "campaign:quests:update", "campaign:npcs:update", "campaign:journal:update", "campaign:library:update", "campaign:character:update", "campaign:note:update"]) {
-      socket.on(eventName, (payload: { campaignId: string }) => {
-        if (payload?.campaignId !== campaignId) return;
-        void load().catch(() => undefined);
-        void refreshSources().catch(() => undefined);
-      });
-    }
-    socket.connect();
+    };
+    const relatedEventNames = ["campaign:economy:update", "campaign:quests:update", "campaign:npcs:update", "campaign:journal:update", "campaign:library:update", "campaign:character:update", "campaign:note:update"];
+    const handleRelatedUpdate = (payload: { campaignId: string }) => {
+      if (payload?.campaignId !== campaignId) return;
+      void load().catch(() => undefined);
+      void refreshSources().catch(() => undefined);
+    };
+    campaignSocket.on("campaign:investigation:update", handleInvestigationUpdate);
+    for (const eventName of relatedEventNames) campaignSocket.on(eventName, handleRelatedUpdate);
     return () => {
       active = false;
       sourcesRequestIdRef.current += 1;
-      socket.disconnect();
+      campaignSocket.off("campaign:investigation:update", handleInvestigationUpdate);
+      for (const eventName of relatedEventNames) campaignSocket.off(eventName, handleRelatedUpdate);
     };
   }, [campaignId, boardType, selectedBoardOwnerId, isMaster]);
 

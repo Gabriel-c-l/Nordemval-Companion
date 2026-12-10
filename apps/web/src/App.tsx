@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { io, type Socket } from "socket.io-client";
-import { CampaignEconomy } from "./CampaignEconomy";
-import { CampaignLibrary } from "./CampaignLibrary";
-import { CharacterJournal } from "./CharacterJournal";
-import { Quests } from "./Quests";
-import { InvestigationBoard } from "./InvestigationBoard";
-import { KnownCharacters } from "./KnownCharacters";
-import { CampaignPlanning } from "./CampaignPlanning";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import type { Socket } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
+
+const CampaignEconomy = lazy(() => import("./CampaignEconomy").then((module) => ({ default: module.CampaignEconomy })));
+const CampaignLibrary = lazy(() => import("./CampaignLibrary").then((module) => ({ default: module.CampaignLibrary })));
+const CharacterJournal = lazy(() => import("./CharacterJournal").then((module) => ({ default: module.CharacterJournal })));
+const Quests = lazy(() => import("./Quests").then((module) => ({ default: module.Quests })));
+const InvestigationBoard = lazy(() => import("./InvestigationBoard").then((module) => ({ default: module.InvestigationBoard })));
+const KnownCharacters = lazy(() => import("./KnownCharacters").then((module) => ({ default: module.KnownCharacters })));
+const CampaignPlanning = lazy(() => import("./CampaignPlanning").then((module) => ({ default: module.CampaignPlanning })));
+const BackupManager = lazy(() => import("./BackupManager").then((module) => ({ default: module.BackupManager })));
 
 type AccountRole = "master" | "player";
 type PresenceStatus = "online" | "reconnecting";
@@ -55,6 +58,7 @@ type ServerToClientEvents = {
   "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheet; updatedAt: string; levelUpRequested: boolean }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
+  "system:restored": (payload: { restoredAt: string }) => void;
 };
 type ClientToServerEvents = {
   "activity:update": (activity: Activity) => void;
@@ -283,10 +287,7 @@ function emptyCharacterSheet(name = ""): CharacterSheet {
 }
 
 export default function App() {
-  const socket = useMemo<Socket<ServerToClientEvents, ClientToServerEvents>>(
-    () => io({ autoConnect: false }) as Socket<ServerToClientEvents, ClientToServerEvents>,
-    [],
-  );
+  const socket = campaignSocket as unknown as Socket<ServerToClientEvents, ClientToServerEvents>;
 
   const [booting, setBooting] = useState(true);
   const [hasMaster, setHasMaster] = useState(false);
@@ -360,27 +361,27 @@ export default function App() {
       return;
     }
 
-    socket.on("connect", () => setConnected(true));
-    socket.on("disconnect", () => setConnected(false));
-    socket.on("connect_error", () => setConnected(false));
-    socket.on("presence:update", (nextParticipants: Participant[]) => setParticipants(nextParticipants));
-    socket.on("campaign:invitation", (invitation: Invitation) => {
+    const handleConnect = () => setConnected(true);
+    const handleDisconnect = () => setConnected(false);
+    const handleConnectError = () => setConnected(false);
+    const handlePresence = (nextParticipants: Participant[]) => setParticipants(nextParticipants);
+    const handleInvitation = (invitation: Invitation) => {
       setInvitations((current) => current.some((item) => item.id === invitation.id)
         ? current
         : [invitation, ...current]);
-    });
-    socket.on("campaign:note:update", (note: CampaignNote) => {
+    };
+    const handleNoteUpdate = (note: CampaignNote) => {
       setCampaignNotes((current) => [
         ...current.filter((item) => item.authorId !== note.authorId || item.campaignId !== note.campaignId),
         note,
       ].sort((a, b) => a.authorName.localeCompare(b.authorName, "pt-BR")));
-    });
-    socket.on("campaign:character:update", (payload) => {
+    };
+    const handleCharacterUpdate = (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheet; updatedAt: string; levelUpRequested: boolean }) => {
       setCampaignCharacters((current) => [
         ...current.filter((item) => item.playerId !== payload.playerId || item.campaignId !== payload.campaignId),
         { campaignId: payload.campaignId, playerId: payload.playerId, playerName: payload.playerName, character: payload.character, updatedAt: payload.updatedAt, levelUpRequested: payload.levelUpRequested },
       ].sort((a, b) => a.playerName.localeCompare(b.playerName, "pt-BR")));
-      if (account?.role === "player" && payload.playerId === account.id && payload.campaignId === selectedCampaignRef.current) {
+      if (account.role === "player" && payload.playerId === account.id && payload.campaignId === selectedCampaignRef.current) {
         characterRevisionRef.current += 1;
         setCharacterSheet(payload.character);
         setCharacterExists(true);
@@ -388,16 +389,17 @@ export default function App() {
         setCharacterDirty(false);
         setCharacterSaveStatus("saved");
       }
-    });
-    socket.on("campaign:notes:saved", ({ campaignId, savedAt }: { campaignId: string; savedAt: string }) => {
+    };
+    const handleNotesSaved = ({ campaignId, savedAt }: { campaignId: string; savedAt: string }) => {
       setNotesLastSavedAtByCampaign((current) => ({ ...current, [campaignId]: savedAt }));
-    });
-    socket.on("campaign:deleted", (campaignId: string) => {
+    };
+    const handleCampaignDeleted = (campaignId: string) => {
       setCampaigns((current) => current.filter((item) => item.id !== campaignId));
       setCampaignNotes((current) => current.filter((note) => note.campaignId !== campaignId));
       setInvitations((current) => current.filter((item) => item.campaignId !== campaignId));
       setSelectedCampaignId((current) => {
         if (current === campaignId) {
+          setActiveSection("home");
           setCampaignNotes([]);
           setNoteDraft("");
           setNotesReady(false);
@@ -407,11 +409,32 @@ export default function App() {
         return current;
       });
       setOperationMessage("A campanha e sua pasta foram excluídas.");
-    });
+    };
+    const handleServerRestored = () => window.location.reload();
 
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleConnectError);
+    socket.on("presence:update", handlePresence);
+    socket.on("campaign:invitation", handleInvitation);
+    socket.on("campaign:note:update", handleNoteUpdate);
+    socket.on("campaign:character:update", handleCharacterUpdate);
+    socket.on("campaign:notes:saved", handleNotesSaved);
+    socket.on("campaign:deleted", handleCampaignDeleted);
+    socket.on("system:restored", handleServerRestored);
     socket.connect();
+
     return () => {
-      socket.removeAllListeners();
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleConnectError);
+      socket.off("presence:update", handlePresence);
+      socket.off("campaign:invitation", handleInvitation);
+      socket.off("campaign:note:update", handleNoteUpdate);
+      socket.off("campaign:character:update", handleCharacterUpdate);
+      socket.off("campaign:notes:saved", handleNotesSaved);
+      socket.off("campaign:deleted", handleCampaignDeleted);
+      socket.off("system:restored", handleServerRestored);
       socket.disconnect();
     };
   }, [account?.id, socket]);
@@ -449,6 +472,7 @@ export default function App() {
       setNoteDraftDirty(false);
       return;
     }
+    if (activeSection !== "notes") return;
 
     let cancelled = false;
     setNotesReady(false);
@@ -478,7 +502,7 @@ export default function App() {
       });
 
     return () => { cancelled = true; };
-  }, [account?.id, selectedCampaignId]);
+  }, [account?.id, selectedCampaignId, activeSection]);
 
 
   useEffect(() => {
@@ -491,6 +515,7 @@ export default function App() {
       setCharacterDirty(false);
       return;
     }
+    if (activeSection !== "character") return;
 
     let cancelled = false;
     setCharacterReady(false);
@@ -522,7 +547,7 @@ export default function App() {
       });
 
     return () => { cancelled = true; };
-  }, [account?.id, account?.role, account?.characterName, selectedCampaignId]);
+  }, [account?.id, account?.role, account?.characterName, selectedCampaignId, activeSection]);
 
   useEffect(() => {
     if (!account || account.role !== "player" || !selectedCampaignId || !characterReady || !characterExists || !characterDirty) return;
@@ -635,7 +660,10 @@ export default function App() {
       await apiRequest<{ ok: true }>("/api/campaigns/" + campaign.id, { method: "DELETE" });
       setCampaigns((current) => current.filter((item) => item.id !== campaign.id));
       setCampaignNotes((current) => current.filter((note) => note.campaignId !== campaign.id));
-      if (selectedCampaignId === campaign.id) setSelectedCampaignId(null);
+      if (selectedCampaignId === campaign.id) {
+        setSelectedCampaignId(null);
+        setActiveSection("home");
+      }
       setOperationMessage("Campanha e pasta excluídas com sucesso.");
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível excluir a campanha.");
@@ -1123,13 +1151,18 @@ export default function App() {
           <div className="activity-control"><strong>Sua presença</strong><span className="presence-status online">{activityLabels[activity]}</span><p>O app atualiza esta atividade conforme você navega entre as áreas.</p></div>
         </div>
       </section>
+      {isMaster && activeSection === "home" && (
+        <Suspense fallback={<section className="panel"><p>Carregando backups…</p></section>}>
+          <BackupManager />
+        </Suspense>
+      )}
       </div>
 
 
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "character" && (
         isMaster ? (
-          <section className="panel character-panel" data-screen="character" style={{ display: activeSection === "character" ? undefined : "none" }}>
+          <section className="panel character-panel" data-screen="character">
             <div className="panel-heading">
               <div>
                 <p className="eyebrow">CHARACTER SHEETS</p>
@@ -1338,71 +1371,57 @@ export default function App() {
         )
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <div data-screen="library" style={{ display: activeSection === "library" ? undefined : "none" }}><CampaignLibrary
-          campaignId={selectedCampaignId}
-          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
-          isMaster={isMaster}
-          soundEnabled={soundEnabled}
-        /></div>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "library" && (
+        <Suspense fallback={<section className="panel"><p>Carregando biblioteca…</p></section>}>
+          <CampaignLibrary campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} soundEnabled={soundEnabled} />
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <div data-screen="economy" style={{ display: activeSection === "economy" ? undefined : "none" }}><CampaignEconomy
-          campaignId={selectedCampaignId}
-          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
-          isMaster={isMaster}
-        /></div>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "economy" && (
+        <Suspense fallback={<section className="panel"><p>Carregando economia…</p></section>}>
+          <CampaignEconomy campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <div data-screen="investigation" style={{ display: activeSection === "investigation" ? undefined : "none" }}><InvestigationBoard
-          campaignId={selectedCampaignId}
-          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
-          isMaster={isMaster}
-          onNavigate={navigateSection}
-        /></div>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "investigation" && (
+        <Suspense fallback={<section className="panel"><p>Carregando investigação…</p></section>}>
+          <InvestigationBoard campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} onNavigate={navigateSection} />
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <div data-screen="quests" style={{ display: activeSection === "quests" ? undefined : "none" }}><Quests
-          campaignId={selectedCampaignId}
-          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
-          isMaster={isMaster}
-        /></div>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "quests" && (
+        <Suspense fallback={<section className="panel"><p>Carregando missões…</p></section>}>
+          <Quests campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <div data-screen="npcs" style={{ display: activeSection === "npcs" ? undefined : "none" }}><KnownCharacters
-          campaignId={selectedCampaignId}
-          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
-          isMaster={isMaster}
-        /></div>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "npcs" && (
+        <Suspense fallback={<section className="panel"><p>Carregando personagens…</p></section>}>
+          <KnownCharacters campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <div data-screen="journal" style={{ display: activeSection === "journal" ? undefined : "none" }}><CharacterJournal
-          campaignId={selectedCampaignId}
-          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
-          isMaster={isMaster}
-        /></div>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "journal" && (
+        <Suspense fallback={<section className="panel"><p>Carregando diário…</p></section>}>
+          <CharacterJournal campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && isMaster && (
-        <div data-screen="planning" style={{ display: activeSection === "planning" ? undefined : "none" }}>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && isMaster && activeSection === "planning" && (
+        <Suspense fallback={<section className="panel"><p>Carregando planejamento…</p></section>}>
           <CampaignPlanning campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} />
-        </div>
+        </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <section className="panel notes-panel" data-screen="notes" style={{ display: activeSection === "notes" ? undefined : "none" }}>
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "notes" && (
+        <section className="panel notes-panel" data-screen="notes">
           <div className="panel-heading">
             <div>
               <p className="eyebrow">CAMPAIGN NOTES</p>
               <h2>{campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name}</h2>
               <p className="notes-subtitle">{isMaster ? "Anotações dos jogadores, atualizadas em tempo real." : "Suas anotações para esta campanha."}</p>
             </div>
-            <button className="secondary-button compact-button" type="button" onClick={() => setSelectedCampaignId(null)}>
+            <button className="secondary-button compact-button" type="button" onClick={() => { setSelectedCampaignId(null); navigateSection("home"); }}>
               Fechar
             </button>
           </div>

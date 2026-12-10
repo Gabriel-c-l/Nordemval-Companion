@@ -22,7 +22,11 @@ Use separate browser profiles or private windows so the accounts do not share co
 - [ ] Try editing and deleting another player's journal entry by reusing its ID. The server must reject both requests.
 - [ ] Create private campaign notes as both players. Confirm each player sees only their own notes and the Mestre can see the campaign members' notes.
 - [ ] Add private notes to a story arc and session plan as the Mestre. Confirm players cannot retrieve them, even by calling the endpoint directly.
-- [ ] Create NPCs with access set to all players and selected players. Verify the list and notes match the intended audience. Campaign image URLs are campaign-scoped, not restricted separately by an NPC's selected-player setting.
+- [ ] Create NPCs with access set to all players and selected players. Verify the list and notes match the intended audience.
+- [ ] Copy a selected NPC's direct image URL and request it as a player outside the selected audience. The server must return a denial, even when that player originally uploaded the image.
+- [ ] Repeat the direct-image check for a selected quest and a draft quest. Only players who can see the underlying resource may retrieve its image.
+- [ ] Confirm a player can preview an image they just uploaded before attaching it, but loses access if the Mestre attaches it to a resource they cannot see.
+- [ ] Confirm images explicitly shared through a general investigation card remain visible to campaign members.
 
 ## Library and investigation board
 
@@ -49,6 +53,15 @@ Use separate browser profiles or private windows so the accounts do not share co
 - [ ] Sign the same account in on two devices/browser profiles. Log out from one. The other should remain signed in and connected.
 - [ ] Restart the server. Confirm campaigns, journal entries, character sheets, notes, inventory and library items still exist.
 - [ ] Restore a backup into a separate test copy before trusting it as the only recovery path.
+
+## Backups and restoration
+
+- [ ] Confirm players receive `403` from the backup list, manual-backup and restore endpoints.
+- [ ] As the Mestre, create a manual backup and confirm it contains the SQLite snapshot and every campaign folder.
+- [ ] Change a note and a campaign file after the backup, restore it, and confirm both return to the backed-up state.
+- [ ] Confirm the pre-restore safety backup is listed after a successful restore.
+- [ ] Confirm connected browser sessions reload after restoration and can sign in or reconnect normally.
+- [ ] Copy the backup directory to a second physical device. Backups stored only on the host computer do not protect against loss of that disk.
 
 ## How to perform direct request checks
 

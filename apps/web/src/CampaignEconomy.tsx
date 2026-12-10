@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { io } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type Currency = "cp" | "sp" | "ep" | "gp" | "pp";
@@ -191,8 +191,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Não foi possível carregar a economia."))
       .finally(() => { if (active) setLoading(false); });
 
-    const socket = io({ autoConnect: false });
-    socket.on("campaign:economy:update", (payload: { campaignId: string }) => {
+    const handleEconomyUpdate = (payload: { campaignId: string }) => {
       if (payload?.campaignId === campaignId) {
         void request<Record<string, unknown>>("/api/campaigns/" + campaignId + "/economy")
           .then((response) => {
@@ -220,9 +219,9 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
           })
           .catch(() => undefined);
       }
-    });
-    socket.connect();
-    return () => { active = false; socket.disconnect(); };
+    };
+    campaignSocket.on("campaign:economy:update", handleEconomyUpdate);
+    return () => { active = false; campaignSocket.off("campaign:economy:update", handleEconomyUpdate); };
   }, [campaignId, isMaster]);
 
   useEffect(() => {

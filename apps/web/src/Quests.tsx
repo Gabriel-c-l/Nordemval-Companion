@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { io } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type QuestStatus = "draft" | "active" | "completed" | "archived";
@@ -722,13 +722,12 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
       .catch((error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : "Não foi possível carregar as missões."); })
       .finally(() => { if (active) setLoading(false); });
 
-    const socket = io({ autoConnect: false });
-    socket.on("campaign:quests:update", (payload: { campaignId: string }) => {
+    const handleQuestUpdate = (payload: { campaignId: string }) => {
       if (payload?.campaignId !== campaignId) return;
       void load().then(() => { if (active) setMessage("Missões e objetivos atualizados."); }).catch(() => undefined);
-    });
-    socket.connect();
-    return () => { active = false; socket.disconnect(); };
+    };
+    campaignSocket.on("campaign:quests:update", handleQuestUpdate);
+    return () => { active = false; campaignSocket.off("campaign:quests:update", handleQuestUpdate); };
   }, [campaignId, isMaster]);
 
   async function perform(action: () => Promise<void>, successMessage: string) {
