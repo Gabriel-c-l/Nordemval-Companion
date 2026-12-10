@@ -19,6 +19,7 @@ type EconomyDependencies = {
   requireAuth: RequestHandler;
   getAccount: (request: Request) => Account;
   emitInvestigationUpdate: (campaignId: string, ownerId: string) => void;
+  campaignPlayerExists: (campaignId: string, playerId: string) => boolean;
   campaignImageUrl: (campaignId: string, imageId: string | null) => string | null;
   campaignImageExists: (campaignId: string, imageId: unknown) => imageId is string;
 };
@@ -30,6 +31,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     requireAuth,
     getAccount,
     emitInvestigationUpdate,
+    campaignPlayerExists,
     campaignImageUrl,
     campaignImageExists,
   } = dependencies;
@@ -39,13 +41,6 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     io.to("account:" + playerId).emit("campaign:economy:update", payload);
     io.to("account:" + ownerId).emit("campaign:economy:update", payload);
     emitInvestigationUpdate(campaignId, ownerId);
-  }
-  
-  function campaignPlayerExists(campaignId: string, playerId: string): boolean {
-    return Boolean(database.prepare(
-      "SELECT 1 AS found FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
-      "WHERE m.campaign_id = ? AND m.user_id = ? AND u.role = 'player'",
-    ).get(campaignId, playerId));
   }
   
   function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
