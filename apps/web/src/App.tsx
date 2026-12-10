@@ -58,6 +58,7 @@ type ServerToClientEvents = {
   "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheet; updatedAt: string; levelUpRequested: boolean }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
+  "system:restored": (payload: { restoredAt: string }) => void;
 };
 type ClientToServerEvents = {
   "activity:update": (activity: Activity) => void;
@@ -398,6 +399,7 @@ export default function App() {
       setInvitations((current) => current.filter((item) => item.campaignId !== campaignId));
       setSelectedCampaignId((current) => {
         if (current === campaignId) {
+          setActiveSection("home");
           setCampaignNotes([]);
           setNoteDraft("");
           setNotesReady(false);
@@ -658,7 +660,10 @@ export default function App() {
       await apiRequest<{ ok: true }>("/api/campaigns/" + campaign.id, { method: "DELETE" });
       setCampaigns((current) => current.filter((item) => item.id !== campaign.id));
       setCampaignNotes((current) => current.filter((note) => note.campaignId !== campaign.id));
-      if (selectedCampaignId === campaign.id) setSelectedCampaignId(null);
+      if (selectedCampaignId === campaign.id) {
+        setSelectedCampaignId(null);
+        setActiveSection("home");
+      }
       setOperationMessage("Campanha e pasta excluídas com sucesso.");
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível excluir a campanha.");
@@ -1416,7 +1421,7 @@ export default function App() {
               <h2>{campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name}</h2>
               <p className="notes-subtitle">{isMaster ? "Anotações dos jogadores, atualizadas em tempo real." : "Suas anotações para esta campanha."}</p>
             </div>
-            <button className="secondary-button compact-button" type="button" onClick={() => setSelectedCampaignId(null)}>
+            <button className="secondary-button compact-button" type="button" onClick={() => { setSelectedCampaignId(null); navigateSection("home"); }}>
               Fechar
             </button>
           </div>
