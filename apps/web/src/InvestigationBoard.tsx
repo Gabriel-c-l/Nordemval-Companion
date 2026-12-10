@@ -126,18 +126,11 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     const media = window.matchMedia("(max-width: 820px), (pointer: coarse)");
     const updateMobile = () => setIsMobile(media.matches);
     const updateFullscreen = () => setImmersive(document.fullscreenElement === boardRef.current);
-    const updateOrientation = () => {
-      const orientation = window.screen.orientation as { type?: string } | undefined;
-      setOrientationLocked(Boolean(orientation?.type?.includes("landscape")));
-    };
     media.addEventListener("change", updateMobile);
     document.addEventListener("fullscreenchange", updateFullscreen);
-    window.screen.orientation?.addEventListener("change", updateOrientation);
-    updateOrientation();
     return () => {
       media.removeEventListener("change", updateMobile);
       document.removeEventListener("fullscreenchange", updateFullscreen);
-      window.screen.orientation?.removeEventListener("change", updateOrientation);
     };
   }, []);
 
