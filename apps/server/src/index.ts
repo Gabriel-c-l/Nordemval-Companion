@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import express, { type Request, type Response } from "express";
+import express, { type Request, type RequestHandler, type Response } from "express";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { Server, type Socket } from "socket.io";
@@ -1080,7 +1080,13 @@ app.post(
   },
 );
 
-app.get("/api/campaigns/:campaignId/images/:imageId", requireAuth, (request, response) => {
+const noStoreImageResponse: RequestHandler = (_request, response, next) => {
+  response.setHeader("Cache-Control", "private, no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  next();
+};
+
+app.get("/api/campaigns/:campaignId/images/:imageId", noStoreImageResponse, requireAuth, (request, response) => {
   response.setHeader("Cache-Control", "private, no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   const account = getAccount(request);
