@@ -136,9 +136,13 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
 
   const maxCardRight = data.cards.reduce((max, card) => Math.max(max, card.x + 248 + 48), 360);
   const maxCardBottom = data.cards.reduce((max, card) => Math.max(max, card.y + 320 + 48), 500);
+  const canvasMinX = data.cards.reduce((min, card) => Math.min(min, card.x - 48), 0);
+  const canvasMinY = data.cards.reduce((min, card) => Math.min(min, card.y - 48), 0);
   const viewportWidth = viewportRef.current?.clientWidth ?? 900;
-  const canvasWidth = Math.max(360, viewportWidth, Math.min(2200, maxCardRight));
-  const canvasHeight = Math.max(500, Math.min(1600, maxCardBottom));
+  const canvasWidth = Math.max(360, viewportWidth, maxCardRight);
+  const canvasHeight = Math.max(500, maxCardBottom);
+  const connectionsWidth = canvasWidth - canvasMinX;
+  const connectionsHeight = canvasHeight - canvasMinY;
 
   async function refresh(): Promise<void> {
     const query = new URLSearchParams({ board: boardType });
@@ -401,10 +405,10 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
     if (!viewport) return;
     const availableWidth = Math.max(180, viewport.clientWidth - 36);
     const availableHeight = Math.max(160, viewport.clientHeight - 36);
-    const nextZoom = Math.max(0.25, Math.min(1.5, availableWidth / canvasWidth, availableHeight / canvasHeight));
+    const nextZoom = Math.max(0.25, Math.min(1.5, availableWidth / connectionsWidth, availableHeight / connectionsHeight));
     setZoom(nextZoom);
-    setPanX((viewport.clientWidth - canvasWidth * nextZoom) / 2);
-    setPanY((viewport.clientHeight - canvasHeight * nextZoom) / 2);
+    setPanX((viewport.clientWidth - connectionsWidth * nextZoom) / 2 - canvasMinX * nextZoom);
+    setPanY((viewport.clientHeight - connectionsHeight * nextZoom) / 2 - canvasMinY * nextZoom);
   }
 
   async function enterImmersive(): Promise<void> {
@@ -492,7 +496,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
           sourceType: null,
           sourceId: null,
           x: 48 + (data.cards.length % 5) * 270,
-          y: 48 + (Math.floor(data.cards.length / 5) % 5) * 220,
+          y: 48 + Math.floor(data.cards.length / 5) * 220,
         }),
       });
       setNewTitle("");
@@ -638,8 +642,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
     }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const x = Math.max(0, Math.min(1650, drag.startX + Math.round((event.clientX - drag.startClientX) / zoom)));
-    const y = Math.max(0, Math.min(1120, drag.startY + Math.round((event.clientY - drag.startClientY) / zoom)));
+    const x = drag.startX + Math.round((event.clientX - drag.startClientX) / zoom);
+    const y = drag.startY + Math.round((event.clientY - drag.startClientY) / zoom);
     setData((current) => ({
       ...current,
       cards: current.cards.map((card) => card.id === drag.cardId ? { ...card, x, y } : card),
@@ -661,8 +665,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setDraggingCardId(null);
-    const x = Math.max(0, Math.min(1650, drag.startX + Math.round((event.clientX - drag.startClientX) / zoom)));
-    const y = Math.max(0, Math.min(1120, drag.startY + Math.round((event.clientY - drag.startClientY) / zoom)));
+    const x = drag.startX + Math.round((event.clientX - drag.startClientX) / zoom);
+    const y = drag.startY + Math.round((event.clientY - drag.startClientY) / zoom);
     setData((current) => ({
       ...current,
       cards: current.cards.map((card) => card.id === drag.cardId ? { ...card, x, y } : card),
@@ -836,7 +840,17 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
           >
             <div className="investigation-board-scaled" style={{ width: canvasWidth * zoom, height: canvasHeight * zoom }}>
             <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight, transform: "translate(" + panX + "px, " + panY + "px) scale(" + zoom + ")", transformOrigin: "top left" }}>
-              <svg className="investigation-connections-layer" viewBox={"0 0 " + canvasWidth + " " + canvasHeight} aria-hidden="true">
+              <svg
+                className="investigation-connections-layer"
+                viewBox={canvasMinX + " " + canvasMinY + " " + connectionsWidth + " " + connectionsHeight}
+                style={{
+                  left: canvasMinX,
+                  top: canvasMinY,
+                  width: connectionsWidth,
+                  height: connectionsHeight,
+                }}
+                aria-hidden="true"
+              >
                 {data.connections.map((connection) => {
                   const source = cardById.get(connection.sourceCardId);
                   const target = cardById.get(connection.targetCardId);

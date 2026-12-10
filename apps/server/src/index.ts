@@ -2295,7 +2295,7 @@ app.post("/api/campaigns/:campaignId/investigation/cards", requireAuth, (request
   ).get(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId) as { total: number };
   const index = position.total;
   const x = 48 + (index % 5) * 270;
-  const y = 48 + (Math.floor(index / 5) % 5) * 220;
+  const y = 48 + Math.floor(index / 5) * 220;
   const id = randomUUID();
   const now = new Date().toISOString();
   database.prepare(
@@ -2373,10 +2373,10 @@ app.patch("/api/campaigns/:campaignId/investigation/cards/:cardId/position", req
   }
   const body = request.body && typeof request.body === "object" && !Array.isArray(request.body)
     ? request.body as Record<string, unknown> : {};
-  const x = typeof body.x === "number" ? Math.trunc(body.x) : Number.NaN;
-  const y = typeof body.y === "number" ? Math.trunc(body.y) : Number.NaN;
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 5000 || y > 5000) {
-    response.status(400).json({ error: "A posição do cartão é inválida." });
+  const x = typeof body.x === "number" && Number.isSafeInteger(body.x) ? body.x : Number.NaN;
+  const y = typeof body.y === "number" && Number.isSafeInteger(body.y) ? body.y : Number.NaN;
+  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) {
+    response.status(400).json({ error: "A posição do cartão deve usar coordenadas inteiras válidas." });
     return;
   }
   database.prepare(
