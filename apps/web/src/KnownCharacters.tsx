@@ -3,12 +3,16 @@ import { io } from "socket.io-client";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type NpcNote = { playerId: string; playerName: string; content: string; updatedAt: string };
+type PlayerOption = { id: string; name: string };
+type AccessLevel = "all" | "selected";
 type KnownCharacter = {
   id: string;
   name: string;
   description: string;
   imageAssetId: string | null;
   imageUrl: string | null;
+  accessLevel: AccessLevel;
+  accessPlayerIds: string[];
   notes: NpcNote[];
 };
 type ApiError = { error?: string };
@@ -34,11 +38,15 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [imageAssetId, setImageAssetId] = useState<string | null>(null);
+  const [accessLevel, setAccessLevel] = useState<AccessLevel>("all");
+  const [players, setPlayers] = useState<PlayerOption[]>([]);
+  const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
 
   async function refresh() {
-    const result = await request<{ npcs: KnownCharacter[] }>("/api/campaigns/" + encodeURIComponent(campaignId) + "/npcs");
+    const result = await request<{ npcs: KnownCharacter[]; players: PlayerOption[] }>("/api/campaigns/" + encodeURIComponent(campaignId) + "/npcs");
     setCharacters(result.npcs);
+    setPlayers(result.players);
     if (!isMaster) {
       setNoteDrafts(Object.fromEntries(result.npcs.map((npc) => [npc.id, npc.notes[0]?.content ?? ""])));
     }
@@ -47,10 +55,11 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    request<{ npcs: KnownCharacter[] }>("/api/campaigns/" + encodeURIComponent(campaignId) + "/npcs")
+    request<{ npcs: KnownCharacter[]; players: PlayerOption[] }>("/api/campaigns/" + encodeURIComponent(campaignId) + "/npcs")
       .then((result) => {
         if (!active) return;
         setCharacters(result.npcs);
+        setPlayers(result.players);
         if (!isMaster) setNoteDrafts(Object.fromEntries(result.npcs.map((npc) => [npc.id, npc.notes[0]?.content ?? ""])));
       })
       .catch((error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : "Não foi possível carregar os personagens."); })
@@ -68,6 +77,8 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
     setName("");
     setDescription("");
     setImageAssetId(null);
+    setAccessLevel("all");
+    setSelectedPlayerIds([]);
   }
 
   function edit(character: KnownCharacter) {
@@ -75,6 +86,8 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
     setName(character.name);
     setDescription(character.description);
     setImageAssetId(character.imageAssetId);
+    setAccessLevel(character.accessLevel);
+    setSelectedPlayerIds(character.accessPlayerIds);
     setMessage("");
   }
 
@@ -85,7 +98,7 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
     try {
       await request("/api/campaigns/" + encodeURIComponent(campaignId) + "/npcs" + (editingId ? "/" + encodeURIComponent(editingId) : ""), {
         method: editingId ? "PATCH" : "POST",
-        body: JSON.stringify({ name, description, imageAssetId }),
+        body: JSON.stringify({ name, description, imageAssetId, accessLevel, playerIds: accessLevel === "selected" ? selectedPlayerIds : [] }),
       });
       await refresh();
       resetForm();
@@ -95,6 +108,12 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  function togglePlayer(playerId: string) {
+    setSelectedPlayerIds((current) => current.includes(playerId)
+      ? current.filter((id) => id !== playerId)
+      : [...current, playerId]);
   }
 
   async function remove(character: KnownCharacter) {
@@ -140,10 +159,19 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
       {message && <p className="operation-message" role="status">{message}</p>}
       {isMaster && (
         <form className="known-character-form" onSubmit={(event) => void saveCharacter(event)}>
-          <div className="character-section-heading"><div><h3>{editingId ? "Editar personagem" : "Cadastrar personagem"}</h3><p>Os jogadores poderão consultar esse perfil e guardar suas próprias observações.</p></div></div>
+          <div className="character-section-heading"><div><h3>{editingId ? "Editar personagem" : "Cadastrar personagem"}</h3><p>Escolha quais jogadores já conhecem este personagem.</p></div></div>
           <label>Nome<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required placeholder="Nome do NPC" /></label>
           <label>Descrição<textarea rows={3} value={description} onChange={(event) => setDescription(event.target.value)} maxLength={5000} placeholder="Aparência, função, informações conhecidas por todos…" /></label>
           <CampaignImageField campaignId={campaignId} imageId={imageAssetId} onChange={setImageAssetId} label="Retrato do personagem" />
+          <label>Quem pode ver este personagem?
+            <select value={accessLevel} onChange={(event) => setAccessLevel(event.target.value as AccessLevel)}>
+              <option value="all">Todos os jogadores</option>
+              <option value="selected">Somente jogadores selecionados</option>
+            </select>
+          </label>
+          {accessLevel === "selected" && <div className="known-character-player-picker">
+            {players.length ? players.map((player) => <label key={player.id}><input type="checkbox" checked={selectedPlayerIds.includes(player.id)} onChange={() => togglePlayer(player.id)} />{player.name}</label>) : <small>Convide jogadores para escolher acessos específicos.</small>}
+          </div>}
           <div className="known-character-form-actions">
             <button className="primary-button" type="submit" disabled={busy || !name.trim()}>{busy ? "Salvando…" : editingId ? "Salvar alterações" : "Cadastrar NPC"}</button>
             {editingId && <button className="secondary-button" type="button" onClick={resetForm}>Cancelar</button>}
@@ -158,7 +186,7 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
             <article className="known-character-card" key={character.id}>
               {campaignImageUrl(campaignId, character.imageAssetId) && <img className="known-character-portrait" src={campaignImageUrl(campaignId, character.imageAssetId) ?? undefined} alt={character.name} />}
               <div className="known-character-main">
-                <div className="known-character-heading"><div><h3>{character.name}</h3>{character.description && <p>{character.description}</p>}</div>
+                <div className="known-character-heading"><div><h3>{character.name}</h3>{isMaster && <small className="known-character-access-label">{character.accessLevel === "all" ? "Visível para todos os jogadores" : "Visível para " + character.accessPlayerIds.length + " jogador(es)"}</small>}{character.description && <p>{character.description}</p>}</div>
                   {isMaster && <div className="known-character-actions"><button type="button" className="secondary-button compact-button" onClick={() => edit(character)}>Editar</button><button type="button" className="danger-button" onClick={() => void remove(character)} disabled={busy}>Excluir</button></div>}
                 </div>
                 {isMaster ? (

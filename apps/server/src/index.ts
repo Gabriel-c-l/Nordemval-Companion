@@ -232,9 +232,15 @@ CREATE TABLE IF NOT EXISTS campaign_npcs (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   image_asset_id TEXT,
+  access_level TEXT NOT NULL DEFAULT 'all' CHECK (access_level IN ('all', 'selected')),
   created_by_user_id TEXT NOT NULL REFERENCES users(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_npc_access (
+  npc_id TEXT NOT NULL REFERENCES campaign_npcs(id) ON DELETE CASCADE,
+  player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (npc_id, player_user_id)
 );
 CREATE TABLE IF NOT EXISTS campaign_npc_notes (
   npc_id TEXT NOT NULL REFERENCES campaign_npcs(id) ON DELETE CASCADE,
@@ -389,6 +395,7 @@ ensureColumn("campaign_quests", "image_asset_id", "TEXT");
 ensureColumn("campaign_quests", "npc_id", "TEXT REFERENCES campaign_npcs(id) ON DELETE SET NULL");
 ensureColumn("campaign_quest_objectives", "image_asset_id", "TEXT");
 ensureColumn("campaign_investigation_cards", "image_asset_id", "TEXT");
+ensureColumn("campaign_npcs", "access_level", "TEXT NOT NULL DEFAULT 'all'");
 if (!questPlayerStateColumns.some((column) => column.name === "reward_items_json")) {
   database.exec("ALTER TABLE campaign_quest_player_states ADD COLUMN reward_items_json TEXT NOT NULL DEFAULT '[]'");
 }
@@ -1878,6 +1885,16 @@ function getCampaignQuestPlayers(campaignId: string): Array<{ id: string; name: 
   return rows.map((row) => ({ id: row.id, name: row.display_name }));
 }
 
+function playerCanAccessNpc(campaignId: string, npcId: string | null, playerId: string): boolean {
+  if (!npcId) return false;
+  const npc = database.prepare("SELECT access_level FROM campaign_npcs WHERE id = ? AND campaign_id = ?")
+    .get(npcId, campaignId) as { access_level: "all" | "selected" } | undefined;
+  if (!npc) return false;
+  return npc.access_level === "all" || Boolean(database.prepare(
+    "SELECT 1 AS found FROM campaign_npc_access WHERE npc_id = ? AND player_user_id = ?",
+  ).get(npcId, playerId));
+}
+
 function emitQuestUpdate(campaignId: string, ownerId: string): void {
   const payload = { campaignId };
   const members = database.prepare(
@@ -1906,9 +1923,10 @@ app.get("/api/campaigns/:campaignId/npcs", requireAuth, (request, response) => {
     return;
   }
   const rows = database.prepare(
-    "SELECT id, name, description, image_asset_id, created_at, updated_at FROM campaign_npcs " +
+    "SELECT id, name, description, image_asset_id, access_level, created_at, updated_at FROM campaign_npcs " +
     "WHERE campaign_id = ? ORDER BY name COLLATE NOCASE",
-  ).all(campaign.id) as Array<{ id: string; name: string; description: string; image_asset_id: string | null; created_at: string; updated_at: string }>;
+  ).all(campaign.id) as Array<{ id: string; name: string; description: string; image_asset_id: string | null; access_level: "all" | "selected"; created_at: string; updated_at: string }>;
+  const visibleRows = account.role === "master" ? rows : rows.filter((npc) => playerCanAccessNpc(campaign.id, npc.id, account.id));
   const noteRows = account.role === "master"
     ? database.prepare(
         "SELECT n.npc_id, n.player_user_id, u.display_name, n.content, n.updated_at FROM campaign_npc_notes n " +
@@ -1926,9 +1944,13 @@ app.get("/api/campaigns/:campaignId/npcs", requireAuth, (request, response) => {
     notesByNpc.set(note.npc_id, list);
   }
   response.json({
-    npcs: rows.map((npc) => ({
+    npcs: visibleRows.map((npc) => ({
       id: npc.id, name: npc.name, description: npc.description, imageAssetId: npc.image_asset_id,
       imageUrl: campaignImageUrl(campaign.id, npc.image_asset_id), createdAt: npc.created_at, updatedAt: npc.updated_at,
+      accessLevel: npc.access_level,
+      accessPlayerIds: account.role === "master"
+        ? (database.prepare("SELECT player_user_id FROM campaign_npc_access WHERE npc_id = ?").all(npc.id) as Array<{ player_user_id: string }>).map((entry) => entry.player_user_id)
+        : [],
       notes: notesByNpc.get(npc.id) ?? [],
     })),
     players: account.role === "master" ? getCampaignQuestPlayers(campaign.id) : [],
@@ -1948,18 +1970,34 @@ app.post("/api/campaigns/:campaignId/npcs", requireAuth, (request, response) => 
   }
   const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
   const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 5000) : "";
+  const accessLevel = request.body?.accessLevel === "selected" ? "selected" : request.body?.accessLevel === "all" || request.body?.accessLevel === undefined ? "all" : null;
+  const playerIds = Array.isArray(request.body?.playerIds) && request.body.playerIds.every((id: unknown) => typeof id === "string")
+    ? [...new Set(request.body.playerIds as string[])] : [];
   const rawImageAssetId = request.body?.imageAssetId;
   const imageAssetId = typeof rawImageAssetId === "string" && rawImageAssetId ? rawImageAssetId : null;
-  if (!name || (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
+  if (!name || !accessLevel || (accessLevel === "selected" && playerIds.length === 0) ||
+      (accessLevel === "selected" && !questPlayerIdsAreValid(campaign.id, playerIds)) ||
+      (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
     response.status(400).json({ error: "Informe o nome do personagem e uma imagem válida." });
     return;
   }
   const id = randomUUID();
   const now = new Date().toISOString();
-  database.prepare(
-    "INSERT INTO campaign_npcs (id, campaign_id, name, description, image_asset_id, created_by_user_id, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(id, campaign.id, name, description, imageAssetId, account.id, now, now);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.prepare(
+      "INSERT INTO campaign_npcs (id, campaign_id, name, description, image_asset_id, access_level, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, campaign.id, name, description, imageAssetId, accessLevel, account.id, now, now);
+    if (accessLevel === "selected") {
+      const insertAccess = database.prepare("INSERT INTO campaign_npc_access (npc_id, player_user_id) VALUES (?, ?)");
+      for (const playerId of playerIds) insertAccess.run(id, playerId);
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
   emitNpcUpdate(campaign.id, campaign.owner_user_id);
   response.status(201).json({ id });
 });
@@ -1977,15 +2015,36 @@ app.patch("/api/campaigns/:campaignId/npcs/:npcId", requireAuth, (request, respo
   }
   const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
   const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 5000) : "";
+  const accessLevel = request.body?.accessLevel === "selected" ? "selected" : request.body?.accessLevel === "all" || request.body?.accessLevel === undefined ? "all" : null;
+  const playerIds = Array.isArray(request.body?.playerIds) && request.body.playerIds.every((id: unknown) => typeof id === "string")
+    ? [...new Set(request.body.playerIds as string[])] : [];
   const rawImageAssetId = request.body?.imageAssetId;
   const imageAssetId = typeof rawImageAssetId === "string" && rawImageAssetId ? rawImageAssetId : null;
-  if (!name || (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
+  if (!name || !accessLevel || (accessLevel === "selected" && playerIds.length === 0) ||
+      (accessLevel === "selected" && !questPlayerIdsAreValid(campaign.id, playerIds)) ||
+      (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
     response.status(400).json({ error: "Informe o nome do personagem e uma imagem válida." });
     return;
   }
-  const result = database.prepare(
-    "UPDATE campaign_npcs SET name = ?, description = ?, image_asset_id = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
-  ).run(name, description, imageAssetId, new Date().toISOString(), String(request.params.npcId), campaign.id);
+  const npcId = String(request.params.npcId);
+  database.exec("BEGIN IMMEDIATE");
+  let result;
+  try {
+    result = database.prepare(
+      "UPDATE campaign_npcs SET name = ?, description = ?, image_asset_id = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+    ).run(name, description, imageAssetId, accessLevel, new Date().toISOString(), npcId, campaign.id);
+    if (result.changes) {
+      database.prepare("DELETE FROM campaign_npc_access WHERE npc_id = ?").run(npcId);
+      if (accessLevel === "selected") {
+        const insertAccess = database.prepare("INSERT INTO campaign_npc_access (npc_id, player_user_id) VALUES (?, ?)");
+        for (const playerId of playerIds) insertAccess.run(npcId, playerId);
+      }
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
   if (!result.changes) {
     response.status(404).json({ error: "Personagem conhecido não encontrado." });
     return;
@@ -2027,7 +2086,8 @@ app.put("/api/campaigns/:campaignId/npcs/:npcId/notes", requireAuth, (request, r
     return;
   }
   const npcId = String(request.params.npcId);
-  if (!database.prepare("SELECT 1 AS found FROM campaign_npcs WHERE id = ? AND campaign_id = ?").get(npcId, campaign.id)) {
+  if (!database.prepare("SELECT 1 AS found FROM campaign_npcs WHERE id = ? AND campaign_id = ?").get(npcId, campaign.id) ||
+      !playerCanAccessNpc(campaign.id, npcId, account.id)) {
     response.status(404).json({ error: "Personagem conhecido não encontrado." });
     return;
   }
@@ -2204,8 +2264,8 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
       description: quest.description,
       imageAssetId: quest.image_asset_id,
       imageUrl: campaignImageUrl(campaign.id, quest.image_asset_id),
-      npcId: quest.npc_id,
-      npcName: quest.npc_name,
+      npcId: isMasterOwner || playerCanAccessNpc(campaign.id, quest.npc_id, account.id) ? quest.npc_id : null,
+      npcName: isMasterOwner || playerCanAccessNpc(campaign.id, quest.npc_id, account.id) ? quest.npc_name : null,
       status: quest.status,
       accessLevel: quest.access_level,
       accessPlayerIds,
@@ -2229,8 +2289,9 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
     };
   });
 
-  const npcs = database.prepare("SELECT id, name FROM campaign_npcs WHERE campaign_id = ? ORDER BY name COLLATE NOCASE")
+  const npcRows = database.prepare("SELECT id, name FROM campaign_npcs WHERE campaign_id = ? ORDER BY name COLLATE NOCASE")
     .all(campaign.id) as Array<{ id: string; name: string }>;
+  const npcs = isMasterOwner ? npcRows : npcRows.filter((npc) => playerCanAccessNpc(campaign.id, npc.id, account.id));
   response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [], npcs, currentPlayerId: isMasterOwner ? null : account.id });
 });
 
