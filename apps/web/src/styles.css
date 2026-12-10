@@ -1238,6 +1238,63 @@ body::before { opacity:.58; background-image:radial-gradient(1.5px 1.5px at 12% 
 @keyframes shelf-motes { from { background-position:0 0,0 0,0 0,0 0; } to { background-position:180px -130px,-210px 190px,270px -220px,-240px 180px; } }
 @media (max-width:700px) { .library-book-overlay { padding:8px; align-items:center; }.library-book-opening { width:100%; max-height:95vh; }.library-book-toolbar { align-items:flex-start; padding:12px; }.library-book-actions { flex-wrap:wrap; justify-content:flex-end; gap:5px; }.library-book-actions a { min-height:32px; padding:0 7px; font-size:9px; }.library-book-spread { grid-template-columns:1fr; }.library-book-left-page { min-height:190px; border-right:0; border-bottom:1px solid #b9a67e; }.library-book-left-page img { max-height:190px; }.library-book-left-page p { margin:8px 0; }.library-book-right-page { min-height:360px; }.library-book-right-page iframe { height:48vh; }.library-book-cover-reveal { top:82px; bottom:38px; width:52%; padding:16px; }.library-volume { height:190px; } }
 @media (prefers-reduced-motion: reduce) { .library-book-cover-reveal { animation-duration:.01ms; animation-delay:0s; transform:rotateY(-166deg); } }
+.house-entry-scene { position:fixed; z-index:5000; inset:0; display:grid; place-items:center; overflow:hidden; color:#f7ebd2; background:radial-gradient(ellipse at 50% 57%,#694d93 0,#28234d 27%,#111328 61%,#080914 100%); isolation:isolate; }
+.house-entry-scene::before { position:absolute; inset:0; content:""; background:radial-gradient(ellipse at 50% 50%,#f5d88b25,transparent 52%); animation:house-light-bloom 1.5s ease-out both; }
+.house-entry-starlight { position:absolute; inset:-20%; opacity:.72; background-image:radial-gradient(2px 2px at 13% 31%,#fff0c8 95%,transparent),radial-gradient(1px 1px at 74% 18%,#c8bbff 95%,transparent),radial-gradient(1.5px 1.5px at 42% 82%,#a9e4ff 95%,transparent),radial-gradient(1px 1px at 87% 74%,#fff0c8 95%,transparent); background-size:210px 170px,270px 220px,330px 270px,240px 190px; animation:house-stars-arrive 1.3s ease-out both; }
+.house-entry-caption { position:absolute; z-index:5; top:8vh; display:flex; flex-direction:column; align-items:center; gap:9px; padding:0 15px; text-align:center; animation:house-title-arrive .8s .2s both; }
+.house-entry-caption span { color:#f1d18a; font-size:9px; font-weight:800; letter-spacing:.22em; }
+.house-entry-caption strong { color:#fff1d2; font:500 clamp(27px,5vw,48px) Georgia,serif; text-shadow:0 0 26px #c39dff77; }
+.house-entry-caption small { color:#d5c7e6; font-size:11px; }
+.house-door-frame { position:relative; z-index:2; width:min(430px,73vw); height:min(510px,61vh); min-height:330px; padding:15px; border:3px solid #e2c47c; border-bottom:0; border-radius:48% 48% 0 0 / 18% 18% 0 0; background:linear-gradient(90deg,#513e72,#be9a54 8%,#453456 14%,#b28e4d 50%,#463658 86%,#b99755 94%,#45365a); box-shadow:0 0 0 7px #d7b9662e,0 0 55px #d8aaff5b,0 0 150px #9670ff37; perspective:1500px; animation:house-frame-arrive .7s ease both; }
+.house-doorway { position:relative; width:100%; height:100%; overflow:hidden; border:2px solid #e9d49c; border-bottom:0; border-radius:48% 48% 0 0 / 18% 18% 0 0; background:radial-gradient(ellipse at 50% 72%,#ffeab5 0,#bd90ff 8%,#495bb3 23%,#211b48 52%,#090916 77%); box-shadow:inset 0 0 70px #e7cbff62; }
+.house-door-inner-glow { position:absolute; inset:10% -20% -30%; border:2px solid #f4d68b; border-radius:50%; box-shadow:0 0 22px #e9ceff,0 0 70px #a482ff; animation:house-portal-turn 8s linear infinite; }
+.house-door::before { position:absolute; inset:9%; content:""; border:1px solid #e3c77b78; border-radius:48% 48% 3px 3px; box-shadow:inset 0 0 22px #c29dff22; }
+.house-door { position:absolute; top:0; bottom:0; width:50%; display:grid; place-items:center; overflow:hidden; border:2px solid #ebd28f; background:linear-gradient(110deg,#38284f,#73508f 45%,#3b2d59); box-shadow:inset 0 0 0 5px #d0ac6228,inset 10px 0 25px #f6ddad17,0 12px 25px #07071199; transform-style:preserve-3d; backface-visibility:visible; }
+.house-door.left { left:0; transform-origin:left center; border-radius:48% 0 0 0 / 18% 0 0 0; animation:house-door-left-open 1.35s .08s cubic-bezier(.65,.04,.28,1) forwards; }
+.house-door.right { right:0; transform-origin:right center; border-radius:0 48% 0 0 / 0 18% 0 0; animation:house-door-right-open 1.35s .08s cubic-bezier(.65,.04,.28,1) forwards; }
+.house-door>span { position:relative; z-index:1; display:grid; width:74px; height:74px; place-items:center; border:1px solid #ebd38e; border-radius:50%; color:#ffe7a3; font-size:30px; text-shadow:0 0 18px #ffdfa0; box-shadow:0 0 20px #d8adff40,inset 0 0 20px #d8adff26; }
+.house-door>i { position:absolute; top:18%; bottom:4%; width:2px; background:#e6c97e; box-shadow:0 0 13px #f5d993; }
+.house-door.left>i { right:8%; }.house-door.right>i { left:8%; }
+.house-entry-skip { position:absolute; z-index:6; bottom:7vh; padding:11px 17px; border:1px solid #e3c879; color:#fff0c8; background:#221b3dcc; border-radius:99px; font-size:11px; backdrop-filter:blur(8px); cursor:pointer; animation:house-title-arrive .6s .45s both; }
+.house-entry-skip span { margin-left:8px; color:#f3d58e; }
+@keyframes house-door-left-open { to { transform:rotateY(-108deg); } }
+@keyframes house-door-right-open { to { transform:rotateY(108deg); } }
+@keyframes house-portal-turn { to { transform:rotate(360deg); } }
+@keyframes house-title-arrive { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:translateY(0); } }
+@keyframes house-frame-arrive { from { opacity:0; transform:scale(.85) translateY(25px); } to { opacity:1; transform:scale(1) translateY(0); } }
+@keyframes house-light-bloom { from { opacity:0; } 45% { opacity:1; } to { opacity:.65; } }
+@keyframes house-stars-arrive { from { opacity:0; transform:scale(1.1); } to { opacity:.72; transform:scale(1); } }
+@media (prefers-reduced-motion: reduce) { .house-door.left,.house-door.right { animation:none; transform:rotateY(-105deg); }.house-entry-starlight,.house-door-inner-glow { animation:none; } }
+.house-room-hub { position:relative; overflow:hidden; margin:0 0 17px; padding:22px; border:1px solid #b899d5; background:radial-gradient(ellipse at 50% 0,#58437a 0,#282348 52%,#19172f 100%); border-radius:9px; box-shadow:0 14px 32px #08071579,inset 0 0 0 3px #f1d78b19; }
+.house-room-hub::before { position:absolute; inset:0; pointer-events:none; content:""; opacity:.46; background:radial-gradient(1.5px 1.5px at 12% 23%,#fff0c8 95%,transparent),radial-gradient(1px 1px at 83% 17%,#a9e4ff 95%,transparent),radial-gradient(1px 1px at 57% 80%,#ecd4ff 95%,transparent); background-size:210px 180px,260px 230px,320px 260px; }
+.house-room-hub-heading { position:relative; z-index:1; margin:0 0 16px; text-align:center; }
+.house-room-hub-heading>span { color:#efd28e; font-size:8px; font-weight:800; letter-spacing:.22em; }
+.house-room-hub-heading h2 { margin:7px 0; color:#fff0d2; font:500 clamp(24px,3.5vw,36px) Georgia,serif; }
+.house-room-hub-heading p { margin:0; color:#d0c3df; font-size:11px; }
+.house-room-grid { position:relative; z-index:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; }
+.house-room-card { position:relative; min-height:142px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; overflow:hidden; padding:13px; border:1px solid #bea876; color:#f9edda; background:radial-gradient(ellipse at 50% 0,#fff2d218,transparent 56%),linear-gradient(145deg,#302849,#191a31); border-radius:7px; box-shadow:inset 0 0 0 2px #e6cc8118,0 7px 14px #09081566; cursor:pointer; transition:transform .28s cubic-bezier(.2,.8,.25,1),box-shadow .28s,border-color .28s; }
+.house-room-card::after { position:absolute; inset:0; content:""; opacity:0; background:radial-gradient(ellipse at 50% 25%,#f1d79236,transparent 63%); transition:opacity .3s; pointer-events:none; }
+.house-room-card:hover,.house-room-card:focus-visible { z-index:2; outline:0; transform:translateY(-6px) perspective(650px) rotateX(2deg); border-color:#f4d98b; box-shadow:0 0 22px #b88bf55a,0 12px 20px #07061088,inset 0 0 0 2px #f2da9228; }
+.house-room-card:hover::after { opacity:1; }
+.room-object { position:relative; z-index:1; display:grid; width:48px; height:48px; place-items:center; border:1px solid #d8bc73; color:#ffe5a2; background:radial-gradient(circle,#8b67b355,#201b3d); border-radius:50%; font-size:23px; text-shadow:0 0 16px #dfbeff; box-shadow:0 0 18px #ad83e44a,inset 0 0 12px #d5b96a25; animation:portal-sigil 4.5s ease-in-out infinite alternate; }
+.house-room-card strong { position:relative; z-index:1; color:#fff0d0; font:500 15px Georgia,serif; text-align:center; }
+.house-room-card small { position:relative; z-index:1; color:#c7b9d6; font-size:9px; text-align:center; }
+.room-investigation .room-object { color:#c6dcff; }.room-character .room-object { color:#fff0ca;background:radial-gradient(circle,#b2cbef77,#514a78 48%,#29233b); }.room-economy .room-object { color:#ffe5a2;background:radial-gradient(circle,#ffffff75,#6e719b 46%,#29233b);box-shadow:0 0 21px #b9ceff55; }.room-quests .room-object { color:#ffd7a4; }.room-npcs .room-object { color:#ffd5df; }.room-journal .room-object { color:#f2cdff; }.room-planning .room-object { color:#ccf2ff; }
+.campaign-book-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); align-items:end; gap:12px; margin:14px 0 6px; padding:15px 10px 0; border-bottom:10px solid #5a3d39; background:linear-gradient(180deg,#30274a,#241c38 80%,#734a39 80%,#49302f 100%); }
+.campaign-book-place { position:relative; min-width:0; padding:0 4px 0; }
+.campaign-book-select { display:flex; width:100%; min-height:230px; flex-direction:column; align-items:center; justify-content:flex-end; gap:9px; padding:0 5px 11px; border:0; color:#eee4f4; background:transparent; cursor:pointer; }
+.campaign-book-object { position:relative; width:clamp(85px,12vw,124px); height:180px; display:flex; flex-direction:column; align-items:center; justify-content:space-around; overflow:hidden; padding:13px 9px; border:2px solid #ddc27a; border-radius:5px 9px 5px 3px; color:#f8e6ba; background:linear-gradient(90deg,#181528 0 6px,#80603c 7px,#fff3d222 13px,transparent 20px),linear-gradient(145deg,#694b87,#35264e 58%,#1f1a34); box-shadow:inset 5px 0 8px #fff1d022,inset -7px 0 12px #05040c8a,7px 7px 13px #05050b99; transform-origin:bottom center; transition:transform .3s,filter .3s,box-shadow .3s; }
+.campaign-book-object::before { position:absolute; inset:8px; content:""; border:1px solid #e7ce8788; border-radius:4px; }
+.campaign-book-select:hover .campaign-book-object,.campaign-book-select:focus-visible .campaign-book-object { outline:0; transform:translateY(-10px) rotateY(-9deg) rotateZ(-1deg); filter:brightness(1.18); box-shadow:0 0 24px #bd99f677,0 15px 18px #06050a; }
+.campaign-book-object>i { position:absolute; top:12px; bottom:12px; left:11px; width:3px; border-left:1px solid #f0da9c; border-right:1px solid #f4dfab77; }
+.campaign-book-object>b { color:#ffe9a5; font-size:22px; text-shadow:0 0 14px #f7d57b; }
+.campaign-book-object>strong { max-height:90px; overflow:hidden; color:#fff0d0; font:600 15px/1.35 Georgia,serif; text-align:center; text-shadow:0 2px 5px #120d19; }
+.campaign-book-object>small { color:#edcf85; font-size:7px; letter-spacing:.09em; }
+.campaign-book-select .record-info { width:100%; align-items:center; text-align:center; }
+.campaign-book-select .record-info strong { color:#fff0d0; font:500 14px Georgia,serif; }
+.campaign-book-select .record-info span { color:#cdbfdd; font-size:9px; }
+.campaign-book-place>.danger-button { width:100%; margin-bottom:9px; }
+@media (max-width:700px) { .house-door-frame { width:80vw; height:52vh; min-height:300px; }.house-entry-caption { top:9vh; }.house-entry-caption small { max-width:300px; line-height:1.5; }.house-room-hub { padding:15px 10px; }.house-room-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }.house-room-card { min-height:126px; }.campaign-book-list { grid-template-columns:repeat(2,minmax(0,1fr)); }.campaign-book-select { min-height:210px; } }
 .auth-journey { max-width:1460px; }
 .app-shell { animation:auth-scroll-arrive .6s ease both; }
 .library-book-actions button:disabled { opacity:.4; cursor:not-allowed; }
