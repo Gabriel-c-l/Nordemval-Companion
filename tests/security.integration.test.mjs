@@ -1,0 +1,470 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { io as createSocketClient } from "socket.io-client";
+import test from "node:test";
+
+const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
+
+async function findAvailablePort() {
+  const probe = createServer();
+  await new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", resolve);
+  });
+  const address = probe.address();
+  assert.ok(address && typeof address === "object");
+  const port = address.port;
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function waitForServer(baseUrl, child, getLogs) {
+  const deadline = Date.now() + 15_000;
+  let lastError = "server did not become ready";
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error("Server exited before becoming ready.\n" + getLogs());
+    }
+    try {
+      const response = await fetch(baseUrl + "/api/health");
+      if (response.ok) return;
+      lastError = "health endpoint returned " + response.status;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await delay(150);
+  }
+  throw new Error("Timed out waiting for the test server (" + lastError + ").\n" + getLogs());
+}
+
+function makeApi(baseUrl) {
+  async function request(path, options = {}) {
+    const headers = {};
+    if (options.cookie) headers.Cookie = options.cookie;
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(baseUrl + path, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    return { response, data, text };
+  }
+
+  async function register(name, role, characterName = "") {
+    const result = await request("/api/auth/register", {
+      method: "POST",
+      body: { name, characterName, password: "correct-horse-123", role },
+    });
+    assert.equal(result.response.status, 201, "account registration should succeed: " + result.text);
+    const setCookie = result.response.headers.get("set-cookie");
+    assert.ok(setCookie, "registration should set an authentication cookie");
+    return {
+      account: result.data.account,
+      cookie: setCookie.split(";")[0],
+    };
+  }
+
+  return { request, register };
+}
+
+function seedCampaign(database, campaignId, name, ownerId, memberIds, createdAt) {
+  database.prepare(
+    "INSERT INTO campaigns (id, name, owner_user_id, folder_name, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(campaignId, name, ownerId, "test-" + campaignId, null, createdAt);
+
+  const addMember = database.prepare(
+    "INSERT INTO campaign_members (campaign_id, user_id, joined_at) VALUES (?, ?, ?)",
+  );
+  for (const userId of memberIds) addMember.run(campaignId, userId, createdAt);
+}
+
+function connectSocket(baseUrl, cookie) {
+  return new Promise((resolve, reject) => {
+    const socket = createSocketClient(baseUrl, {
+      autoConnect: false,
+      reconnection: false,
+      transports: ["websocket"],
+      extraHeaders: { Cookie: cookie },
+    });
+    const timeout = setTimeout(() => {
+      socket.close();
+      reject(new Error("Timed out connecting the authenticated Socket.IO client."));
+    }, 5_000);
+    socket.once("connect", () => {
+      clearTimeout(timeout);
+      resolve(socket);
+    });
+    socket.once("connect_error", (error) => {
+      clearTimeout(timeout);
+      socket.close();
+      reject(error);
+    });
+    socket.connect();
+  });
+}
+
+test("security integration: campaign isolation, private data, files and sessions", async (t) => {
+  const temporaryRoot = mkdtempSync(join(tmpdir(), "nordemval-security-"));
+  const dataDirectory = join(temporaryRoot, "data");
+  const port = await findAvailablePort();
+  const baseUrl = "http://127.0.0.1:" + port;
+  let serverProcess;
+  let serverOutput = "";
+  let serverError = "";
+
+  t.after(async () => {
+    if (serverProcess && serverProcess.exitCode === null) {
+      const exited = once(serverProcess, "exit");
+      serverProcess.kill("SIGTERM");
+      await exited;
+    }
+    rmSync(temporaryRoot, { recursive: true, force: true });
+  });
+
+  serverProcess = spawn(
+    process.execPath,
+    ["--import", "tsx", "apps/server/src/index.ts"],
+    {
+      cwd: repositoryRoot,
+      env: {
+        ...process.env,
+        NODE_ENV: "test",
+        HOST: "127.0.0.1",
+        PORT: String(port),
+        NORDEMVAL_DATA_DIR: dataDirectory,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  serverProcess.stdout.setEncoding("utf8");
+  serverProcess.stderr.setEncoding("utf8");
+  serverProcess.stdout.on("data", (chunk) => { serverOutput += chunk; });
+  serverProcess.stderr.on("data", (chunk) => { serverError += chunk; });
+  const getLogs = () => serverOutput + "\n" + serverError;
+
+  await waitForServer(baseUrl, serverProcess, getLogs);
+  const api = makeApi(baseUrl);
+
+  const master = await api.register("Mestre", "master");
+  const playerOne = await api.register("Jogador Um", "player", "Aventureiro Um");
+  const playerTwo = await api.register("Jogador Dois", "player", "Aventureiro Dois");
+
+  const campaignA = "campaign-security-a";
+  const campaignB = "campaign-security-b";
+  const now = new Date().toISOString();
+  const privateJournalId = "journal-player-one-private";
+  const masterJournalId = "journal-player-one-master";
+  const otherPlayerJournalId = "journal-player-two-private";
+  const privateFileId = "library-private-file";
+  const selectedFileId = "library-selected-file";
+  const sharedFileId = "library-shared-file";
+
+  const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+  try {
+    seedCampaign(database, campaignA, "Campanha A", master.account.id, [
+      master.account.id, playerOne.account.id, playerTwo.account.id,
+    ], now);
+    seedCampaign(database, campaignB, "Campanha B", master.account.id, [
+      master.account.id, playerTwo.account.id,
+    ], now);
+
+    const insertJournal = database.prepare(
+      "INSERT INTO campaign_journal_entries (id, campaign_id, player_user_id, title, content, entry_date, visibility, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    insertJournal.run(privateJournalId, campaignA, playerOne.account.id, "Nota privada", "Segredo do Jogador Um", "2026-12-01", "private", now, now);
+    insertJournal.run(masterJournalId, campaignA, playerOne.account.id, "Nota para o mestre", "Pista reservada ao mestre", "2026-12-02", "master", now, now);
+    insertJournal.run(otherPlayerJournalId, campaignA, playerTwo.account.id, "Diário do Jogador Dois", "Outro segredo", "2026-12-03", "private", now, now);
+
+    const insertNote = database.prepare(
+      "INSERT INTO campaign_notes (campaign_id, author_user_id, content, updated_at) VALUES (?, ?, ?, ?)",
+    );
+    insertNote.run(campaignA, playerOne.account.id, "Anotação privada um", now);
+    insertNote.run(campaignA, playerTwo.account.id, "Anotação privada dois", now);
+
+    database.prepare(
+      "INSERT INTO campaign_story_arcs (id, campaign_id, title, description, status, private_notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run("story-arc-private", campaignA, "Arco secreto", "", "idea", "Plano oculto do mestre", now, now);
+
+    const insertLibraryFile = database.prepare(
+      "INSERT INTO campaign_library_files (id, campaign_id, folder_id, original_name, stored_name, mime_type, size_bytes, description, access_level, uploaded_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    const libraryDirectory = join(dataDirectory, "campaigns", campaignA, "assets", "library");
+    mkdirSync(libraryDirectory, { recursive: true });
+    const fileFixtures = [
+      { id: privateFileId, name: "privado.txt", stored: "private.txt", level: "private", content: "Conteúdo privado" },
+      { id: selectedFileId, name: "selecionado.txt", stored: "selected.txt", level: "selected", content: "Conteúdo para jogador dois" },
+      { id: sharedFileId, name: "compartilhado.txt", stored: "shared.txt", level: "all", content: "Conteúdo para todos" },
+    ];
+    for (const file of fileFixtures) {
+      const bytes = Buffer.from(file.content, "utf8");
+      writeFileSync(join(libraryDirectory, file.stored), bytes);
+      insertLibraryFile.run(
+        file.id, campaignA, file.name, file.stored, "text/plain", bytes.length,
+        "", file.level, master.account.id, now, now,
+      );
+    }
+    database.prepare(
+      "INSERT INTO campaign_library_file_access (file_id, player_user_id) VALUES (?, ?)",
+    ).run(selectedFileId, playerTwo.account.id);
+  } finally {
+    database.close();
+  }
+
+  await t.test("adds defensive response headers and avoids caching setup state", async () => {
+    const health = await api.request("/api/health");
+    assert.equal(health.response.status, 200);
+    assert.equal(health.response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(health.response.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(health.response.headers.get("cross-origin-resource-policy"), "same-origin");
+    assert.equal(health.response.headers.get("x-powered-by"), null);
+
+    const setup = await api.request("/api/setup");
+    assert.equal(setup.response.status, 200);
+    assert.match(setup.response.headers.get("cache-control") ?? "", /no-store/i);
+  });
+
+  await t.test("isolates campaign endpoints by membership", async () => {
+    const ownCampaign = await api.request("/api/campaigns/" + campaignA + "/economy", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(ownCampaign.response.status, 200);
+
+    const otherEconomy = await api.request("/api/campaigns/" + campaignB + "/economy", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(otherEconomy.response.status, 403);
+
+    for (const path of [
+      "/api/campaigns/" + campaignB + "/journal",
+      "/api/campaigns/" + campaignB + "/library",
+      "/api/campaigns/" + campaignB + "/investigation",
+    ]) {
+      const denied = await api.request(path, { cookie: playerOne.cookie });
+      assert.equal(denied.response.status, 404, path + " should not reveal a campaign to a non-member");
+    }
+
+    const playerOneCampaigns = await api.request("/api/campaigns", { cookie: playerOne.cookie });
+    assert.deepEqual(playerOneCampaigns.data.campaigns.map((item) => item.id), [campaignA]);
+
+    const playerTwoCampaigns = await api.request("/api/campaigns", { cookie: playerTwo.cookie });
+    assert.deepEqual(new Set(playerTwoCampaigns.data.campaigns.map((item) => item.id)), new Set([campaignA, campaignB]));
+  });
+
+  await t.test("keeps journal entries private and enforces entry ownership", async () => {
+    const masterJournal = await api.request("/api/campaigns/" + campaignA + "/journal", {
+      cookie: master.cookie,
+    });
+    assert.equal(masterJournal.response.status, 200);
+    assert.deepEqual(masterJournal.data.entries.map((entry) => entry.id), [masterJournalId]);
+
+    const firstJournal = await api.request("/api/campaigns/" + campaignA + "/journal", {
+      cookie: playerOne.cookie,
+    });
+    assert.deepEqual(new Set(firstJournal.data.entries.map((entry) => entry.id)), new Set([privateJournalId, masterJournalId]));
+
+    const secondJournal = await api.request("/api/campaigns/" + campaignA + "/journal", {
+      cookie: playerTwo.cookie,
+    });
+    assert.deepEqual(secondJournal.data.entries.map((entry) => entry.id), [otherPlayerJournalId]);
+
+    const editAnotherPlayersEntry = await api.request(
+      "/api/campaigns/" + campaignA + "/journal/" + otherPlayerJournalId,
+      {
+        method: "PUT",
+        cookie: playerOne.cookie,
+        body: {
+          title: "Tentativa de alteração",
+          content: "Não deveria funcionar",
+          entryDate: "2026-12-04",
+          visibility: "master",
+        },
+      },
+    );
+    assert.equal(editAnotherPlayersEntry.response.status, 404);
+
+    const deleteAnotherPlayersEntry = await api.request(
+      "/api/campaigns/" + campaignA + "/journal/" + otherPlayerJournalId,
+      { method: "DELETE", cookie: playerOne.cookie },
+    );
+    assert.equal(deleteAnotherPlayersEntry.response.status, 404);
+
+    const masterCannotCreatePlayerJournal = await api.request(
+      "/api/campaigns/" + campaignA + "/journal",
+      {
+        method: "POST",
+        cookie: master.cookie,
+        body: {
+          title: "Entrada indevida",
+          content: "Não deveria funcionar",
+          entryDate: "2026-12-04",
+          visibility: "private",
+        },
+      },
+    );
+    assert.equal(masterCannotCreatePlayerJournal.response.status, 403);
+  });
+
+  await t.test("keeps campaign notes private and story planning master-only", async () => {
+    const masterNotes = await api.request("/api/campaigns/" + campaignA + "/notes", {
+      cookie: master.cookie,
+    });
+    assert.equal(masterNotes.response.status, 200);
+    assert.deepEqual(new Set(masterNotes.data.notes.map((note) => note.authorId)), new Set([
+      playerOne.account.id, playerTwo.account.id,
+    ]));
+
+    const firstNotes = await api.request("/api/campaigns/" + campaignA + "/notes", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(firstNotes.response.status, 200);
+    assert.deepEqual(firstNotes.data.notes.map((note) => note.authorId), [playerOne.account.id]);
+
+    const secondNotes = await api.request("/api/campaigns/" + campaignA + "/notes", {
+      cookie: playerTwo.cookie,
+    });
+    assert.deepEqual(secondNotes.data.notes.map((note) => note.authorId), [playerTwo.account.id]);
+
+    const playerCannotSaveMasterNotes = await api.request(
+      "/api/campaigns/" + campaignA + "/notes/save",
+      { method: "POST", cookie: playerOne.cookie, body: {} },
+    );
+    assert.equal(playerCannotSaveMasterNotes.response.status, 403);
+
+    const playerCannotChangeAutosave = await api.request(
+      "/api/campaigns/" + campaignA + "/notes/autosave",
+      { method: "PUT", cookie: playerOne.cookie, body: { intervalMinutes: 5 } },
+    );
+    assert.equal(playerCannotChangeAutosave.response.status, 403);
+
+    const masterPlanning = await api.request("/api/campaigns/" + campaignA + "/planning", {
+      cookie: master.cookie,
+    });
+    assert.equal(masterPlanning.response.status, 200);
+    assert.equal(masterPlanning.data.arcs[0].privateNotes, "Plano oculto do mestre");
+
+    const playerPlanning = await api.request("/api/campaigns/" + campaignA + "/planning", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(playerPlanning.response.status, 404);
+  });
+
+  await t.test("enforces library visibility on both listing and direct download", async () => {
+    const masterLibrary = await api.request("/api/campaigns/" + campaignA + "/library", {
+      cookie: master.cookie,
+    });
+    assert.deepEqual(new Set(masterLibrary.data.files.map((file) => file.id)), new Set([
+      privateFileId, selectedFileId, sharedFileId,
+    ]));
+
+    const firstLibrary = await api.request("/api/campaigns/" + campaignA + "/library", {
+      cookie: playerOne.cookie,
+    });
+    assert.deepEqual(firstLibrary.data.files.map((file) => file.id), [sharedFileId]);
+
+    const secondLibrary = await api.request("/api/campaigns/" + campaignA + "/library", {
+      cookie: playerTwo.cookie,
+    });
+    assert.deepEqual(new Set(secondLibrary.data.files.map((file) => file.id)), new Set([
+      selectedFileId, sharedFileId,
+    ]));
+
+    const download = async (fileId, cookie) => fetch(
+      baseUrl + "/api/campaigns/" + campaignA + "/library/" + fileId + "/download",
+      { headers: { Cookie: cookie } },
+    );
+
+    const privateDenied = await download(privateFileId, playerOne.cookie);
+    assert.equal(privateDenied.status, 404);
+
+    const selectedDenied = await download(selectedFileId, playerOne.cookie);
+    assert.equal(selectedDenied.status, 404);
+
+    const selectedAllowed = await download(selectedFileId, playerTwo.cookie);
+    assert.equal(selectedAllowed.status, 200);
+    assert.equal(await selectedAllowed.text(), "Conteúdo para jogador dois");
+
+    const sharedAllowed = await download(sharedFileId, playerOne.cookie);
+    assert.equal(sharedAllowed.status, 200);
+    assert.equal(await sharedAllowed.text(), "Conteúdo para todos");
+
+    const masterPrivateAllowed = await download(privateFileId, master.cookie);
+    assert.equal(masterPrivateAllowed.status, 200);
+    assert.equal(await masterPrivateAllowed.text(), "Conteúdo privado");
+  });
+
+  await t.test("logout revokes only the selected HTTP and Socket.IO session", async () => {
+    const secondLogin = await api.request("/api/auth/login", {
+      method: "POST",
+      body: { name: "Jogador Um", password: "correct-horse-123" },
+    });
+    assert.equal(secondLogin.response.status, 200);
+    const secondCookie = secondLogin.response.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(secondCookie);
+
+    const firstSocket = await connectSocket(baseUrl, playerOne.cookie);
+    const secondSocket = await connectSocket(baseUrl, secondCookie);
+
+    try {
+      const firstDisconnected = new Promise((resolve) => {
+        firstSocket.once("disconnect", resolve);
+      });
+      const logout = await api.request("/api/auth/logout", {
+        method: "POST",
+        cookie: playerOne.cookie,
+        body: {},
+      });
+      assert.equal(logout.response.status, 200);
+
+      await Promise.race([
+        firstDisconnected,
+        delay(3_000).then(() => { throw new Error("The revoked session's socket did not disconnect."); }),
+      ]);
+      assert.equal(secondSocket.connected, true, "the other active session should remain connected");
+
+      const revokedSession = await api.request("/api/auth/me", { cookie: playerOne.cookie });
+      assert.equal(revokedSession.response.status, 401);
+
+      const remainingSession = await api.request("/api/auth/me", { cookie: secondCookie });
+      assert.equal(remainingSession.response.status, 200);
+    } finally {
+      firstSocket.close();
+      secondSocket.close();
+    }
+  });
+
+  await t.test("throttles repeated failed logins", async () => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const denied = await api.request("/api/auth/login", {
+        method: "POST",
+        body: { name: "Jogador Dois", password: "wrong-password" },
+      });
+      assert.equal(denied.response.status, 401, "failed attempt " + (attempt + 1) + " should be rejected normally");
+    }
+
+    const throttled = await api.request("/api/auth/login", {
+      method: "POST",
+      body: { name: "Jogador Dois", password: "wrong-password" },
+    });
+    assert.equal(throttled.response.status, 429);
+    assert.ok(Number(throttled.response.headers.get("retry-after")) > 0);
+  });
+});
