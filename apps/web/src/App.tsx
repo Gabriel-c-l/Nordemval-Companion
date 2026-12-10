@@ -869,7 +869,7 @@ export default function App() {
       <main className="dev-shell auth-shell auth-journey">
         <header className="topbar">
           <div>
-            <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
+            <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
             <h1>Nordemval Companion</h1>
           </div>
           <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Ativar sons"}</button>
@@ -877,11 +877,11 @@ export default function App() {
         </header>
 
         <section className="auth-hero">
-          <p className="eyebrow">SEU CADERNO DE CAMPANHA</p>
-          <h2>Histórias grandiosas começam com uma boa preparação.</h2>
-          <p>Reúna personagens, lugares, pistas e ideias. A aventura continua nas mãos de quem conta.</p>
+          <p className="eyebrow">UM GRIMÓRIO PARA CADA CRÔNICA</p>
+          <h2>Toda grande lenda começa com um segredo.</h2>
+          <p>Guarde os segredos do mundo, reúna sua companhia e acompanhe cada decisão que transforma a história.</p>
           <div className="auth-emblem" aria-hidden="true"><svg viewBox="0 0 120 96" className="magical-book"><path className="book-glow" d="M60 12 65 31 83 24 74 42 94 47 75 54 83 73 64 64 58 84 53 63 32 70 43 52 24 44 45 39 38 19 55 30Z"/><path className="book-pages" d="M13 36Q36 29 59 43V84Q36 70 13 77Z"/><path className="book-pages" d="M107 36Q84 29 61 43V84Q84 70 107 77Z"/><path className="book-cover" d="M9 31Q35 25 60 40V89Q35 73 9 80Z"/><path className="book-cover" d="M111 31Q85 25 60 40V89Q85 73 111 80Z"/><path className="book-rune" d="M27 44Q40 41 51 49M27 53Q40 50 51 58M93 44Q80 41 69 49M93 53Q80 50 69 58M60 43V84"/><circle className="book-spark" cx="16" cy="17" r="2"/><circle className="book-spark" cx="101" cy="19" r="2.5"/><circle className="book-spark" cx="105" cy="92" r="1.8"/></svg></div>
-          <span>ABRA O LIVRO · ACENDA A IMAGINAÇÃO · PREPARE-SE</span>
+          <span>ABRA O GRIMÓRIO · DESPERTE O MUNDO · CONDUZA A LENDA</span>
         </section>
         <section className="auth-panel">
           <div className="panel-heading">
@@ -982,14 +982,14 @@ export default function App() {
 
       <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}>
       <section className="campaign-arrival">
-        <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>A próxima grande história começa na sua mesa.</h2><p>Reúna as peças do mundo, prepare os caminhos e deixe a aventura nascer das escolhas de vocês.</p><small>O MESTRE IMAGINA · A COMPANHIA DÁ VIDA</small></div>
+        <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>O destino de Nordemval ainda está sendo escrito.</h2><p>Prepare os caminhos, reúna sua companhia e descubra o que aguarda além do próximo horizonte.</p><small>O MESTRE TEC E OS FIOS · A COMPANHIA ESCREVE A LENDA</small></div>
         <div className="campaign-portal" aria-hidden="true"><i /><i /><i /><span>✦</span><b>✧</b><em>◈</em></div>
       </section>
       <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">YOUR CAMPAIGNS</p>
+              <p className="eyebrow">CRÔNICAS DO REINO</p>
               <h2>{isMaster ? "Campanhas administradas" : "Minhas campanhas"}</h2>
             </div>
             <span className="count-badge">{campaigns.length}</span>
@@ -1037,7 +1037,7 @@ export default function App() {
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">LOCAL NETWORK / PLAYERS</p>
+                <p className="eyebrow">SALA DA COMPANHIA</p>
                 <h2>Jogadores online</h2>
               </div>
               <span className="count-badge">{onlinePlayers.length}</span>
@@ -1093,7 +1093,7 @@ export default function App() {
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">CAMPAIGN INVITATIONS</p>
+                <p className="eyebrow">CONVITES SELADOS</p>
                 <h2>Convites recebidos</h2>
               </div>
               <span className="count-badge">{invitations.length}</span>
@@ -1128,7 +1128,7 @@ export default function App() {
       <section className="panel activity-panel" data-screen="home">
         <div className="panel-heading">
           <div>
-            <p className="eyebrow">PRESENCE</p>
+            <p className="eyebrow">PRESENÇA NO REINO</p>
             <h2>Usuários conectados a este servidor</h2>
           </div>
           <span className="count-badge">{participants.length}</span>
