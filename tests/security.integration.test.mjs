@@ -824,6 +824,13 @@ test("security integration: campaign isolation, private data, files and sessions
     const backupId = backupResponse.data.backup.id;
     assert.match(backupResponse.data.backup.type, /manual/);
 
+    const playerCannotRestore = await api.request("/api/backups/" + backupId + "/restore", {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: {},
+    });
+    assert.equal(playerCannotRestore.response.status, 403);
+
     writeFileSync(sharedFilePath, "conteúdo alterado após o backup", "utf8");
     const mutateDatabase = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
     try {
