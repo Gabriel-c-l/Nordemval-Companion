@@ -33,6 +33,15 @@ type InvestigationData = {
 };
 type CardDraft = { title: string; content: string; kind: CardKind; imageAssetId: string | null };
 type JournalEntry = { id: string; title: string; content: string; visibility: "private" | "master" };
+type BoardSource = { key: string; group: string; label: string; title: string; content: string; kind: CardKind; imageAssetId: string | null };
+type InventorySource = { id: string; name: string; description: string; category: string; quantity: number; imageAssetId: string | null };
+type EconomySources = { inventory?: InventorySource[]; players?: Array<{ playerId: string; playerName: string; inventory: InventorySource[] }>; shopItems?: Array<InventorySource & { priceCp: number; enabled: boolean }> };
+type QuestSources = { quests: Array<{ id: string; title: string; description: string; imageAssetId: string | null; npcName: string | null; status: string; objectives: Array<{ id: string; title: string; description: string; status: string; imageAssetId: string | null }> }> };
+type NpcSources = { npcs: Array<{ id: string; name: string; description: string; imageAssetId: string | null }> };
+type LibrarySources = { files: Array<{ id: string; name: string; folderName: string; mimeType: string; description: string; accessLevel: string }> };
+type CharacterRecord = { playerId?: string; playerName?: string; character: null | { name: string; species: string; className: string; subclass: string; background: string; level: number; experience: number; portraitImageId: string | null; entries: Array<{ name: string; category: string; source: string; notes: string }> } };
+type CharacterSources = { characters?: CharacterRecord[]; character?: CharacterRecord["character"] };
+type CampaignNoteSources = { notes: Array<{ authorId: string; authorName: string; content: string }> };
 type ApiError = { error?: string };
 
 const cardKinds: Array<{ value: CardKind; label: string }> = [
@@ -75,8 +84,9 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<CardDraft>({ title: "", content: "", kind: "clue", imageAssetId: null });
   const [newImageId, setNewImageId] = useState<string | null>(null);
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
-  const [selectedJournalId, setSelectedJournalId] = useState("");
+  const [boardSources, setBoardSources] = useState<BoardSource[]>([]);
+  const [selectedSourceKey, setSelectedSourceKey] = useState("");
+  const [sourcesLoading, setSourcesLoading] = useState(true);
   const [sourceCardId, setSourceCardId] = useState("");
   const [targetCardId, setTargetCardId] = useState("");
   const [connectionLabel, setConnectionLabel] = useState("");
@@ -124,6 +134,95 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     setData(result);
   }
 
+  async function refreshSources(): Promise<void> {
+    setSourcesLoading(true);
+    const base = "/api/campaigns/" + encodeURIComponent(campaignId);
+    const [economyResult, questResult, npcResult, journalResult, libraryResult, characterResult, notesResult] = await Promise.allSettled([
+      request<EconomySources>(base + "/economy"),
+      request<QuestSources>(base + "/quests"),
+      request<NpcSources>(base + "/npcs"),
+      request<{ entries: JournalEntry[] }>(base + "/journal"),
+      request<LibrarySources>(base + "/library"),
+      request<CharacterSources>(base + "/characters"),
+      request<CampaignNoteSources>(base + "/notes"),
+    ]);
+    const sources: BoardSource[] = [];
+    if (economyResult.status === "fulfilled") {
+      const economy = economyResult.value;
+      const inventories = economy.players
+        ? economy.players.flatMap((player) => player.inventory.map((item) => ({ item, owner: player.playerName, ownerId: player.playerId })))
+        : (economy.inventory ?? []).map((item) => ({ item, owner: "Seu inventário", ownerId: "me" }));
+      for (const { item, owner, ownerId } of inventories) sources.push({
+        key: "inventory:" + ownerId + ":" + item.id, group: "Inventário", label: item.name + " · " + owner,
+        title: item.name, content: [item.description, "Quantidade: " + item.quantity, "Categoria: " + item.category, "Origem: " + owner].filter(Boolean).join("\n"),
+        kind: "clue", imageAssetId: item.imageAssetId,
+      });
+      for (const item of economy.shopItems ?? []) if (item.enabled) sources.push({
+        key: "shop:" + item.id, group: "Catálogo da loja", label: item.name,
+        title: item.name, content: [item.description, "Categoria: " + item.category, "Preço: " + item.priceCp + " PC", "Origem: catálogo da loja"].filter(Boolean).join("\n"),
+        kind: "note", imageAssetId: item.imageAssetId,
+      });
+    }
+    if (questResult.status === "fulfilled") for (const quest of questResult.value.quests) {
+      sources.push({
+        key: "quest:" + quest.id, group: "Missões", label: quest.title,
+        title: quest.title, content: [quest.description, quest.npcName ? "Personagem relacionado: " + quest.npcName : "", "Situação: " + quest.status, ...quest.objectives.map((objective) => "Objetivo · " + objective.title + (objective.description ? ": " + objective.description : ""))].filter(Boolean).join("\n"),
+        kind: "event", imageAssetId: quest.imageAssetId,
+      });
+      for (const objective of quest.objectives) sources.push({
+        key: "objective:" + objective.id, group: "Objetivos", label: objective.title + " · " + quest.title,
+        title: objective.title, content: [objective.description, "Missão: " + quest.title, "Andamento: " + objective.status].filter(Boolean).join("\n"),
+        kind: "clue", imageAssetId: objective.imageAssetId,
+      });
+    }
+    if (npcResult.status === "fulfilled") for (const npc of npcResult.value.npcs) sources.push({
+      key: "npc:" + npc.id, group: "Personagens conhecidos", label: npc.name,
+      title: npc.name, content: [npc.description, "Origem: personagens conhecidos"].filter(Boolean).join("\n"),
+      kind: "person", imageAssetId: npc.imageAssetId,
+    });
+    if (journalResult.status === "fulfilled") {
+      for (const entry of journalResult.value.entries) sources.push({
+        key: "journal:" + entry.id, group: "Anotações do diário", label: entry.title,
+        title: entry.title, content: entry.content, kind: "note", imageAssetId: null,
+      });
+    }
+    if (libraryResult.status === "fulfilled") for (const file of libraryResult.value.files) {
+      // The investigation board is shared with the whole campaign; only add files already shared with everyone.
+      if (file.accessLevel !== "all") continue;
+      const filePath = "/api/campaigns/" + encodeURIComponent(campaignId) + "/library/" + encodeURIComponent(file.id) + "/download";
+      sources.push({
+        key: "library:" + file.id, group: "Biblioteca da campanha", label: file.name + " · " + file.folderName,
+        title: file.name, content: [file.description, "Pasta: " + file.folderName, file.mimeType.startsWith("image/") ? "Imagem da biblioteca: " + filePath + "?inline=1" : "Arquivo da biblioteca: " + filePath].filter(Boolean).join("\n"),
+        kind: "note", imageAssetId: null,
+      });
+    }
+    if (characterResult.status === "fulfilled") {
+      const characters = characterResult.value.characters ?? (characterResult.value.character ? [{ character: characterResult.value.character }] : []);
+      for (const record of characters) {
+        const character = record.character;
+        if (!character) continue;
+        const owner = record.playerName ? " · " + record.playerName : "";
+        const characterTitle = character.name || "Personagem";
+        sources.push({
+          key: "character:" + (record.playerId ?? "me"), group: "Fichas de personagem", label: characterTitle + owner,
+          title: characterTitle, content: ["Jogador: " + (record.playerName ?? "Você"), "Espécie: " + character.species, "Classe: " + character.className + (character.subclass ? " / " + character.subclass : ""), "Antecedente: " + character.background, "Nível: " + character.level, "Experiência: " + character.experience + " XP", ...character.entries.map((entry) => "Poder · " + entry.name + (entry.notes ? ": " + entry.notes : ""))].filter(Boolean).join("\n"),
+          kind: "person", imageAssetId: character.portraitImageId,
+        });
+        for (const entry of character.entries) sources.push({
+          key: "character-entry:" + (record.playerId ?? "me") + ":" + entry.name, group: "Poderes das fichas", label: entry.name + owner,
+          title: entry.name, content: ["Personagem: " + characterTitle, "Categoria: " + entry.category, entry.source ? "Origem: " + entry.source : "", entry.notes].filter(Boolean).join("\n"),
+          kind: "clue", imageAssetId: null,
+        });
+      }
+    }
+    if (notesResult.status === "fulfilled") for (const note of notesResult.value.notes) sources.push({
+      key: "campaign-note:" + note.authorId, group: "Anotações da campanha", label: note.authorName,
+      title: "Anotações · " + note.authorName, content: note.content, kind: "note", imageAssetId: null,
+    });
+    setBoardSources(sources);
+    setSourcesLoading(false);
+  }
+
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -137,15 +236,18 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
         if (active) setMessage(error instanceof Error ? error.message : "Não foi possível carregar o mural.");
       })
       .finally(() => { if (active) setLoading(false); });
-    request<{ entries: JournalEntry[] }>("/api/campaigns/" + encodeURIComponent(campaignId) + "/journal")
-      .then((result) => { if (active) setJournalEntries(result.entries); })
-      .catch(() => undefined);
+    void refreshSources().catch(() => { if (active) setSourcesLoading(false); });
 
     const socket = io({ autoConnect: false });
     socket.on("campaign:investigation:update", (payload: { campaignId: string }) => {
       if (payload?.campaignId !== campaignId) return;
       void load().catch(() => undefined);
     });
+    for (const eventName of ["campaign:economy:update", "campaign:quests:update", "campaign:npcs:update", "campaign:journal:update", "campaign:library:update", "campaign:character:update", "campaign:note:update"]) {
+      socket.on(eventName, (payload: { campaignId: string }) => {
+        if (payload?.campaignId === campaignId) void refreshSources().catch(() => undefined);
+      });
+    }
     socket.connect();
     return () => {
       active = false;
@@ -365,17 +467,32 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     }, "Cartão atualizado.");
   }
 
-  async function importJournalEntry(): Promise<void> {
-    const entry = journalEntries.find((item) => item.id === selectedJournalId);
-    if (!entry) return;
-    if (!window.confirm("Adicionar \"" + entry.title + "\" ao mural compartilhado? Os participantes da campanha poderão ler essa anotação.")) return;
+  async function importBoardSource(): Promise<void> {
+    const source = boardSources.find((item) => item.key === selectedSourceKey);
+    if (!source) return;
+    if (!window.confirm("Adicionar \"" + source.title + "\" ao mural compartilhado? Todos os participantes da campanha poderão ver o conteúdo copiado.")) return;
     await perform(async () => {
       await request("/api/campaigns/" + campaignId + "/investigation/cards", {
         method: "POST",
-        body: JSON.stringify({ title: entry.title, content: entry.content, kind: "note", imageAssetId: null }),
+        body: JSON.stringify({ title: source.title.slice(0, 120), content: source.content.slice(0, 10000), kind: source.kind, imageAssetId: source.imageAssetId }),
       });
-      setSelectedJournalId("");
-    }, "Anotação adicionada ao mural compartilhado.");
+      setSelectedSourceKey("");
+    }, "Conteúdo adicionado ao mural.");
+  }
+
+  function renderCardContent(content: string) {
+    const campaignLibraryPrefix = "/api/campaigns/" + encodeURIComponent(campaignId) + "/library/";
+    return content.split("\n").map((line, index) => {
+      const fileMarker = "Arquivo da biblioteca: ";
+      const imageMarker = "Imagem da biblioteca: ";
+      const isLibraryImage = line.startsWith(imageMarker);
+      const filePath = line.startsWith(fileMarker) ? line.slice(fileMarker.length).trim() :
+        isLibraryImage ? line.slice(imageMarker.length).trim() : "";
+      const validPath = filePath.startsWith(campaignLibraryPrefix) && filePath.includes("/download");
+      return <span key={index}>{index > 0 && <br />}{validPath && isLibraryImage
+        ? <img className="investigation-card-image" src={filePath} alt="Imagem anexada da biblioteca" />
+        : validPath ? <a href={filePath} target="_blank" rel="noreferrer">Abrir arquivo da biblioteca</a> : line}</span>;
+    });
   }
 
   async function deleteCard(card: InvestigationCard): Promise<void> {
@@ -557,14 +674,16 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
       </form>
 
       <div className="investigation-import-notes">
-        <label>Anotação salva
-          <select value={selectedJournalId} onChange={(event) => setSelectedJournalId(event.target.value)} disabled={journalEntries.length === 0}>
-            <option value="">{journalEntries.length ? "Escolher uma anotação" : "Nenhuma anotação disponível"}</option>
-            {journalEntries.map((entry) => <option value={entry.id} key={entry.id}>{entry.title}</option>)}
+        <label>Adicionar do conteúdo da campanha
+          <select value={selectedSourceKey} onChange={(event) => setSelectedSourceKey(event.target.value)} disabled={sourcesLoading || boardSources.length === 0}>
+            <option value="">{sourcesLoading ? "Carregando conteúdo…" : boardSources.length ? "Escolher missão, item, NPC ou anotação" : "Nenhum conteúdo disponível"}</option>
+            {Array.from(new Set(boardSources.map((source) => source.group))).map((group) => <optgroup label={group} key={group}>
+              {boardSources.filter((source) => source.group === group).map((source) => <option value={source.key} key={source.key}>{source.label}</option>)}
+            </optgroup>)}
           </select>
         </label>
-        <button className="secondary-button compact-button" type="button" onClick={() => void importJournalEntry()} disabled={busy || !selectedJournalId}>Trazer anotação para o mural</button>
-        <small>Ao trazer, o texto passa a ficar visível para a campanha.</small>
+        <button className="secondary-button compact-button" type="button" onClick={() => void importBoardSource()} disabled={busy || !selectedSourceKey}>Adicionar ao mural</button>
+        <small>Missões, objetivos, inventário, loja, NPCs liberados, diário e arquivos compartilhados. O cartão será uma cópia visível para todos; pessoas desconhecidas podem ser criadas manualmente como Pessoa.</small>
       </div>
 
       <div className="investigation-tools">
@@ -672,7 +791,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
                     <>
                       <h3>{card.title}</h3>
                       {card.imageAssetId && <img className="investigation-card-image" src={campaignImageUrl(campaignId, card.imageAssetId) ?? undefined} alt={card.title} />}
-                      {card.content ? <p className="investigation-card-content">{card.content}</p> : <p className="investigation-card-empty">Sem detalhes registrados.</p>}
+                      {card.content ? <p className="investigation-card-content">{renderCardContent(card.content)}</p> : <p className="investigation-card-empty">Sem detalhes registrados.</p>}
                       <div className="investigation-card-footer">
                         <span>Atualizado {formatBoardDate(card.updatedAt)}</span>
                         {canManage(card) && (
