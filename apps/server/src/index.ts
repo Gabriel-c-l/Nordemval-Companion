@@ -814,12 +814,20 @@ response.json({ status: "ok", service: "nordemval-local-server", timestamp: new 
 
 registerAuthRoutes(app, database, io, authentication);
 
+function campaignPlayerExists(campaignId: string, playerId: string): boolean {
+  return Boolean(database.prepare(
+    "SELECT 1 AS found FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
+    "WHERE m.campaign_id = ? AND m.user_id = ? AND u.role = 'player'",
+  ).get(campaignId, playerId));
+}
+
 registerEconomyRoutes(app, {
   database,
   io,
   requireAuth,
   getAccount,
   emitInvestigationUpdate,
+  campaignPlayerExists,
   campaignImageUrl,
   campaignImageExists,
 });
