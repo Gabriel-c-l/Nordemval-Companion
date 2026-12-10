@@ -125,6 +125,11 @@ export function createAuthenticationService(database: DatabaseSync) {
     next();
   }
 
+  function findSessionFromCookie(cookieHeader: string | undefined): { account: Account; tokenHash: string } | null {
+    const token = parseCookie(cookieHeader, AUTH_COOKIE_NAME);
+    return token ? findAccountByToken(token) : null;
+  }
+
   function getAccount(request: Request): Account {
     if (!request.account) throw new Error("Authenticated account is missing from the request.");
     return request.account;
@@ -141,7 +146,7 @@ export function createAuthenticationService(database: DatabaseSync) {
 
   return {
     normalizeName, hashPassword, verifyPassword, parseCookie, clearAuthCookie, toAccount,
-    findAccountByToken, createAuthSession, requireAuth, getAccount, getHasMasterAccount, isAccountRole,
+    findAccountByToken, findSessionFromCookie, createAuthSession, requireAuth, getAccount, getHasMasterAccount, isAccountRole,
   };
 }
 
