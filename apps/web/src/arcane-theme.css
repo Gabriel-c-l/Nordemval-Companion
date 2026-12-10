@@ -2484,3 +2484,43 @@ summary:focus-visible {
   color: #f0bdc7;
   background: rgba(117, 48, 73, .2);
 }
+
+
+/* Screenshot fixes: notes path and the shop-item creation form use the same codex surface. */
+.notes-storage-path {
+  color: #c8bfdc;
+}
+.notes-storage-path strong {
+  color: #e5dcf7;
+}
+.notes-storage-path code {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 1px solid rgba(170, 146, 215, .3);
+  border-radius: 8px;
+  color: #d9c9fa;
+  background: linear-gradient(145deg, rgba(20, 20, 45, .98), rgba(13, 16, 34, .98));
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, .28);
+  font-size: 10px;
+  user-select: text;
+}
+.economy-shop-create {
+  border: 1px solid rgba(167, 143, 211, .26);
+  border-radius: 11px;
+  color: #e6def7;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(127, 91, 190, .12), transparent 46%),
+    linear-gradient(145deg, rgba(35, 32, 67, .94), rgba(17, 20, 42, .98));
+  box-shadow: inset 0 1px rgba(255, 255, 255, .04);
+}
+.economy-shop-create > label {
+  color: #d5cbea;
+}
+.economy-shop-create .campaign-image-field > label {
+  color: #e3d9fa;
+}
+.economy-shop-create .campaign-image-field small {
+  color: #a8a0c0;
+}
