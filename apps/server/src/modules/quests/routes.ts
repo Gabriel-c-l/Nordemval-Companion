@@ -50,6 +50,7 @@ type QuestDependencies = {
   getAccount: (request: Request) => Account;
   campaignForQuests: (campaignId: string, account: Account) => { id: string; owner_user_id: string } | null;
   getCampaignQuestPlayers: (campaignId: string) => Array<{ id: string; name: string }>;
+  questPlayerIdsAreValid: (campaignId: string, playerIds: string[]) => boolean;
   playerCanAccessNpc: (campaignId: string, npcId: string | null, playerId: string) => boolean;
   playerCanAccessQuest: (questId: string, accessLevel: QuestAccessLevel, playerId: string) => boolean;
   campaignPlayerExists: (campaignId: string, playerId: string) => boolean;
@@ -70,6 +71,7 @@ export function registerQuestRoutes(app: Application, dependencies: QuestDepende
     getAccount,
     campaignForQuests,
     getCampaignQuestPlayers,
+    questPlayerIdsAreValid,
     playerCanAccessNpc,
     playerCanAccessQuest,
     campaignPlayerExists,
@@ -109,11 +111,6 @@ export function registerQuestRoutes(app: Application, dependencies: QuestDepende
         (accessLevel !== "all" && accessLevel !== "selected") ||
         (accessLevel === "selected" && playerIds.length === 0)) return null;
     return { title, description, imageAssetId, npcId, status, accessLevel, playerIds };
-  }
-  
-  function questPlayerIdsAreValid(campaignId: string, playerIds: string[]): boolean {
-    const validIds = new Set(getCampaignQuestPlayers(campaignId).map((player) => player.id));
-    return playerIds.every((playerId) => validIds.has(playerId));
   }
   
   function readQuestObjectiveInput(body: unknown): {
@@ -417,7 +414,7 @@ export function registerQuestRoutes(app: Application, dependencies: QuestDepende
     }
   
     const now = new Date().toISOString();
-    let awardedCharacter: CharacterSheetData | null = null;
+    let awardedCharacter: QuestRewardCharacter | null = null;
     let characterLevelUpRequested = false;
     if (body.approved && xpAwarded > 0) {
       const row = database.prepare(
