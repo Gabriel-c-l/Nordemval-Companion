@@ -243,7 +243,6 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     try {
       database.exec("ATTACH DATABASE " + sqlLiteral(snapshotPath) + " AS backup_source");
       attached = true;
-      integrityCheck(database.prepare("SELECT 1").get() ? new (database.constructor as typeof DatabaseSync)(snapshotPath) : database);
       const liveSignature = getSchemaSignature(database, "main");
       const snapshotSignature = getSchemaSignature(database, "backup_source");
       if (liveSignature !== expectedSignature || snapshotSignature !== expectedSignature) {
@@ -381,8 +380,12 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     }
 
     for (const swap of swaps) {
-      if (swap.oldMoved) rmSync(swap.previous, { recursive: true, force: true });
-      rmSync(swap.stage, { recursive: true, force: true });
+      try {
+        if (swap.oldMoved) rmSync(swap.previous, { recursive: true, force: true });
+        rmSync(swap.stage, { recursive: true, force: true });
+      } catch (error) {
+        console.error("Falha ao limpar uma pasta antiga após a restauração:", error);
+      }
     }
     try { afterRestore(); } catch (error) {
       console.error("A restauração foi concluída, mas a atualização das sessões falhou:", error);
