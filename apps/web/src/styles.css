@@ -609,7 +609,7 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
 .investigation-connect { display: grid; grid-template-columns: minmax(190px, 1.2fr) minmax(150px, 1fr) minmax(150px, 1fr) minmax(180px, 1fr) auto; align-items: end; gap: 10px; margin: 0 0 14px; padding: 13px; border: 1px solid #e6e8df; background: #f5f6f1; }
 .investigation-connect button { align-self: end; }
 .investigation-board-help { margin: 10px 0 7px; color: #7e8478; font-size: 10px; }
-.investigation-board-viewport { width: 100%; overflow: auto; border: 1px solid #d9ddd2; background-color: #f0f1eb; background-image: radial-gradient(#cdd2c5 0.75px, transparent 0.75px); background-size: 22px 22px; overscroll-behavior: contain; }
+.investigation-board-viewport { width: 100%; height: min(560px, 62vh); min-height: 320px; overflow: hidden; border: 1px solid #d9ddd2; background-color: #f0f1eb; background-image: radial-gradient(#cdd2c5 0.75px, transparent 0.75px); background-size: 22px 22px; overscroll-behavior: contain; }
 .investigation-board-canvas { position: relative; min-width: 100%; min-height: 700px; }
 .investigation-connections-layer { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .investigation-connections-layer line { stroke: #8b987d; stroke-width: 2.2; stroke-dasharray: 6 5; }

@@ -78,6 +78,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const [isPanning, setIsPanning] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 820px), (pointer: coarse)").matches);
   const [orientationLocked, setOrientationLocked] = useState(false);
   const [orientationHint, setOrientationHint] = useState("");
@@ -95,8 +97,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     pointerId: number;
     startClientX: number;
     startClientY: number;
-    startScrollLeft: number;
-    startScrollTop: number;
+    startPanX: number;
+    startPanY: number;
   } | null>(null);
   const pinchRef = useRef<{
     startDistance: number;
@@ -175,18 +177,16 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     if (!viewport) return;
     const rect = viewport.getBoundingClientRect();
     setZoom(nextZoom);
-    window.requestAnimationFrame(() => {
-      viewport.scrollLeft = contentX * nextZoom - (clientX - rect.left);
-      viewport.scrollTop = contentY * nextZoom - (clientY - rect.top);
-    });
+    setPanX(clientX - rect.left - contentX * nextZoom);
+    setPanY(clientY - rect.top - contentY * nextZoom);
   }
 
   function zoomAtClientPoint(nextZoom: number, clientX: number, clientY: number): void {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const rect = viewport.getBoundingClientRect();
-    const contentX = (viewport.scrollLeft + clientX - rect.left) / zoom;
-    const contentY = (viewport.scrollTop + clientY - rect.top) / zoom;
+    const contentX = (clientX - rect.left - panX) / zoom;
+    const contentY = (clientY - rect.top - panY) / zoom;
     applyZoomAtPoint(nextZoom, clientX, clientY, contentX, contentY);
   }
 
@@ -209,8 +209,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     pinchRef.current = {
       startDistance: Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY),
       startZoom: zoom,
-      contentX: (viewport.scrollLeft + midpointX - rect.left) / zoom,
-      contentY: (viewport.scrollTop + midpointY - rect.top) / zoom,
+      contentX: (midpointX - rect.left - panX) / zoom,
+      contentY: (midpointY - rect.top - panY) / zoom,
     };
     panRef.current = null;
     dragRef.current = null;
@@ -240,9 +240,10 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     if (!viewport) return;
     const availableWidth = Math.max(180, viewport.clientWidth - 36);
     const availableHeight = Math.max(160, viewport.clientHeight - 36);
-    const nextZoom = Math.min(1.5, availableWidth / canvasWidth, availableHeight / canvasHeight);
-    setZoom(Math.max(0.25, nextZoom));
-    viewport.scrollTo({ left: 0, top: 0, behavior: "smooth" });
+    const nextZoom = Math.max(0.25, Math.min(1.5, availableWidth / canvasWidth, availableHeight / canvasHeight));
+    setZoom(nextZoom);
+    setPanX((viewport.clientWidth - canvasWidth * nextZoom) / 2);
+    setPanY((viewport.clientHeight - canvasHeight * nextZoom) / 2);
   }
 
   async function enterImmersive(): Promise<void> {
@@ -393,8 +394,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      startScrollLeft: viewport.scrollLeft,
-      startScrollTop: viewport.scrollTop,
+      startPanX: panX,
+      startPanY: panY,
     };
     setIsPanning(true);
   }
@@ -417,10 +418,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   function moveDraggedCard(event: PointerEvent<HTMLDivElement>): void {
     const pan = panRef.current;
     if (pan && pan.pointerId === event.pointerId) {
-      const viewport = viewportRef.current;
-      if (!viewport) return;
-      viewport.scrollLeft = pan.startScrollLeft - (event.clientX - pan.startClientX);
-      viewport.scrollTop = pan.startScrollTop - (event.clientY - pan.startClientY);
+      setPanX(pan.startPanX + (event.clientX - pan.startClientX));
+      setPanY(pan.startPanY + (event.clientY - pan.startClientY));
       return;
     }
     const drag = dragRef.current;
@@ -571,7 +570,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
         </div>
       ) : (
         <>
-          <div className="investigation-board-help">Arraste o fundo ou o corpo de um cartão para mover o mural. Para reorganizar um cartão, arraste o cabeçalho.</div>
+          <div className="investigation-board-help">Arraste o fundo para mover o mural. Use o scroll do mouse ou a pinça para ajustar o zoom; arraste o cabeçalho para mover um cartão.</div>
           <div
             ref={viewportRef}
             className={"investigation-board-viewport" + (isPanning ? " is-panning" : "")}
@@ -586,7 +585,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
             onTouchCancel={handleTouchEnd}
           >
             <div className="investigation-board-scaled" style={{ width: canvasWidth * zoom, height: canvasHeight * zoom }}>
-            <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight, transform: "scale(" + zoom + ")", transformOrigin: "top left" }}>
+            <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight, transform: "translate(" + panX + "px, " + panY + "px) scale(" + zoom + ")", transformOrigin: "top left" }}>
               <svg className="investigation-connections-layer" viewBox={"0 0 " + canvasWidth + " " + canvasHeight} aria-hidden="true">
                 {data.connections.map((connection) => {
                   const source = cardById.get(connection.sourceCardId);
