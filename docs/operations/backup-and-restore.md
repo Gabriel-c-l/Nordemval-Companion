@@ -22,7 +22,7 @@ Optional environment variables:
 | \`NORDEMVAL_BACKUP_INTERVAL_HOURS\` | \`24\` | Automatic backup interval (1–168 hours). |
 | \`NORDEMVAL_BACKUP_RETENTION\` | \`14\` | Number of automatic backups to keep (1–90). |
 
-The server keeps the latest five pre-restore safety backups. Automatic backups run only while the server process is running.
+The server keeps the latest 10 manual backups and five pre-restore safety backups. Automatic backups run only while the server process is running.
 
 ## What each backup contains
 
