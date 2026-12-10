@@ -204,6 +204,19 @@ test("security integration: campaign isolation, private data, files and sessions
       "INSERT INTO campaign_quest_objectives (id, quest_id, title, description, image_asset_id, assigned_player_id, status, sort_order, created_at, updated_at) " +
       "VALUES (?, ?, ?, '', NULL, ?, 'pending', 0, ?, ?)",
     ).run("objective-player-one", "quest-shared-active", "Encontrar a pista", playerOne.account.id, now, now);
+    const insertNpc = database.prepare(
+      "INSERT INTO campaign_npcs (id, campaign_id, name, description, image_asset_id, access_level, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, '', NULL, ?, ?, ?, ?)",
+    );
+    insertNpc.run("npc-shared", campaignA, "Informante", "all", master.account.id, now, now);
+    insertNpc.run("npc-selected", campaignA, "Contato reservado", "selected", master.account.id, now, now);
+    database.prepare("INSERT INTO campaign_npc_access (npc_id, player_user_id) VALUES (?, ?)")
+      .run("npc-selected", playerTwo.account.id);
+    const insertNpcNote = database.prepare(
+      "INSERT INTO campaign_npc_notes (npc_id, player_user_id, content, updated_at) VALUES (?, ?, ?, ?)",
+    );
+    insertNpcNote.run("npc-shared", playerOne.account.id, "Observação do Jogador Um", now);
+    insertNpcNote.run("npc-shared", playerTwo.account.id, "Observação do Jogador Dois", now);
 
     const insertJournal = database.prepare(
       "INSERT INTO campaign_journal_entries (id, campaign_id, player_user_id, title, content, entry_date, visibility, created_at, updated_at) " +
@@ -389,6 +402,58 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(unassignedObjective.response.status, 403);
   });
 
+  await t.test("enforces NPC visibility and keeps player notes private", async () => {
+    const masterNpcs = await api.request("/api/campaigns/" + campaignA + "/npcs", {
+      cookie: master.cookie,
+    });
+    assert.equal(masterNpcs.response.status, 200);
+    assert.deepEqual(
+      new Set(masterNpcs.data.npcs.map((npc) => npc.id)),
+      new Set(["npc-shared", "npc-selected"]),
+    );
+
+    const firstPlayerNpcs = await api.request("/api/campaigns/" + campaignA + "/npcs", {
+      cookie: playerOne.cookie,
+    });
+    assert.equal(firstPlayerNpcs.response.status, 200);
+    assert.deepEqual(firstPlayerNpcs.data.npcs.map((npc) => npc.id), ["npc-shared"]);
+    assert.deepEqual(
+      firstPlayerNpcs.data.npcs[0].notes.map((note) => note.content),
+      ["Observação do Jogador Um"],
+    );
+
+    const secondPlayerNpcs = await api.request("/api/campaigns/" + campaignA + "/npcs", {
+      cookie: playerTwo.cookie,
+    });
+    assert.equal(secondPlayerNpcs.response.status, 200);
+    assert.deepEqual(
+      new Set(secondPlayerNpcs.data.npcs.map((npc) => npc.id)),
+      new Set(["npc-shared", "npc-selected"]),
+    );
+    assert.deepEqual(
+      secondPlayerNpcs.data.npcs.find((npc) => npc.id === "npc-shared").notes.map((note) => note.content),
+      ["Observação do Jogador Dois"],
+    );
+
+    const playerCannotReadHiddenNpcNote = await api.request(
+      "/api/campaigns/" + campaignA + "/npcs/npc-selected/notes",
+      { cookie: playerOne.cookie },
+    );
+    assert.equal(playerCannotReadHiddenNpcNote.response.status, 404);
+
+    const playerCanSaveVisibleNpcNote = await api.request(
+      "/api/campaigns/" + campaignA + "/npcs/npc-selected/notes",
+      { method: "PUT", cookie: playerTwo.cookie, body: { content: "Encontrei o contato." } },
+    );
+    assert.equal(playerCanSaveVisibleNpcNote.response.status, 200);
+
+    const playerCannotCreateNpc = await api.request(
+      "/api/campaigns/" + campaignA + "/npcs",
+      { method: "POST", cookie: playerOne.cookie, body: { name: "NPC indevido" } },
+    );
+    assert.equal(playerCannotCreateNpc.response.status, 403);
+  });
+
   await t.test("keeps journal entries private and enforces entry ownership", async () => {
     const masterJournal = await api.request("/api/campaigns/" + campaignA + "/journal", {
       cookie: master.cookie,
@@ -485,6 +550,58 @@ test("security integration: campaign isolation, private data, files and sessions
       cookie: playerOne.cookie,
     });
     assert.equal(playerPlanning.response.status, 404);
+    const playerCannotCreateStoryArc = await api.request(
+      "/api/campaigns/" + campaignA + "/planning/arcs",
+      { method: "POST", cookie: playerOne.cookie, body: { title: "Arco indevido" } },
+    );
+    assert.equal(playerCannotCreateStoryArc.response.status, 404);
+
+    const createdArc = await api.request(
+      "/api/campaigns/" + campaignA + "/planning/arcs",
+      {
+        method: "POST",
+        cookie: master.cookie,
+        body: {
+          title: "Investigação da cidade",
+          description: "Pistas e personagens",
+          status: "preparing",
+          privateNotes: "Ritmo e revelações",
+          links: [
+            { type: "npc", id: "npc-shared" },
+            { type: "quest", id: "quest-shared-active" },
+          ],
+        },
+      },
+    );
+    assert.equal(createdArc.response.status, 201);
+
+    const refreshedPlanning = await api.request("/api/campaigns/" + campaignA + "/planning", {
+      cookie: master.cookie,
+    });
+    const newArc = refreshedPlanning.data.arcs.find((arc) => arc.id === createdArc.data.id);
+    assert.ok(newArc);
+    assert.deepEqual(
+      new Set(newArc.links.map((link) => link.type + ":" + link.id)),
+      new Set(["npc:npc-shared", "quest:quest-shared-active"]),
+    );
+
+    const createdSession = await api.request(
+      "/api/campaigns/" + campaignA + "/planning/sessions",
+      {
+        method: "POST",
+        cookie: master.cookie,
+        body: {
+          title: "Próxima sessão",
+          arcId: createdArc.data.id,
+          scheduledAt: "2026-12-15T20:00:00.000Z",
+          agenda: "Visitar a cidade",
+          privateNotes: "O informante está escondido",
+          summary: "",
+          nextSteps: "Apresentar a próxima pista",
+        },
+      },
+    );
+    assert.equal(createdSession.response.status, 201);
   });
 
   await t.test("rejects cross-origin mutations and Socket.IO handshakes", async () => {
