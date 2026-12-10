@@ -821,12 +821,21 @@ function campaignPlayerExists(campaignId: string, playerId: string): boolean {
   ).get(campaignId, playerId));
 }
 
+
+function emitEconomyUpdate(campaignId: string, playerId: string, ownerId: string): void {
+  const payload = { campaignId, playerId };
+  io.to("account:" + playerId).emit("campaign:economy:update", payload);
+  io.to("account:" + ownerId).emit("campaign:economy:update", payload);
+  emitInvestigationUpdate(campaignId, ownerId);
+}
+
 registerEconomyRoutes(app, {
   database,
   io,
   requireAuth,
   getAccount,
   emitInvestigationUpdate,
+  emitEconomyUpdate,
   campaignPlayerExists,
   campaignImageUrl,
   campaignImageExists,
