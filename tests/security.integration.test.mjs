@@ -435,11 +435,11 @@ test("security integration: campaign isolation, private data, files and sessions
       ["Observação do Jogador Dois"],
     );
 
-    const playerCannotReadHiddenNpcNote = await api.request(
+    const playerCannotSaveHiddenNpcNote = await api.request(
       "/api/campaigns/" + campaignA + "/npcs/npc-selected/notes",
-      { cookie: playerOne.cookie },
+      { method: "PUT", cookie: playerOne.cookie, body: { content: "Não deveria salvar." } },
     );
-    assert.equal(playerCannotReadHiddenNpcNote.response.status, 404);
+    assert.equal(playerCannotSaveHiddenNpcNote.response.status, 404);
 
     const playerCanSaveVisibleNpcNote = await api.request(
       "/api/campaigns/" + campaignA + "/npcs/npc-selected/notes",
