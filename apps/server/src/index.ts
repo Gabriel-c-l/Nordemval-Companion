@@ -499,7 +499,7 @@ app.use((request, response, next) => {
 app.use(express.json({ limit: "1mb" }));
 
 const authentication = createAuthenticationService(database);
-const { requireAuth, getAccount, parseCookie, findAccountByToken } = authentication;
+const { requireAuth, getAccount, findSessionFromCookie } = authentication;
 
 function isActivity(value: unknown): value is Activity {
 return value === "idle" || value === "reading" || value === "investigating" ||
@@ -4219,8 +4219,7 @@ if (!origin && socket.handshake.headers["sec-fetch-site"] === "cross-site") {
   next(new Error("ORIGIN_NOT_ALLOWED"));
   return;
 }
-const token = parseCookie(socket.request.headers.cookie, AUTH_COOKIE_NAME);
-const session = token ? findAccountByToken(token) : null;
+const session = findSessionFromCookie(socket.request.headers.cookie);
 if (!session) {
   next(new Error("AUTH_REQUIRED"));
   return;
