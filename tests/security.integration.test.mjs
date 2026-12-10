@@ -861,7 +861,7 @@ test("security integration: campaign isolation, private data, files and sessions
     });
     assert.equal(restoredNotes.response.status, 200);
     assert.equal(restoredNotes.data.notes[0].content, "Anotação privada um");
-    assert.equal(readFileSync(sharedFilePath, "utf8"), "Conteúdo compartilhado");
+    assert.equal(readFileSync(sharedFilePath, "utf8"), "Conteúdo para todos");
 
     const backupList = await api.request("/api/backups", { cookie: master.cookie });
     assert.equal(backupList.response.status, 200);
