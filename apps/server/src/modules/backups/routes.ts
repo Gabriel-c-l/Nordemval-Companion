@@ -179,6 +179,7 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     mkdirSync(join(directory, "campaigns"), { recursive: true });
 
     try {
+      integrityCheck(database);
       const signature = getSchemaSignature(database);
       database.exec("VACUUM INTO " + sqlLiteral(databasePath));
 
@@ -341,6 +342,7 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
 
     // A current-state backup is always created before replacing any campaign data.
     const safetyBackup = createBackup("pre-restore");
+    pruneBackups("pre-restore", 5);
 
     try {
       for (const item of targets) {
@@ -413,6 +415,7 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     }
     try {
       const backup = createBackup("manual");
+      pruneBackups("manual", 10);
       response.status(201).json({ backup, message: "Backup concluído com sucesso." });
     } catch (error) {
       response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível criar o backup." });
