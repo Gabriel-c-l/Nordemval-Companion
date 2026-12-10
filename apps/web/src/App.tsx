@@ -640,6 +640,7 @@ export default function App() {
       setCampaigns((current) => [response.campaign, ...current]);
       setCampaignName("");
       setOperationMessage("Campanha criada em: " + response.storage);
+      playMagicChime();
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível criar a campanha.");
     } finally {
@@ -739,6 +740,7 @@ export default function App() {
         const response = await apiRequest<{ campaigns: Campaign[] }>("/api/campaigns");
         setCampaigns(response.campaigns);
         setOperationMessage("Você entrou na campanha " + invitation.campaignName + ".");
+        playMagicChime();
       }
     } catch (error) {
       setOperationMessage(error instanceof Error ? error.message : "Não foi possível responder ao convite.");
@@ -762,12 +764,21 @@ export default function App() {
     const context = audioContextRef.current ?? new AudioContext();
     audioContextRef.current = context;
     void context.resume();
-    [523.25, 783.99].forEach((frequency, index) => {
-      const tone = context.createOscillator(); const volume = context.createGain();
-      const start = context.currentTime + index * 0.075;
-      tone.type = "sine"; tone.frequency.value = frequency;
-      volume.gain.setValueAtTime(0.0001, start); volume.gain.exponentialRampToValueAtTime(0.027, start + 0.024); volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.46);
-      tone.connect(volume); volume.connect(context.destination); tone.start(start); tone.stop(start + 0.48);
+    [523.25, 659.25, 783.99].forEach((frequency, index) => {
+      const tone = context.createOscillator();
+      const volume = context.createGain();
+      const start = context.currentTime + index * 0.055;
+      const duration = index === 2 ? 0.62 : 0.48;
+      tone.type = index === 2 ? "triangle" : "sine";
+      tone.frequency.setValueAtTime(frequency, start);
+      tone.frequency.exponentialRampToValueAtTime(frequency * 1.012, start + duration * 0.55);
+      volume.gain.setValueAtTime(0.0001, start);
+      volume.gain.exponentialRampToValueAtTime(index === 2 ? 0.021 : 0.016, start + 0.035);
+      volume.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      tone.connect(volume);
+      volume.connect(context.destination);
+      tone.start(start);
+      tone.stop(start + duration + 0.02);
     });
   }
 
@@ -942,7 +953,7 @@ export default function App() {
     <main className="dev-shell app-shell" data-section={activeSection}>
       <header className="topbar">
         <div>
-          <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
+          <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
           <h1>Nordemval Companion</h1>
           <p className="account-subtitle">{account.name}{account.characterName ? " · " + account.characterName : ""} · {isMaster ? "Mestre" : "Jogador"}</p>
         </div>
@@ -982,7 +993,7 @@ export default function App() {
 
       <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}>
       <section className="campaign-arrival">
-        <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>O destino de Nordemval ainda está sendo escrito.</h2><p>Prepare os caminhos, reúna sua companhia e descubra o que aguarda além do próximo horizonte.</p><small>O MESTRE TEC E OS FIOS · A COMPANHIA ESCREVE A LENDA</small></div>
+        <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>O destino de Nordemval ainda está sendo escrito.</h2><p>Prepare os caminhos, reúna sua companhia e descubra o que aguarda além do próximo horizonte.</p><small>O MESTRE TECE OS FIOS · A COMPANHIA ESCREVE A LENDA</small></div>
         <div className="campaign-portal" aria-hidden="true"><i /><i /><i /><span>✦</span><b>✧</b><em>◈</em></div>
       </section>
       <div className="dashboard-grid">
@@ -1014,7 +1025,7 @@ export default function App() {
             <ul className="record-list">
               {campaigns.map((campaign) => (
                 <li className="record-row campaign-row" key={campaign.id}>
-                  <button className="campaign-open-button" type="button" onClick={() => setSelectedCampaignId(campaign.id)}>
+                  <button className="campaign-open-button" type="button" onClick={() => { setSelectedCampaignId(campaign.id); playMagicChime(); }}>
                     <span className="record-icon">▣</span>
                     <span className="record-info">
                       <strong>{campaign.name}</strong>
