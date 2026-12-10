@@ -33,8 +33,11 @@ Use separate browser profiles or private windows so the accounts do not share co
 - [ ] Verify personal boards are scoped to the selected player and a player cannot read another player's personal board by changing the player ID in the URL or query.
 - [ ] Verify a player cannot edit or delete another player's general-board cards.
 
-## Sessions and persistence
+## Request origin and sessions
 
+- [ ] Confirm ordinary actions still work when using the app through the LAN URL (for example, `http://<host-ip>:5173`).
+- [ ] From a different website origin, try a state-changing API request with the browser. It should be rejected; the local Vite proxy must preserve the original Host header for same-origin actions.
+- [ ] Confirm a cross-origin Socket.IO handshake is rejected.
 - [ ] Sign the same account in on two devices/browser profiles. Log out from one. The other should remain signed in and connected.
 - [ ] Restart the server. Confirm campaigns, journal entries, character sheets, notes, inventory and library items still exist.
 - [ ] Restore a backup into a separate test copy before trusting it as the only recovery path.
