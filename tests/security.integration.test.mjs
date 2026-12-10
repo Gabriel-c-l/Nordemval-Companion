@@ -738,6 +738,7 @@ test("security integration: campaign isolation, private data, files and sessions
     const privateNpcDeniedToUploader = await fetchImage(selectedNpcAssetId, playerOne.cookie);
     assert.equal(privateNpcDeniedToUploader.response.status, 404,
       "the uploader must not bypass a selected-player NPC restriction");
+    assert.match(privateNpcDeniedToUploader.response.headers.get("cache-control") ?? "", /no-store/i);
     const privateNpcAllowedToSelectedPlayer = await fetchImage(selectedNpcAssetId, playerTwo.cookie);
     assert.equal(privateNpcAllowedToSelectedPlayer.response.status, 200);
     assert.match(privateNpcAllowedToSelectedPlayer.response.headers.get("cache-control") ?? "", /no-store/i);
