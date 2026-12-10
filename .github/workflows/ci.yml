@@ -1,13 +1,17 @@
 name: CI
 
+# Push validation includes stacked refactor branches as well as the main development branches.
 on:
   pull_request:
     branches:
       - main
+      - "fix/**"
   push:
     branches:
       - main
       - "feat/**"
+      - "fix/**"
+      - "refactor/**"
 
 permissions:
   contents: read
@@ -18,7 +22,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Typecheck and build
+    name: Tests, typecheck and build
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -31,6 +35,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run security integration tests
+        run: npm test
 
       - name: Typecheck
         run: npm run typecheck

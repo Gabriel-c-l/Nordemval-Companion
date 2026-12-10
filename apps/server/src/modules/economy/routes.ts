@@ -1,0 +1,499 @@
+import { randomUUID } from "node:crypto";
+import type { Application, Request, RequestHandler } from "express";
+import type { DatabaseSync } from "node:sqlite";
+
+type Account = {
+  id: string;
+  role: "master" | "player";
+};
+
+type EconomySocketServer = {
+  to(room: string): {
+    emit(event: "campaign:economy:update", payload: { campaignId: string; playerId: string }): unknown;
+  };
+};
+
+type EconomyDependencies = {
+  database: DatabaseSync;
+  io: EconomySocketServer;
+  requireAuth: RequestHandler;
+  getAccount: (request: Request) => Account;
+  emitInvestigationUpdate: (campaignId: string, ownerId: string) => void;
+  emitEconomyUpdate: (campaignId: string, playerId: string, ownerId: string) => void;
+  campaignPlayerExists: (campaignId: string, playerId: string) => boolean;
+  campaignImageUrl: (campaignId: string, imageId: string | null) => string | null;
+  campaignImageExists: (campaignId: string, imageId: unknown) => imageId is string;
+};
+
+export function registerEconomyRoutes(app: Application, dependencies: EconomyDependencies): void {
+  const {
+    database,
+    io,
+    requireAuth,
+    getAccount,
+    emitInvestigationUpdate,
+    emitEconomyUpdate,
+    campaignPlayerExists,
+    campaignImageUrl,
+    campaignImageExists,
+  } = dependencies;
+
+  function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
+    const rows = database.prepare(
+      "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, created_at FROM campaign_inventory_items " +
+      "WHERE campaign_id = ? AND player_user_id = ? ORDER BY name COLLATE NOCASE",
+    ).all(campaignId, playerId) as Array<{
+      id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; equipment_slot: string | null; created_at: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id, name: row.name, description: row.description, category: row.category,
+      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity, equipmentSlot: row.equipment_slot, createdAt: row.created_at,
+    }));
+  }
+  
+  function getShopItems(campaignId: string, includeDisabled: boolean): Array<Record<string, unknown>> {
+    const rows = database.prepare(
+      "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
+      "WHERE i.campaign_id = ? " + (includeDisabled ? "" : "AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1) ") + "ORDER BY s.name COLLATE NOCASE, i.name COLLATE NOCASE",
+    ).all(campaignId) as Array<{
+      id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; enabled: number; store_id: string | null; store_name: string | null; store_region: string | null; store_enabled: number | null; created_at: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id, name: row.name, description: row.description, category: row.category,
+      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, enabled: row.enabled === 1, storeId: row.store_id, storeName: row.store_name, storeRegion: row.store_region, storeEnabled: row.store_enabled == null || row.store_enabled === 1, createdAt: row.created_at,
+    }));
+  }
+  
+  function getCampaignStores(campaignId: string): Array<Record<string, unknown>> {
+    return (database.prepare("SELECT id, name, region, enabled, created_at, updated_at FROM campaign_stores WHERE campaign_id = ? ORDER BY name COLLATE NOCASE, region COLLATE NOCASE").all(campaignId) as Array<{ id: string; name: string; region: string; enabled: number; created_at: string; updated_at: string }>).map((store) => ({ id: store.id, name: store.name, region: store.region, enabled: store.enabled === 1, createdAt: store.created_at, updatedAt: store.updated_at }));
+  }
+  
+  function getEconomyTransactions(campaignId: string, playerId?: string): Array<Record<string, unknown>> {
+    const rows = playerId
+      ? database.prepare(
+          "SELECT t.id, t.player_user_id, player.display_name AS player_name, actor.display_name AS actor_name, " +
+          "t.kind, t.amount_cp, t.description, t.created_at FROM campaign_economy_transactions t " +
+          "INNER JOIN users player ON player.id = t.player_user_id INNER JOIN users actor ON actor.id = t.actor_user_id " +
+          "WHERE t.campaign_id = ? AND t.player_user_id = ? ORDER BY t.created_at DESC LIMIT 30",
+        ).all(campaignId, playerId) as Array<{
+          id: string; player_user_id: string; player_name: string; actor_name: string; kind: string; amount_cp: number; description: string; created_at: string;
+        }>
+      : database.prepare(
+          "SELECT t.id, t.player_user_id, player.display_name AS player_name, actor.display_name AS actor_name, " +
+          "t.kind, t.amount_cp, t.description, t.created_at FROM campaign_economy_transactions t " +
+          "INNER JOIN users player ON player.id = t.player_user_id INNER JOIN users actor ON actor.id = t.actor_user_id " +
+          "WHERE t.campaign_id = ? ORDER BY t.created_at DESC LIMIT 50",
+        ).all(campaignId) as Array<{
+          id: string; player_user_id: string; player_name: string; actor_name: string; kind: string; amount_cp: number; description: string; created_at: string;
+        }>;
+    return rows.map((row) => ({
+      id: row.id, playerId: row.player_user_id, playerName: row.player_name, actorName: row.actor_name,
+      kind: row.kind, amountCp: row.amount_cp, description: row.description, createdAt: row.created_at,
+    }));
+  }
+  
+  app.get("/api/campaigns/:campaignId/economy", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const isMasterOwner = account.role === "master" && campaign.owner_user_id === account.id;
+    if (account.role === "master" && !isMasterOwner) {
+      response.status(403).json({ error: "Você não administra esta campanha." });
+      return;
+    }
+    if (account.role === "player" && !database.prepare(
+      "SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?",
+    ).get(campaign.id, account.id)) {
+      response.status(403).json({ error: "Você não participa desta campanha." });
+      return;
+    }
+  
+    if (isMasterOwner) {
+      const rows = database.prepare(
+        "SELECT u.id AS player_id, u.display_name AS player_name FROM campaign_members m " +
+        "INNER JOIN users u ON u.id = m.user_id WHERE m.campaign_id = ? AND u.role = 'player' " +
+        "ORDER BY u.display_name COLLATE NOCASE",
+      ).all(campaign.id) as Array<{ player_id: string; player_name: string }>;
+      const now = new Date().toISOString();
+      for (const player of rows) {
+        database.prepare(
+          "INSERT OR IGNORE INTO campaign_wallets (campaign_id, player_user_id, balance_cp, updated_at) VALUES (?, ?, 0, ?)",
+        ).run(campaign.id, player.player_id, now);
+      }
+      response.json({
+        players: rows.map((player) => {
+          const wallet = database.prepare(
+            "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+          ).get(campaign.id, player.player_id) as { balance_cp: number };
+          return {
+            playerId: player.player_id,
+            playerName: player.player_name,
+            balanceCp: wallet.balance_cp,
+            inventory: getInventoryForPlayer(campaign.id, player.player_id),
+          };
+        }),
+        shopItems: getShopItems(campaign.id, true),
+        stores: getCampaignStores(campaign.id),
+        transactions: getEconomyTransactions(campaign.id),
+      });
+      return;
+    }
+  
+    const now = new Date().toISOString();
+    database.prepare(
+      "INSERT OR IGNORE INTO campaign_wallets (campaign_id, player_user_id, balance_cp, updated_at) VALUES (?, ?, 0, ?)",
+    ).run(campaign.id, account.id, now);
+    const wallet = database.prepare(
+      "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+    ).get(campaign.id, account.id) as { balance_cp: number };
+    response.json({
+      currentPlayerId: account.id,
+      wallet: { balanceCp: wallet.balance_cp },
+      inventory: getInventoryForPlayer(campaign.id, account.id),
+      shopItems: getShopItems(campaign.id, false),
+      stores: getCampaignStores(campaign.id).filter((store) => store.enabled === true),
+      transactions: getEconomyTransactions(campaign.id, account.id),
+    });
+  });
+  
+  app.post("/api/campaigns/:campaignId/economy/stores", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?").get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (account.role !== "master" || !campaign || campaign.owner_user_id !== account.id) { response.status(403).json({ error: "Somente o Mestre desta campanha pode preparar lojas." }); return; }
+    const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 80) : "";
+    const region = typeof request.body?.region === "string" ? request.body.region.trim().slice(0, 100) : "";
+    if (name.length < 2 || region.length < 2) { response.status(400).json({ error: "Informe o nome da loja e a região." }); return; }
+    const id = randomUUID(); const now = new Date().toISOString();
+    try { database.prepare("INSERT INTO campaign_stores (id, campaign_id, name, region, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)").run(id, campaign.id, name, region, now, now); }
+    catch { response.status(409).json({ error: "Já existe uma loja com esse nome nesta região." }); return; }
+    emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
+    response.status(201).json({ id });
+  });
+  
+  app.patch("/api/campaigns/:campaignId/economy/stores/:storeId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?").get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (account.role !== "master" || !campaign || campaign.owner_user_id !== account.id) { response.status(403).json({ error: "Somente o Mestre desta campanha pode liberar lojas." }); return; }
+    if (typeof request.body?.enabled !== "boolean") { response.status(400).json({ error: "Informe se a loja deve ficar aberta." }); return; }
+    const storeId = String(request.params.storeId); const now = new Date().toISOString();
+    const result = database.prepare("UPDATE campaign_stores SET enabled = ?, updated_at = ? WHERE id = ? AND campaign_id = ?").run(request.body.enabled ? 1 : 0, now, storeId, campaign.id);
+    if (!result.changes) { response.status(404).json({ error: "Loja não encontrada." }); return; }
+    emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
+    const members = database.prepare("SELECT user_id FROM campaign_members WHERE campaign_id = ?").all(campaign.id) as Array<{ user_id: string }>;
+    for (const member of members) io.to("account:" + member.user_id).emit("campaign:economy:update", { campaignId: campaign.id, playerId: "" });
+    response.json({ ok: true });
+  });
+  
+  app.post("/api/campaigns/:campaignId/economy/players/:playerId/wallet", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "master") {
+      response.status(403).json({ error: "Somente o Mestre pode alterar as carteiras." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const playerId = String(request.params.playerId);
+    if (!campaignPlayerExists(campaign.id, playerId)) {
+      response.status(404).json({ error: "Jogador não encontrado nesta campanha." });
+      return;
+    }
+    const operation = request.body?.operation;
+    const currency = request.body?.currency;
+    const amount = request.body?.amount;
+    const currencyValues: Record<string, number> = { cp: 1, sp: 10, ep: 50, gp: 100, pp: 1000 };
+    if ((operation !== "add" && operation !== "remove") || typeof currency !== "string" ||
+        !(currency in currencyValues) || typeof amount !== "number" || !Number.isInteger(amount) ||
+        amount < 1 || amount > 99999999) {
+      response.status(400).json({ error: "Informe uma operação, moeda e quantidade válidas." });
+      return;
+    }
+    const changeCp = amount * currencyValues[currency];
+    if (!Number.isSafeInteger(changeCp)) {
+      response.status(400).json({ error: "O valor informado é muito alto." });
+      return;
+    }
+    const now = new Date().toISOString();
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database.prepare(
+        "INSERT OR IGNORE INTO campaign_wallets (campaign_id, player_user_id, balance_cp, updated_at) VALUES (?, ?, 0, ?)",
+      ).run(campaign.id, playerId, now);
+      const wallet = database.prepare(
+        "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaign.id, playerId) as { balance_cp: number };
+      if (operation === "remove" && wallet.balance_cp < changeCp) {
+        database.exec("ROLLBACK");
+        response.status(409).json({ error: "O jogador não possui moedas suficientes para essa remoção." });
+        return;
+      }
+      const newBalance = operation === "add" ? wallet.balance_cp + changeCp : wallet.balance_cp - changeCp;
+      database.prepare(
+        "UPDATE campaign_wallets SET balance_cp = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+      ).run(newBalance, now, campaign.id, playerId);
+      const sign = operation === "add" ? "+" : "−";
+      database.prepare(
+        "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(randomUUID(), campaign.id, playerId, account.id, operation === "add" ? "credit" : "debit",
+        operation === "add" ? changeCp : -changeCp,
+        "Carteira: " + sign + " " + amount + " " + currency.toUpperCase(), now);
+      database.exec("COMMIT");
+      emitEconomyUpdate(campaign.id, playerId, campaign.owner_user_id);
+      response.json({ ok: true, balanceCp: newBalance });
+    } catch (error) {
+      database.exec("ROLLBACK");
+      response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível atualizar a carteira." });
+    }
+  });
+  
+  app.post("/api/campaigns/:campaignId/economy/players/:playerId/inventory", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "master") {
+      response.status(403).json({ error: "Somente o Mestre pode enviar itens aos jogadores." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const playerId = String(request.params.playerId);
+    if (!campaignPlayerExists(campaign.id, playerId)) {
+      response.status(404).json({ error: "Jogador não encontrado nesta campanha." });
+      return;
+    }
+    const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
+    const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
+    const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
+    const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
+    const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
+    const quantity = body.quantity;
+    if (!name || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+      response.status(400).json({ error: "Informe o nome do item e uma quantidade válida." });
+      return;
+    }
+    const now = new Date().toISOString();
+    const itemId = randomUUID();
+    database.prepare(
+      "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
+      "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(itemId, campaign.id, playerId, name, description, category, imageAssetId, quantity, now, now);
+    database.prepare(
+      "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+      "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
+    ).run(randomUUID(), campaign.id, playerId, account.id, "Item enviado: " + name + " ×" + quantity, now);
+    emitEconomyUpdate(campaign.id, playerId, campaign.owner_user_id);
+    response.status(201).json({ ok: true, itemId });
+  });
+  
+  app.delete("/api/campaigns/:campaignId/economy/players/:playerId/inventory/:itemId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "master") {
+      response.status(403).json({ error: "Somente o Mestre pode remover itens do inventário." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const playerId = String(request.params.playerId);
+    const itemId = String(request.params.itemId);
+    if (!campaignPlayerExists(campaign.id, playerId)) {
+      response.status(404).json({ error: "Jogador não encontrado nesta campanha." });
+      return;
+    }
+    const item = database.prepare(
+      "SELECT name, quantity FROM campaign_inventory_items WHERE id = ? AND campaign_id = ? AND player_user_id = ?",
+    ).get(itemId, campaign.id, playerId) as { name: string; quantity: number } | undefined;
+    if (!item) {
+      response.status(404).json({ error: "Item não encontrado no inventário deste jogador." });
+      return;
+    }
+    database.prepare("DELETE FROM campaign_inventory_items WHERE id = ?").run(itemId);
+    database.prepare(
+      "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+      "VALUES (?, ?, ?, ?, 'revoke', 0, ?, ?)",
+    ).run(randomUUID(), campaign.id, playerId, account.id, "Item removido: " + item.name + " ×" + item.quantity, new Date().toISOString());
+    emitEconomyUpdate(campaign.id, playerId, campaign.owner_user_id);
+    response.json({ ok: true });
+  });
+  
+  app.patch("/api/campaigns/:campaignId/economy/players/:playerId/inventory/:itemId/equip", requireAuth, (request, response) => {
+    const account = getAccount(request); const campaignId = String(request.params.campaignId); const playerId = String(request.params.playerId);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?").get(campaignId) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || (account.role !== "master" && account.id !== playerId)) { response.status(403).json({ error: "Somente o dono da mochila pode equipar os próprios itens." }); return; }
+    if (account.role === "master" && campaign.owner_user_id !== account.id) { response.status(404).json({ error: "Campanha não encontrada." }); return; }
+    if (!campaignPlayerExists(campaignId, playerId)) { response.status(404).json({ error: "Jogador não encontrado nesta campanha." }); return; }
+    const slot = request.body?.slot === null || request.body?.slot === "" ? null : request.body?.slot;
+    const slots = ["head", "body", "hands", "feet", "main_hand", "off_hand", "accessory"];
+    if (slot !== null && (typeof slot !== "string" || !slots.includes(slot))) { response.status(400).json({ error: "Escolha um espaço válido de equipamento." }); return; }
+    const itemId = String(request.params.itemId);
+    const item = database.prepare("SELECT id, name, category FROM campaign_inventory_items WHERE id = ? AND campaign_id = ? AND player_user_id = ?").get(itemId, campaignId, playerId) as { id: string; name: string; category: string } | undefined;
+    if (!item) { response.status(404).json({ error: "Item não encontrado na mochila." }); return; }
+    if (slot && !["equipment", "weapon", "armor"].includes(item.category)) { response.status(400).json({ error: "Somente equipamentos, armas e armaduras podem ser equipados." }); return; }
+    const now = new Date().toISOString();
+    if (slot) database.prepare("UPDATE campaign_inventory_items SET equipment_slot = NULL, updated_at = ? WHERE campaign_id = ? AND player_user_id = ? AND equipment_slot = ?").run(now, campaignId, playerId, slot);
+    database.prepare("UPDATE campaign_inventory_items SET equipment_slot = ?, updated_at = ? WHERE id = ? AND campaign_id = ? AND player_user_id = ?").run(slot, now, itemId, campaignId, playerId);
+    database.prepare("INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) VALUES (?, ?, ?, ?, 'equipment', 0, ?, ?)").run(randomUUID(), campaignId, playerId, account.id, slot ? "Equipado: " + item.name : "Guardado: " + item.name, now);
+    emitEconomyUpdate(campaignId, playerId, campaign.owner_user_id);
+    response.json({ ok: true, equipmentSlot: slot });
+  });
+  
+  app.post("/api/campaigns/:campaignId/economy/shop", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "master") {
+      response.status(403).json({ error: "Somente o Mestre pode administrar a loja." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
+    const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
+    const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
+    const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
+    const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
+    const storeId = typeof body.storeId === "string" && body.storeId ? body.storeId : null;
+    const priceGp = body.priceGp;
+    if (!name || (storeId && !database.prepare("SELECT id FROM campaign_stores WHERE id = ? AND campaign_id = ?").get(storeId, campaign.id)) || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
+      response.status(400).json({ error: "Informe um nome e um preço válido em PO." });
+      return;
+    }
+    const priceCp = Math.round(priceGp * 100);
+    if (priceCp < 1 || priceCp > 100000000) {
+      response.status(400).json({ error: "O preço informado está fora do limite permitido." });
+      return;
+    }
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    database.prepare(
+      "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, enabled, created_by_user_id, store_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+    ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, account.id, storeId, now, now);
+    response.status(201).json({ ok: true, id });
+  });
+  
+  app.patch("/api/campaigns/:campaignId/economy/shop/:itemId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "master") {
+      response.status(403).json({ error: "Somente o Mestre pode administrar a loja." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    if (typeof request.body?.enabled !== "boolean") {
+      response.status(400).json({ error: "Informe se o item ficará disponível na loja." });
+      return;
+    }
+    const itemId = String(request.params.itemId);
+    const result = database.prepare(
+      "UPDATE campaign_shop_items SET enabled = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+    ).run(request.body.enabled ? 1 : 0, new Date().toISOString(), itemId, campaign.id);
+    if (result.changes === 0) {
+      response.status(404).json({ error: "Item não encontrado nesta loja." });
+      return;
+    }
+    response.json({ ok: true });
+  });
+  
+  app.post("/api/campaigns/:campaignId/economy/shop/:itemId/purchase", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    if (account.role !== "player") {
+      response.status(403).json({ error: "Somente jogadores podem comprar itens." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    if (!database.prepare("SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
+      .get(campaign.id, account.id)) {
+      response.status(403).json({ error: "Você não participa desta campanha." });
+      return;
+    }
+    const quantity = request.body?.quantity;
+    if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+      response.status(400).json({ error: "A quantidade precisa estar entre 1 e 99." });
+      return;
+    }
+    const itemId = String(request.params.itemId);
+    const now = new Date().toISOString();
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const item = database.prepare(
+        "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id WHERE i.id = ? AND i.campaign_id = ? AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1)",
+      ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number } | undefined;
+      if (!item) {
+        database.exec("ROLLBACK");
+        response.status(404).json({ error: "Este item não está disponível para compra." });
+        return;
+      }
+      const totalPrice = item.price_cp * quantity;
+      if (!Number.isSafeInteger(totalPrice)) {
+        database.exec("ROLLBACK");
+        response.status(400).json({ error: "O valor total da compra é muito alto." });
+        return;
+      }
+      database.prepare(
+        "INSERT OR IGNORE INTO campaign_wallets (campaign_id, player_user_id, balance_cp, updated_at) VALUES (?, ?, 0, ?)",
+      ).run(campaign.id, account.id, now);
+      const wallet = database.prepare(
+        "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaign.id, account.id) as { balance_cp: number };
+      if (wallet.balance_cp < totalPrice) {
+        database.exec("ROLLBACK");
+        response.status(409).json({ error: "Moedas insuficientes. Seu saldo é " + wallet.balance_cp + " PC." });
+        return;
+      }
+      const newBalance = wallet.balance_cp - totalPrice;
+      database.prepare(
+        "UPDATE campaign_wallets SET balance_cp = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+      ).run(newBalance, now, campaign.id, account.id);
+      const existing = database.prepare(
+        "SELECT id, quantity FROM campaign_inventory_items WHERE campaign_id = ? AND player_user_id = ? AND source_shop_item_id = ?",
+      ).get(campaign.id, account.id, item.id) as { id: string; quantity: number } | undefined;
+      if (existing) {
+        database.prepare(
+          "UPDATE campaign_inventory_items SET quantity = ?, image_asset_id = ?, updated_at = ? WHERE id = ?",
+        ).run(existing.quantity + quantity, item.image_asset_id, now, existing.id);
+      } else {
+        database.prepare(
+          "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, item.image_asset_id, quantity, now, now);
+      }
+      database.prepare(
+        "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+        "VALUES (?, ?, ?, ?, 'purchase', ?, ?, ?)",
+      ).run(randomUUID(), campaign.id, account.id, account.id, -totalPrice, "Compra: " + item.name + " ×" + quantity, now);
+      database.exec("COMMIT");
+      emitEconomyUpdate(campaign.id, account.id, campaign.owner_user_id);
+      response.json({ ok: true, balanceCp: newBalance, totalPriceCp: totalPrice });
+    } catch (error) {
+      database.exec("ROLLBACK");
+      response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível concluir a compra." });
+    }
+  });
+}
