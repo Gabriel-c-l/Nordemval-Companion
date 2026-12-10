@@ -727,6 +727,50 @@ test("security integration: campaign isolation, private data, files and sessions
       },
     );
     assert.equal(editAnotherPlayersPersonalCard.response.status, 403);
+
+    const moveBeyondPreviousBounds = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation/cards/personal-card-player-one/position",
+      {
+        method: "PATCH",
+        cookie: playerOne.cookie,
+        body: { x: -12000, y: 7600 },
+      },
+    );
+    assert.equal(moveBeyondPreviousBounds.response.status, 200, moveBeyondPreviousBounds.text);
+
+    const firstMovedBoard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation?board=personal",
+      { cookie: playerOne.cookie },
+    );
+    assert.equal(firstMovedBoard.data.cards[0].x, -12000);
+    assert.equal(firstMovedBoard.data.cards[0].y, 7600);
+
+    const moveMuchFurther = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation/cards/personal-card-player-one/position",
+      {
+        method: "PATCH",
+        cookie: playerOne.cookie,
+        body: { x: 250000, y: -150000 },
+      },
+    );
+    assert.equal(moveMuchFurther.response.status, 200, moveMuchFurther.text);
+
+    const farMovedBoard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation?board=personal",
+      { cookie: playerOne.cookie },
+    );
+    assert.equal(farMovedBoard.data.cards[0].x, 250000);
+    assert.equal(farMovedBoard.data.cards[0].y, -150000);
+
+    const unsafeCoordinate = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation/cards/personal-card-player-one/position",
+      {
+        method: "PATCH",
+        cookie: playerOne.cookie,
+        body: { x: Number.MAX_SAFE_INTEGER + 1, y: 0 },
+      },
+    );
+    assert.equal(unsafeCoordinate.response.status, 400);
   });
 
   await t.test("enforces resource-level access for direct image URLs", async () => {
