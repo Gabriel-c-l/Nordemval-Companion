@@ -11,7 +11,6 @@ import { createAuthenticationService, registerAuthRoutes, type Account, type Acc
 
 type PresenceStatus = "online" | "reconnecting";
 type Activity = "idle" | "reading" | "investigating" | "editing-character" | "managing-inventory" | "browsing-content";
-};
 type OnlineParticipant = Account & {
 activity: Activity; status: PresenceStatus; connectedAt: string; lastActivityAt: string; socketIds: Set<string>;
   campaignIds: string[]; pendingCampaignIds: string[];
