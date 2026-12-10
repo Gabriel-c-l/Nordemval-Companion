@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { io } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type NpcNote = { playerId: string; playerName: string; content: string; updatedAt: string };
@@ -64,12 +64,11 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
       })
       .catch((error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : "Não foi possível carregar os personagens."); })
       .finally(() => { if (active) setLoading(false); });
-    const socket = io({ autoConnect: false });
-    socket.on("campaign:npcs:update", (payload: { campaignId: string }) => {
+    const handleNpcUpdate = (payload: { campaignId: string }) => {
       if (payload?.campaignId === campaignId) void refresh().catch(() => undefined);
-    });
-    socket.connect();
-    return () => { active = false; socket.disconnect(); };
+    };
+    campaignSocket.on("campaign:npcs:update", handleNpcUpdate);
+    return () => { active = false; campaignSocket.off("campaign:npcs:update", handleNpcUpdate); };
   }, [campaignId, isMaster]);
 
   function resetForm() {
