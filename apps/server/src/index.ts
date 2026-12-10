@@ -486,11 +486,42 @@ const campaignAutosaveTimers = new Map<string, ReturnType<typeof setInterval>>()
 
 // Defensive defaults for the documented trusted-LAN HTTP deployment.
 // HSTS is intentionally omitted because the local setup currently uses HTTP.
+function originMatchesRequestHost(originValue: string, hostValue: string | undefined): boolean {
+  if (!hostValue) return false;
+  try {
+    const origin = new URL(originValue);
+    return (origin.protocol === "http:" || origin.protocol === "https:") &&
+      origin.host.toLowerCase() === hostValue.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+// Same-origin guard for cookie-authenticated mutations. The Vite proxy keeps
+// the browser's original Host header so LAN clients can use the same check.
 app.disable("x-powered-by");
 app.use((_request, response, next) => {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  next();
+});
+app.use((request, response, next) => {
+  if (!STATE_CHANGING_METHODS.has(request.method)) {
+    next();
+    return;
+  }
+  const origin = request.get("origin");
+  if (origin && !originMatchesRequestHost(origin, request.get("host"))) {
+    response.status(403).json({ error: "Origem da requisição não autorizada." });
+    return;
+  }
+  if (!origin && request.get("sec-fetch-site") === "cross-site") {
+    response.status(403).json({ error: "Origem da requisição não autorizada." });
+    return;
+  }
   next();
 });
 app.use(express.json({ limit: "1mb" }));
@@ -4421,6 +4452,15 @@ app.delete("/api/campaigns/:campaignId/investigation/connections/:connectionId",
 type AuthenticatedSocketData = SocketData & { authTokenHash: string };
 
 io.use((socket, next) => {
+const origin = socket.handshake.headers.origin;
+if (origin && !originMatchesRequestHost(origin, socket.handshake.headers.host)) {
+  next(new Error("ORIGIN_NOT_ALLOWED"));
+  return;
+}
+if (!origin && socket.handshake.headers["sec-fetch-site"] === "cross-site") {
+  next(new Error("ORIGIN_NOT_ALLOWED"));
+  return;
+}
 const token = parseCookie(socket.request.headers.cookie, AUTH_COOKIE_NAME);
 const session = token ? findAccountByToken(token) : null;
 if (!session) {
