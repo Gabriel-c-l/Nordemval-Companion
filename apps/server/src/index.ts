@@ -1081,6 +1081,8 @@ app.post(
 );
 
 app.get("/api/campaigns/:campaignId/images/:imageId", requireAuth, (request, response) => {
+  response.setHeader("Cache-Control", "private, no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
   const account = getAccount(request);
   const campaign = campaignForImages(String(request.params.campaignId), account);
   if (!campaign) {
