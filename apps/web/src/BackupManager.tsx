@@ -99,7 +99,7 @@ export function BackupManager() {
           <strong>Backup automático</strong>
           <span>Verificação a cada {data?.automaticIntervalHours ?? 24} hora(s), enquanto o servidor estiver ligado.</span>
         </div>
-        <button className="primary-button" type="button" onClick={() => void createBackup()} disabled={busy || loading}>
+        <button className="primary-button" type="button" onClick={() => void createBackup()} disabled={busy || loading || Boolean(restoringId)}>
           {busy ? "Criando backup…" : "Criar backup agora"}
         </button>
       </div>
