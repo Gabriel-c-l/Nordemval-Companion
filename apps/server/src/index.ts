@@ -15,6 +15,7 @@ import type { QuestAccessLevel, QuestStatus } from "./modules/quests/types.js";
 import { registerJournalRoutes } from "./modules/journal/routes.js";
 import { registerNpcRoutes } from "./modules/npcs/routes.js";
 import { registerPlanningRoutes } from "./modules/planning/routes.js";
+import { registerBackupRoutes } from "./modules/backups/routes.js";
 
 type PresenceStatus = "online" | "reconnecting";
 type Activity = "idle" | "reading" | "investigating" | "editing-character" | "managing-inventory" | "browsing-content";
@@ -65,6 +66,7 @@ type ServerToClientEvents = {
   "campaign:investigation:update": (payload: { campaignId: string }) => void;
   "campaign:npcs:update": (payload: { campaignId: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
+  "system:restored": (payload: { restoredAt: string }) => void;
 };
 type InterServerEvents = Record<string, never>;
 type SocketData = { account: Account };
@@ -816,6 +818,30 @@ response.json({ status: "ok", service: "nordemval-local-server", timestamp: new 
 
 registerAuthRoutes(app, database, io, authentication);
 
+registerBackupRoutes(app, {
+  database,
+  dataDirectory,
+  requireAuth,
+  getAccount,
+  getCampaignFolderPath,
+  afterRestore: () => {
+    for (const timer of reconnectTimers.values()) clearTimeout(timer);
+    reconnectTimers.clear();
+    onlineParticipants.clear();
+    participantIdBySocketId.clear();
+    for (const timer of campaignAutosaveTimers.values()) clearInterval(timer);
+    campaignAutosaveTimers.clear();
+    const restoredCampaigns = database.prepare(
+      "SELECT id, notes_autosave_minutes FROM campaigns",
+    ).all() as Array<{ id: string; notes_autosave_minutes: number }>;
+    for (const campaign of restoredCampaigns) {
+      startCampaignAutosave(campaign.id, campaign.notes_autosave_minutes);
+    }
+    broadcastPresence();
+    io.emit("system:restored", { restoredAt: new Date().toISOString() });
+  },
+});
+
 function campaignPlayerExists(campaignId: string, playerId: string): boolean {
   return Boolean(database.prepare(
     "SELECT 1 AS found FROM campaign_members m INNER JOIN users u ON u.id = m.user_id " +
@@ -905,6 +931,63 @@ function campaignImageExists(campaignId: string, imageId: unknown): imageId is s
   ).get(imageId, campaignId));
 }
 
+function campaignImageCanAccess(campaignId: string, imageId: unknown, account: Account): imageId is string {
+  if (!campaignImageExists(campaignId, imageId)) return false;
+  if (account.role === "master") return true;
+
+  const asset = database.prepare(
+    "SELECT uploaded_by_user_id FROM campaign_assets WHERE id = ? AND campaign_id = ?",
+  ).get(imageId, campaignId) as { uploaded_by_user_id: string } | undefined;
+  if (!asset) return false;
+  if (asset.uploaded_by_user_id === account.id) return true;
+
+  if (database.prepare(
+    "SELECT 1 AS found FROM campaign_npcs n WHERE n.campaign_id = ? AND n.image_asset_id = ? " +
+    "AND (n.access_level = 'all' OR EXISTS (SELECT 1 FROM campaign_npc_access a WHERE a.npc_id = n.id AND a.player_user_id = ?))",
+  ).get(campaignId, imageId, account.id)) return true;
+
+  if (database.prepare(
+    "SELECT 1 AS found FROM campaign_quests q WHERE q.campaign_id = ? AND q.image_asset_id = ? " +
+    "AND q.status <> 'draft' AND (q.access_level = 'all' OR EXISTS (" +
+    "SELECT 1 FROM campaign_quest_access a WHERE a.quest_id = q.id AND a.player_user_id = ?))",
+  ).get(campaignId, imageId, account.id)) return true;
+
+  if (database.prepare(
+    "SELECT 1 AS found FROM campaign_quest_objectives o INNER JOIN campaign_quests q ON q.id = o.quest_id " +
+    "WHERE q.campaign_id = ? AND o.image_asset_id = ? AND q.status <> 'draft' " +
+    "AND (q.access_level = 'all' OR EXISTS (" +
+    "SELECT 1 FROM campaign_quest_access a WHERE a.quest_id = q.id AND a.player_user_id = ?))",
+  ).get(campaignId, imageId, account.id)) return true;
+
+  const character = database.prepare(
+    "SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+  ).get(campaignId, account.id) as { data_json: string } | undefined;
+  if (character && parseCharacterSheet(character.data_json)?.portraitImageId === imageId) return true;
+
+  if (database.prepare(
+    "SELECT 1 AS found FROM campaign_inventory_items WHERE campaign_id = ? AND image_asset_id = ? AND player_user_id = ?",
+  ).get(campaignId, imageId, account.id)) return true;
+
+  if (database.prepare(
+    "SELECT 1 AS found FROM campaign_shop_items i WHERE i.campaign_id = ? AND i.image_asset_id = ? AND i.enabled = 1 " +
+    "AND (i.store_id IS NULL OR EXISTS (SELECT 1 FROM campaign_stores s WHERE s.id = i.store_id AND s.campaign_id = i.campaign_id AND s.enabled = 1))",
+  ).get(campaignId, imageId)) return true;
+
+  if (database.prepare(
+    "SELECT 1 AS found FROM campaign_investigation_cards c WHERE c.campaign_id = ? AND c.image_asset_id = ? " +
+    "AND (c.board_type = 'general' OR (c.board_type = 'personal' AND c.owner_player_id = ?))",
+  ).get(campaignId, imageId, account.id)) return true;
+
+  // Linking a source to the general board is an explicit share by the Master.
+  const sharedSources = database.prepare(
+    "SELECT source_type, source_id FROM campaign_investigation_cards " +
+    "WHERE campaign_id = ? AND board_type = 'general' AND source_type IS NOT NULL AND source_id IS NOT NULL",
+  ).all(campaignId) as Array<{ source_type: InvestigationSourceType; source_id: string }>;
+  return sharedSources.some((item) =>
+    resolveInvestigationSource(campaignId, item.source_type, item.source_id)?.imageAssetId === imageId,
+  );
+}
+
 function sniffImage(buffer: Buffer): { mimeType: string; extension: string } | null {
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
     return { mimeType: "image/png", extension: ".png" };
@@ -977,18 +1060,19 @@ app.get("/api/campaigns/:campaignId/images/:imageId", requireAuth, (request, res
     response.status(404).json({ error: "Imagem não encontrada ou sem acesso." });
     return;
   }
+  const imageId = String(request.params.imageId);
   const image = database.prepare(
     "SELECT stored_name, mime_type FROM campaign_assets WHERE id = ? AND campaign_id = ?",
-  ).get(String(request.params.imageId), campaign.id) as { stored_name: string; mime_type: string } | undefined;
-  if (!image) {
-    response.status(404).json({ error: "Imagem não encontrada." });
+  ).get(imageId, campaign.id) as { stored_name: string; mime_type: string } | undefined;
+  if (!image || !campaignImageCanAccess(campaign.id, imageId, account)) {
+    response.status(404).json({ error: "Imagem não encontrada ou sem permissão." });
     return;
   }
   const imagePath = join(getCampaignFolderPath(campaign), "assets", "images", image.stored_name);
   try {
     response.setHeader("Content-Type", image.mime_type);
     response.setHeader("X-Content-Type-Options", "nosniff");
-    response.setHeader("Cache-Control", "private, max-age=3600");
+    response.setHeader("Cache-Control", "private, no-store");
     response.send(readFileSync(imagePath));
   } catch {
     response.status(404).json({ error: "Arquivo de imagem não encontrado no armazenamento." });
@@ -1543,7 +1627,7 @@ app.post("/api/campaigns/:campaignId/character", requireAuth, (request, response
   }
 
   const character = normalizeCharacterSheet(request.body);
-  if (!character || !character.name.trim() || (character.portraitImageId && !campaignImageExists(campaign.id, character.portraitImageId))) {
+  if (!character || !character.name.trim() || (character.portraitImageId && !campaignImageCanAccess(campaign.id, character.portraitImageId, account))) {
     response.status(400).json({ error: "Informe pelo menos o nome do personagem." });
     return;
   }
@@ -1617,7 +1701,7 @@ app.put("/api/campaigns/:campaignId/character", requireAuth, (request, response)
     response.status(400).json({ error: "Os dados da ficha são inválidos." });
     return;
   }
-  if (submittedCharacter.portraitImageId && !campaignImageExists(campaign.id, submittedCharacter.portraitImageId)) {
+  if (submittedCharacter.portraitImageId && !campaignImageCanAccess(campaign.id, submittedCharacter.portraitImageId, account)) {
     response.status(400).json({ error: "A imagem escolhida não pertence a esta campanha." });
     return;
   }
@@ -2154,7 +2238,7 @@ app.post("/api/campaigns/:campaignId/investigation/cards", requireAuth, (request
     response.status(400).json({ error: "Informe um título, conteúdo e tipo válidos. O título deve ter de 2 a 120 caracteres." });
     return;
   }
-  if (input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) {
+  if (input.imageAssetId && !campaignImageCanAccess(campaign.id, input.imageAssetId, account)) {
     response.status(400).json({ error: "A imagem do cartão não pertence a esta campanha." });
     return;
   }
