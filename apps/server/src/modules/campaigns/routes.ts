@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import type { Application, Request, RequestHandler } from "express";
 import type { DatabaseSync } from "node:sqlite";
-import type { Account } from "../auth/auth.js";
+import type { Account, AccountRole } from "../auth/auth.js";
 
 type CampaignFolderReference = {
   id: string;
@@ -17,7 +17,7 @@ type CampaignPresenceState = {
   pendingCampaignIds: string[];
 };
 
-type CampaignInvitation = {
+type Invitation = {
   id: string;
   campaignId: string;
   campaignName: string;
@@ -39,7 +39,7 @@ type CampaignDependencies = {
   stopCampaignAutosave: (campaignId: string) => void;
   getOnlineParticipant: (userId: string) => CampaignPresenceState | undefined;
   broadcastPresence: () => void;
-  emitInvitation: (userId: string, invitation: CampaignInvitation) => void;
+  emitInvitation: (userId: string, invitation: Invitation) => void;
   emitCampaignDeleted: (userId: string, campaignId: string) => void;
 };
 
