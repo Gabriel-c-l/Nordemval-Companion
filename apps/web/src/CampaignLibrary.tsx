@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { io } from "socket.io-client";
+import { campaignSocket } from "./realtime";
 
 type AccessLevel = "private" | "all" | "selected";
 type LibraryFolder = { id: string; name: string; createdAt: string };
@@ -189,8 +189,7 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster, soundEnabl
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Não foi possível abrir a biblioteca."))
       .finally(() => { if (active) setLoading(false); });
 
-    const socket = io({ autoConnect: false });
-    socket.on("campaign:library:update", (payload: { campaignId: string; fileId: string; fileName: string }) => {
+    const handleLibraryUpdate = (payload: { campaignId: string; fileId: string; fileName: string }) => {
       if (payload?.campaignId !== campaignId) return;
       void load().then(() => {
         if (active && !isMaster && payload.fileName) {
@@ -199,9 +198,9 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster, soundEnabl
           setMessage("Biblioteca atualizada.");
         }
       }).catch(() => undefined);
-    });
-    socket.connect();
-    return () => { active = false; socket.disconnect(); };
+    };
+    campaignSocket.on("campaign:library:update", handleLibraryUpdate);
+    return () => { active = false; campaignSocket.off("campaign:library:update", handleLibraryUpdate); };
   }, [campaignId, isMaster]);
 
   useEffect(() => {
