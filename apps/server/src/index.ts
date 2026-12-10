@@ -939,8 +939,9 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
     "SELECT uploaded_by_user_id FROM campaign_assets WHERE id = ? AND campaign_id = ?",
   ).get(imageId, campaignId) as { uploaded_by_user_id: string } | undefined;
   if (!asset) return false;
-  if (asset.uploaded_by_user_id === account.id) return true;
 
+  // A referenced asset inherits the permissions of its owning resource. The uploader
+  // does not retain access after the Master attaches it to a resource they cannot see.
   if (database.prepare(
     "SELECT 1 AS found FROM campaign_npcs n WHERE n.campaign_id = ? AND n.image_asset_id = ? " +
     "AND (n.access_level = 'all' OR EXISTS (SELECT 1 FROM campaign_npc_access a WHERE a.npc_id = n.id AND a.player_user_id = ?))",
@@ -959,10 +960,10 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
     "SELECT 1 FROM campaign_quest_access a WHERE a.quest_id = q.id AND a.player_user_id = ?))",
   ).get(campaignId, imageId, account.id)) return true;
 
-  const character = database.prepare(
+  const ownCharacter = database.prepare(
     "SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
   ).get(campaignId, account.id) as { data_json: string } | undefined;
-  if (character && parseCharacterSheet(character.data_json)?.portraitImageId === imageId) return true;
+  if (ownCharacter && parseCharacterSheet(ownCharacter.data_json)?.portraitImageId === imageId) return true;
 
   if (database.prepare(
     "SELECT 1 AS found FROM campaign_inventory_items WHERE campaign_id = ? AND image_asset_id = ? AND player_user_id = ?",
@@ -983,9 +984,35 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
     "SELECT source_type, source_id FROM campaign_investigation_cards " +
     "WHERE campaign_id = ? AND board_type = 'general' AND source_type IS NOT NULL AND source_id IS NOT NULL",
   ).all(campaignId) as Array<{ source_type: InvestigationSourceType; source_id: string }>;
-  return sharedSources.some((item) =>
+  if (sharedSources.some((item) =>
     resolveInvestigationSource(campaignId, item.source_type, item.source_id)?.imageAssetId === imageId,
-  );
+  )) return true;
+
+  // Uploaders may preview their own newly uploaded image until it is attached. Once a
+  // resource references it, access is decided only by that resource's visibility.
+  const referenced =
+    Boolean(database.prepare("SELECT 1 FROM campaign_npcs WHERE campaign_id = ? AND image_asset_id = ?")
+      .get(campaignId, imageId)) ||
+    Boolean(database.prepare("SELECT 1 FROM campaign_quests WHERE campaign_id = ? AND image_asset_id = ?")
+      .get(campaignId, imageId)) ||
+    Boolean(database.prepare(
+      "SELECT 1 FROM campaign_quest_objectives o INNER JOIN campaign_quests q ON q.id = o.quest_id " +
+      "WHERE q.campaign_id = ? AND o.image_asset_id = ?",
+    ).get(campaignId, imageId)) ||
+    Boolean(database.prepare(
+      "SELECT 1 FROM campaign_inventory_items WHERE campaign_id = ? AND image_asset_id = ?",
+    ).get(campaignId, imageId)) ||
+    Boolean(database.prepare(
+      "SELECT 1 FROM campaign_shop_items WHERE campaign_id = ? AND image_asset_id = ?",
+    ).get(campaignId, imageId)) ||
+    Boolean(database.prepare(
+      "SELECT 1 FROM campaign_investigation_cards WHERE campaign_id = ? AND image_asset_id = ?",
+    ).get(campaignId, imageId)) ||
+    (database.prepare("SELECT data_json FROM campaign_characters WHERE campaign_id = ?")
+      .all(campaignId) as Array<{ data_json: string }>).some((row) =>
+        parseCharacterSheet(row.data_json)?.portraitImageId === imageId,
+      );
+  return !referenced && asset.uploaded_by_user_id === account.id;
 }
 
 function sniffImage(buffer: Buffer): { mimeType: string; extension: string } | null {
