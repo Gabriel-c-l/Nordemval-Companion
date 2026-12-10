@@ -56,8 +56,20 @@ export function CampaignImageField({ campaignId, imageId, label = "Imagem", onCh
   const url = campaignImageUrl(campaignId, imageId);
   return (
     <div className="campaign-image-field">
-      <label>{label}
-        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void upload(event)} disabled={busy} />
+      <label className="campaign-image-upload">
+        <span className="campaign-image-upload-icon" aria-hidden="true">✧</span>
+        <span className="campaign-image-upload-copy">
+          <strong>{label}</strong>
+          <small>Adicione um retrato, artefato ou ilustração à crônica · PNG, JPEG, WebP ou GIF · até 8 MB</small>
+        </span>
+        <span className="campaign-image-upload-action">{busy ? "Invocando imagem…" : "Escolher imagem"}</span>
+        <input
+          type="file"
+          aria-label={"Escolher imagem para " + label}
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          onChange={(event) => void upload(event)}
+          disabled={busy}
+        />
       </label>
       {url && (
         <div className="campaign-image-preview">
