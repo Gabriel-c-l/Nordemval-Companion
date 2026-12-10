@@ -524,16 +524,17 @@ app.use((request, response, next) => {
   }
   next();
 });
-app.use(express.json({ limit: "1mb" }));
-
 // Authentication and setup responses contain account/session state. Never let
 // browsers or intermediate caches retain either successful or failed results.
+// Keep this before body parsing so malformed JSON responses receive the policy too.
 app.use((request, response, next) => {
   if (request.path === "/api/setup" || request.path === "/api/auth" || request.path.startsWith("/api/auth/")) {
     response.setHeader("Cache-Control", "no-store");
   }
   next();
 });
+
+app.use(express.json({ limit: "1mb" }));
 
 function normalizeName(value: string): string {
 return value.trim().normalize("NFKC").toLocaleLowerCase("pt-BR");
