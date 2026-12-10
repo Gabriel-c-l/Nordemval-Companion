@@ -11,6 +11,7 @@ type InventoryItem = {
   imageAssetId: string | null;
   imageUrl: string | null;
   quantity: number;
+  equipmentSlot: string | null;
   createdAt: string;
 };
 type ShopItem = {
@@ -22,6 +23,10 @@ type ShopItem = {
   imageUrl: string | null;
   priceCp: number;
   enabled: boolean;
+  storeId: string | null;
+  storeName: string | null;
+  storeRegion: string | null;
+  storeEnabled: boolean;
   createdAt: string;
 };
 type Transaction = {
@@ -41,12 +46,15 @@ type PlayerEconomy = {
   inventory: InventoryItem[];
 };
 type EconomyState = {
+  currentPlayerId: string;
   wallet: { balanceCp: number };
   inventory: InventoryItem[];
   players: PlayerEconomy[];
   shopItems: ShopItem[];
   transactions: Transaction[];
+  stores: Store[];
 };
+type Store = { id: string; name: string; region: string; enabled: boolean; createdAt: string; updatedAt: string };
 type Props = { campaignId: string; campaignName: string; isMaster: boolean };
 type ApiError = { error?: string };
 
@@ -99,7 +107,7 @@ function formatDate(value: string): string {
 }
 
 function emptyState(): EconomyState {
-  return { wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], transactions: [] };
+  return { currentPlayerId: "", wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], transactions: [], stores: [] };
 }
 
 export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
@@ -122,24 +130,32 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   const [shopPriceGp, setShopPriceGp] = useState("1");
   const [shopImageId, setShopImageId] = useState<string | null>(null);
   const [purchaseQuantities, setPurchaseQuantities] = useState<Record<string, string>>({});
+  const [storeName, setStoreName] = useState("");
+  const [storeRegion, setStoreRegion] = useState("");
+  const [selectedStoreId, setSelectedStoreId] = useState("");
+  const [selectedInventoryItemId, setSelectedInventoryItemId] = useState("");
 
   async function refresh() {
     const response = await request<Record<string, unknown>>("/api/campaigns/" + campaignId + "/economy");
     if (isMaster) {
       setData({
+        currentPlayerId: "",
         wallet: { balanceCp: 0 },
         inventory: [],
         players: Array.isArray(response.players) ? response.players as PlayerEconomy[] : [],
         shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+        stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
       });
     } else {
       setData({
+        currentPlayerId: typeof response.currentPlayerId === "string" ? response.currentPlayerId : "",
         wallet: response.wallet as { balanceCp: number } || { balanceCp: 0 },
         inventory: Array.isArray(response.inventory) ? response.inventory as InventoryItem[] : [],
         players: [],
         shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+        stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
       });
     }
   }
@@ -152,19 +168,23 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         if (!active) return;
         if (isMaster) {
           setData({
+            currentPlayerId: "",
             wallet: { balanceCp: 0 },
             inventory: [],
             players: Array.isArray(response.players) ? response.players as PlayerEconomy[] : [],
             shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
             transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+            stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
           });
         } else {
           setData({
+            currentPlayerId: typeof response.currentPlayerId === "string" ? response.currentPlayerId : "",
             wallet: response.wallet as { balanceCp: number } || { balanceCp: 0 },
             inventory: Array.isArray(response.inventory) ? response.inventory as InventoryItem[] : [],
             players: [],
             shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
             transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+            stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
           });
         }
       })
@@ -179,18 +199,22 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             if (!active) return;
             if (isMaster) {
               setData({
+                currentPlayerId: "",
                 wallet: { balanceCp: 0 }, inventory: [],
                 players: Array.isArray(response.players) ? response.players as PlayerEconomy[] : [],
                 shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
                 transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+                stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
               });
             } else {
               setData({
+                currentPlayerId: typeof response.currentPlayerId === "string" ? response.currentPlayerId : "",
                 wallet: response.wallet as { balanceCp: number } || { balanceCp: 0 },
                 inventory: Array.isArray(response.inventory) ? response.inventory as InventoryItem[] : [],
                 players: [],
                 shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
                 transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+                stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
               });
             }
           })
@@ -207,6 +231,11 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
       setSelectedPlayerId(data.players[0].playerId);
     }
   }, [data.players, selectedPlayerId]);
+
+  useEffect(() => {
+    if (!selectedStoreId && data.stores.length > 0) setSelectedStoreId(data.stores[0].id);
+    if (selectedStoreId && data.stores.length > 0 && !data.stores.some((store) => store.id === selectedStoreId)) setSelectedStoreId(data.stores[0].id);
+  }, [data.stores, selectedStoreId]);
 
   async function perform(action: () => Promise<unknown>, successMessage: string) {
     setBusy(true);
@@ -261,8 +290,8 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/shop", {
       method: "POST",
-      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId }),
-    }), "Item adicionado à loja.");
+      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId, storeId: selectedStoreId || null }),
+    }), "Item adicionado ao catálogo da loja.");
     setShopName("");
     setShopDescription("");
     setShopPriceGp("1");
@@ -274,6 +303,23 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
       method: "PATCH",
       body: JSON.stringify({ enabled: !item.enabled }),
     }), item.enabled ? "Item ocultado da loja." : "Item disponibilizado na loja.");
+  }
+
+  function createStore(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (storeName.trim().length < 2 || storeRegion.trim().length < 2) { setMessage("Informe o nome da loja e a região."); return; }
+    void perform(() => request<{ id: string }>("/api/campaigns/" + campaignId + "/economy/stores", { method: "POST", body: JSON.stringify({ name: storeName, region: storeRegion }) }).then((result) => { setSelectedStoreId(result.id); }), "Loja salva. Ela fica fechada até você liberar para os jogadores.");
+    setStoreName(""); setStoreRegion("");
+  }
+
+  function toggleStore(store: Store) {
+    void perform(() => request("/api/campaigns/" + campaignId + "/economy/stores/" + store.id, { method: "PATCH", body: JSON.stringify({ enabled: !store.enabled }) }), store.enabled ? "A loja foi fechada para os jogadores." : "A loja foi liberada para os jogadores.");
+  }
+
+  const equipmentSlots = [["head", "Cabeça"], ["body", "Peitoral"], ["hands", "Mãos"], ["feet", "Pés"], ["main_hand", "Mão principal"], ["off_hand", "Mão secundária"], ["accessory", "Acessório"]] as const;
+  function equipItem(item: InventoryItem, slot: string | null) {
+    if (!data.currentPlayerId) return;
+    void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + data.currentPlayerId + "/inventory/" + item.id + "/equip", { method: "PATCH", body: JSON.stringify({ slot }) }), slot ? item.name + " equipado." : item.name + " guardado na mochila.");
   }
 
   function revokeItem(playerId: string, item: InventoryItem) {
@@ -380,7 +426,15 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
           </section>
 
           <section className="economy-section">
-            <div className="character-section-heading"><div><h3>Catálogo da loja</h3><p>Crie itens e escolha quando eles estarão disponíveis para compra.</p></div></div>
+            <div className="character-section-heading"><div><h3>Lojas do mundo</h3><p>Salve uma loja por região. Os itens ficam guardados no catálogo até você abrir as portas para o grupo.</p></div></div>
+            <form className="economy-store-create" onSubmit={createStore}>
+              <label>Nome da loja<input value={storeName} onChange={(event) => setStoreName(event.target.value)} maxLength={80} placeholder="Ex.: Ferreiro de Valedouro" required /></label>
+              <label>Região<input value={storeRegion} onChange={(event) => setStoreRegion(event.target.value)} maxLength={100} placeholder="Cidade, estrada ou reino" required /></label>
+              <button className="primary-button" type="submit" disabled={busy}>Salvar loja fechada</button>
+            </form>
+            <div className="economy-store-list">{data.stores.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhuma loja criada</strong><p>Cadastre uma região e monte o estoque abaixo.</p></div> : data.stores.map((store) => <article className={store.enabled ? "economy-store-card open" : "economy-store-card"} key={store.id}><div><span className="eyebrow">{store.region}</span><strong>{store.name}</strong><span>{data.shopItems.filter((item) => item.storeId === store.id).length} itens no estoque salvo</span></div><span className={store.enabled ? "economy-availability available" : "economy-availability"}>{store.enabled ? "Aberta aos jogadores" : "Fechada"}</span><button className={store.enabled ? "secondary-button compact-button" : "primary-button"} type="button" disabled={busy} onClick={() => toggleStore(store)}>{store.enabled ? "Fechar loja" : "Liberar loja"}</button></article>)}</div>
+            <div className="character-section-heading"><div><h3>Catálogo de itens</h3><p>Selecione a loja de destino. O estoque só aparece para o grupo quando a loja estiver aberta.</p></div></div>
+            <label className="economy-store-selector">Editar estoque<select value={selectedStoreId} onChange={(event) => setSelectedStoreId(event.target.value)}><option value="">Estoque geral / legado</option>{data.stores.map((store) => <option key={store.id} value={store.id}>{store.name} · {store.region}</option>)}</select></label>
             <form className="economy-shop-create" onSubmit={createShopItem}>
               <label>Nome<input value={shopName} onChange={(event) => setShopName(event.target.value)} maxLength={100} placeholder="Nome do item" required /></label>
               <label>Categoria<select value={shopCategory} onChange={(event) => setShopCategory(event.target.value)}>{categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
@@ -394,7 +448,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 data.shopItems.map((item) => (
                   <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
+                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : "Estoque geral · "}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-actions">
                       <span className={item.enabled ? "economy-availability available" : "economy-availability"}>{item.enabled ? "Disponível" : "Indisponível"}</span>
                       <button className="secondary-button compact-button" type="button" onClick={() => toggleShopItem(item)} disabled={busy}>{item.enabled ? "Ocultar" : "Disponibilizar"}</button>
@@ -416,16 +470,22 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
           </section>
 
           <section className="economy-section">
-            <div className="character-section-heading"><div><h3>Meu inventário</h3><p>Itens recebidos do Mestre ou comprados na loja.</p></div><span className="count-badge">{data.inventory.length}</span></div>
+            <div className="character-section-heading"><div><h3>Sua mochila</h3><p>Arraste equipamentos até um espaço. No celular, selecione o espaço no próprio item.</p></div><span className="count-badge">{data.inventory.length}</span></div>
             {data.inventory.length === 0 ? <div className="empty-state compact-empty"><strong>Seu inventário está vazio</strong><p>O Mestre pode enviar itens ou você pode comprar na loja da campanha.</p></div> :
-              <div className="economy-inventory-list">
-                {data.inventory.map((item) => (
-                  <article className="economy-inventory-card" key={item.id} id={"source-inventory-" + item.id}>
-                    {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · Quantidade: {item.quantity}</span>{item.description && <p>{item.description}</p>}</div>
-                  </article>
-                ))}
+              <div className="economy-backpack-layout">
+                <div className="economy-backpack"><div className="backpack-heading"><span>✦</span><strong>Conteúdo da mochila</strong><small>{data.inventory.length} volumes</small></div><div className="economy-inventory-list">
+                  {data.inventory.map((item) => {
+                    const wearable = ["equipment", "weapon", "armor"].includes(item.category);
+                    return <article className={selectedInventoryItemId === item.id ? "economy-inventory-card selected" : "economy-inventory-card"} key={item.id} id={"source-inventory-" + item.id} draggable={wearable} onDragStart={(event) => { event.dataTransfer.setData("text/plain", item.id); event.dataTransfer.effectAllowed = "move"; }} onClick={() => setSelectedInventoryItemId(item.id)}>
+                      {item.imageAssetId ? <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} /> : <span className="backpack-item-glyph">{item.category === "weapon" ? "⚔" : item.category === "armor" ? "⬡" : item.category === "consumable" ? "⚗" : "✦"}</span>}
+                      <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · ×{item.quantity}{item.equipmentSlot ? " · Equipado" : ""}</span></div>
+                      {wearable && <select aria-label={"Equipar " + item.name} value={item.equipmentSlot ?? ""} onClick={(event) => event.stopPropagation()} onChange={(event) => equipItem(item, event.target.value || null)}><option value="">Mochila</option>{equipmentSlots.map(([slot, label]) => <option value={slot} key={slot}>{label}</option>)}</select>}
+                    </article>;
+                  })}
+                </div></div>
+                <div className="equipment-paperdoll"><div className="backpack-heading"><span>♙</span><strong>Equipamentos</strong></div><div className="equipment-slots-grid">{equipmentSlots.map(([slot, label]) => { const item = data.inventory.find((entry) => entry.equipmentSlot === slot); return <button key={slot} type="button" className={item ? "equipment-slot filled" : "equipment-slot"} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }} onDrop={(event) => { event.preventDefault(); const dragged = data.inventory.find((entry) => entry.id === event.dataTransfer.getData("text/plain")); if (dragged) equipItem(dragged, slot); }} onClick={() => { if (selectedInventoryItemId) { const selected = data.inventory.find((entry) => entry.id === selectedInventoryItemId); if (selected && ["equipment", "weapon", "armor"].includes(selected.category)) equipItem(selected, slot); } }}><span>{slot === "head" ? "◉" : slot === "body" ? "⬡" : slot === "main_hand" ? "⚔" : slot === "off_hand" ? "⛨" : slot === "feet" ? "⌁" : slot === "hands" ? "♧" : "✧"}</span><strong>{label}</strong><small>{item?.name ?? "Arraste aqui"}</small></button>; })}</div><p className="equipment-hint">Escolha um item da mochila e toque em um espaço para equipar.</p></div>
               </div>}
+            {selectedInventoryItemId && data.inventory.find((item) => item.id === selectedInventoryItemId) && <aside className="backpack-item-details"><strong>{data.inventory.find((item) => item.id === selectedInventoryItemId)?.name}</strong><p>{data.inventory.find((item) => item.id === selectedInventoryItemId)?.description || "Nenhuma descrição registrada para este item."}</p><button className="secondary-button compact-button" type="button" onClick={() => setSelectedInventoryItemId("")}>Fechar detalhes</button></aside>}
           </section>
 
           <section className="economy-section">
@@ -435,7 +495,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 {data.shopItems.map((item) => (
                   <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
+                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : ""}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-buy">
                       <label>Quantidade<input type="number" min="1" max="99" value={purchaseQuantities[item.id] || "1"} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
                       <button className="primary-button" type="button" onClick={() => purchase(item)} disabled={busy}>Comprar</button>

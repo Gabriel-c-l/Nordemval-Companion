@@ -6,6 +6,7 @@ import { CharacterJournal } from "./CharacterJournal";
 import { Quests } from "./Quests";
 import { InvestigationBoard } from "./InvestigationBoard";
 import { KnownCharacters } from "./KnownCharacters";
+import { CampaignPlanning } from "./CampaignPlanning";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type AccountRole = "master" | "player";
@@ -69,7 +70,6 @@ const activityLabels: Record<Activity, string> = {
   "managing-inventory": "Organizando inventário",
   "browsing-content": "Explorando arquivos",
 };
-const activityOptions = Object.entries(activityLabels) as [Activity, string][];
 
 const LEVEL_XP_THRESHOLDS = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000] as const;
 function nextLevelRequirement(level: number): { level: number; experience: number } | null {
@@ -306,6 +306,8 @@ export default function App() {
   const [selectedCampaignByPlayer, setSelectedCampaignByPlayer] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<Activity>("idle");
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState("home");
+  const [soundEnabled, setSoundEnabled] = useState(false);
   const [campaignNotes, setCampaignNotes] = useState<CampaignNote[]>([]);
   const [noteDraft, setNoteDraft] = useState("");
   const [notesReady, setNotesReady] = useState(false);
@@ -330,6 +332,7 @@ export default function App() {
   const [newEntrySource, setNewEntrySource] = useState("");
   const characterRevisionRef = useRef(0);
   const selectedCampaignRef = useRef<string | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
   selectedCampaignRef.current = selectedCampaignId;
   const [busy, setBusy] = useState(false);
 
@@ -717,6 +720,20 @@ export default function App() {
     socket.emit("activity:update", nextActivity);
   }
 
+  function navigateSection(section: string) {
+    setActiveSection(section);
+    const nextActivity: Activity = section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
+    updateActivity(nextActivity);
+    if (soundEnabled) {
+      const context = audioContextRef.current ?? new AudioContext();
+      audioContextRef.current = context;
+      const tone = context.createOscillator(); const volume = context.createGain();
+      tone.type = "sine"; tone.frequency.value = 587.33; volume.gain.setValueAtTime(0.0001, context.currentTime);
+      volume.gain.exponentialRampToValueAtTime(0.035, context.currentTime + 0.018); volume.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.13);
+      tone.connect(volume); volume.connect(context.destination); tone.start(); tone.stop(context.currentTime + 0.14);
+    }
+  }
+
   function updateCharacter(patch: Partial<CharacterSheet>) {
     characterRevisionRef.current += 1;
     setCharacterSheet((current) => ({ ...current, ...patch }));
@@ -812,7 +829,7 @@ export default function App() {
 
   if (!account) {
     return (
-      <main className="dev-shell auth-shell">
+      <main className="dev-shell auth-shell auth-journey">
         <header className="topbar">
           <div>
             <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
@@ -821,6 +838,13 @@ export default function App() {
           <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
         </header>
 
+        <section className="auth-hero">
+          <p className="eyebrow">SEU CADERNO DE CAMPANHA</p>
+          <h2>Histórias grandiosas começam com uma boa preparação.</h2>
+          <p>Reúna personagens, lugares, pistas e ideias. A aventura continua nas mãos de quem conta.</p>
+          <div className="auth-emblem" aria-hidden="true">✦</div>
+          <span>ABRA O LIVRO · ACENDA A IMAGINAÇÃO · PREPARE-SE</span>
+        </section>
         <section className="auth-panel">
           <div className="panel-heading">
             <div>
@@ -877,7 +901,7 @@ export default function App() {
   const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
 
   return (
-    <main className="dev-shell">
+    <main className="dev-shell app-shell" data-section={activeSection}>
       <header className="topbar">
         <div>
           <p className="eyebrow">LOCAL CAMPAIGN SERVER</p>
@@ -888,9 +912,28 @@ export default function App() {
           <span className={connected ? "connection-pill is-online" : "connection-pill is-reconnecting"}>
             {connected ? "Servidor conectado" : "Reconectando servidor…"}
           </span>
+          <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Som desligado"}</button>
           <button className="secondary-button compact-button" type="button" onClick={logout} disabled={busy}>Sair da conta</button>
         </div>
       </header>
+
+      <nav className="campaign-navigation" aria-label="Menu da campanha">
+        <button className={activeSection === "home" ? "active" : ""} onClick={() => navigateSection("home")} type="button"><span>⌂</span>Visão geral</button>
+        {selectedCampaignId && <>
+          <span className="navigation-divider" />
+          <button className={activeSection === "character" ? "active" : ""} onClick={() => navigateSection("character")} type="button"><span>♙</span>Personagens</button>
+          <button className={activeSection === "library" ? "active" : ""} onClick={() => navigateSection("library")} type="button"><span>▤</span>Biblioteca</button>
+          <button className={activeSection === "economy" ? "active" : ""} onClick={() => navigateSection("economy")} type="button"><span>◈</span>Inventário e lojas</button>
+          <button className={activeSection === "investigation" ? "active" : ""} onClick={() => navigateSection("investigation")} type="button"><span>⌕</span>Investigação</button>
+          <button className={activeSection === "quests" ? "active" : ""} onClick={() => navigateSection("quests")} type="button"><span>⚑</span>Missões</button>
+          <button className={activeSection === "npcs" ? "active" : ""} onClick={() => navigateSection("npcs")} type="button"><span>♧</span>Personagens conhecidos</button>
+          <button className={activeSection === "journal" ? "active" : ""} onClick={() => navigateSection("journal")} type="button"><span>✎</span>Diário</button>
+          {isMaster && <button className={activeSection === "planning" ? "active" : ""} onClick={() => navigateSection("planning")} type="button"><span>✧</span>Arcos e sessões</button>}
+          <button className={activeSection === "notes" ? "active" : ""} onClick={() => navigateSection("notes")} type="button"><span>☷</span>Notas da campanha</button>
+        </>}
+      </nav>
+
+      {selectedCampaignId && <div className="active-campaign-ribbon"><span>REGISTRO ATUAL</span><strong>{campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name}</strong><button type="button" onClick={() => { setSelectedCampaignId(null); navigateSection("home"); }}>Trocar campanha</button></div>}
 
       <section className="dev-banner">
         <strong>Servidor local</strong>
@@ -899,7 +942,7 @@ export default function App() {
 
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
 
-      <div className="dashboard-grid">
+      <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}><div className="dashboard-grid">
         <section className="panel">
           <div className="panel-heading">
             <div>
@@ -1039,7 +1082,7 @@ export default function App() {
         )}
       </div>
 
-      <section className="panel activity-panel">
+      <section className="panel activity-panel" data-screen="home">
         <div className="panel-heading">
           <div>
             <p className="eyebrow">PRESENCE</p>
@@ -1062,20 +1105,16 @@ export default function App() {
               </li>
             ))}
           </ul>
-          <div className="activity-control">
-            <label htmlFor="activity-select">Atividade de teste</label>
-            <select id="activity-select" value={activity} onChange={(event) => updateActivity(event.target.value as Activity)}>
-              {activityOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </div>
+          <div className="activity-control"><strong>Sua presença</strong><span className="presence-status online">{activityLabels[activity]}</span><p>O app atualiza esta atividade conforme você navega entre as áreas.</p></div>
         </div>
       </section>
+      </div>
 
 
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
         isMaster ? (
-          <section className="panel character-panel">
+          <section className="panel character-panel" data-screen="character" style={{ display: activeSection === "character" ? undefined : "none" }}>
             <div className="panel-heading">
               <div>
                 <p className="eyebrow">CHARACTER SHEETS</p>
@@ -1106,7 +1145,7 @@ export default function App() {
             )}
           </section>
         ) : (
-          <section className="panel character-panel" id={"source-character-" + account?.id}>
+          <section className="panel character-panel" id={"source-character-" + account?.id} data-screen="character" style={{ display: activeSection === "character" ? undefined : "none" }}>
             <div className="panel-heading">
               <div>
                 <p className="eyebrow">MY CHARACTER</p>
@@ -1285,55 +1324,62 @@ export default function App() {
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <CampaignLibrary
+        <div data-screen="library" style={{ display: activeSection === "library" ? undefined : "none" }}><CampaignLibrary
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
-        />
+        /></div>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <CampaignEconomy
+        <div data-screen="economy" style={{ display: activeSection === "economy" ? undefined : "none" }}><CampaignEconomy
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
-        />
+        /></div>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <InvestigationBoard
+        <div data-screen="investigation" style={{ display: activeSection === "investigation" ? undefined : "none" }}><InvestigationBoard
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
-        />
+          onNavigate={navigateSection}
+        /></div>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <Quests
+        <div data-screen="quests" style={{ display: activeSection === "quests" ? undefined : "none" }}><Quests
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
-        />
+        /></div>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <KnownCharacters
+        <div data-screen="npcs" style={{ display: activeSection === "npcs" ? undefined : "none" }}><KnownCharacters
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
-        />
+        /></div>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <CharacterJournal
+        <div data-screen="journal" style={{ display: activeSection === "journal" ? undefined : "none" }}><CharacterJournal
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
-        />
+        /></div>
+      )}
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && isMaster && (
+        <div data-screen="planning" style={{ display: activeSection === "planning" ? undefined : "none" }}>
+          <CampaignPlanning campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} />
+        </div>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
-        <section className="panel notes-panel">
+        <section className="panel notes-panel" data-screen="notes" style={{ display: activeSection === "notes" ? undefined : "none" }}>
           <div className="panel-heading">
             <div>
               <p className="eyebrow">CAMPAIGN NOTES</p>

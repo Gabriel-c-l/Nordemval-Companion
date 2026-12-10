@@ -78,9 +78,9 @@ function formatBoardDate(value: string): string {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
-type Props = { campaignId: string; campaignName: string; isMaster: boolean };
+type Props = { campaignId: string; campaignName: string; isMaster: boolean; onNavigate: (section: string) => void };
 
-export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props) {
+export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavigate }: Props) {
   const [data, setData] = useState<InvestigationData>(emptyData);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -578,16 +578,20 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
 
   function openOriginal(card: InvestigationCard): void {
     if (!card.sourceType || !card.sourceId) return;
-    const target = document.getElementById("source-" + card.sourceType + "-" + card.sourceId);
-    if (target) {
+    const sectionByType: Record<string, string> = { inventory: "economy", shop: "economy", quest: "quests", objective: "quests", npc: "npcs", library: "library", journal: "journal", character: "character", character_entry: "character", campaign_note: "notes" };
+    onNavigate(sectionByType[card.sourceType] ?? "home");
+    window.setTimeout(() => {
+      const target = document.getElementById("source-" + card.sourceType + "-" + card.sourceId);
+      if (!target) {
+        setMessage("A origem continua vinculada e atualizada neste cartão. O conteúdo original não aparece no seu painel de campanha.");
+        return;
+      }
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.click();
       if (card.sourceType === "library") target.querySelector<HTMLAnchorElement>("a[href]")?.click();
       target.classList.add("investigation-source-focus");
       window.setTimeout(() => target.classList.remove("investigation-source-focus"), 1800);
-    } else {
-      setMessage("A origem continua vinculada e atualizada neste cartão. O conteúdo original não aparece no seu painel de campanha.");
-    }
+    }, 60);
   }
 
   function startPan(event: PointerEvent<HTMLDivElement>): void {

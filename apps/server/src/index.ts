@@ -174,8 +174,19 @@ CREATE TABLE IF NOT EXISTS campaign_shop_items (
   price_cp INTEGER NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_by_user_id TEXT NOT NULL REFERENCES users(id),
+  store_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_stores (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  region TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (campaign_id, name, region)
 );
 CREATE TABLE IF NOT EXISTS campaign_economy_transactions (
   id TEXT PRIMARY KEY,
@@ -319,6 +330,38 @@ CREATE TABLE IF NOT EXISTS campaign_investigation_connections (
   UNIQUE (campaign_id, source_card_id, target_card_id),
   CHECK (source_card_id <> target_card_id)
 );
+CREATE TABLE IF NOT EXISTS campaign_story_arcs (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'idea' CHECK (status IN ('idea', 'preparing', 'active', 'paused', 'completed')),
+  private_notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_story_links (
+  arc_id TEXT NOT NULL REFERENCES campaign_story_arcs(id) ON DELETE CASCADE,
+  source_type TEXT NOT NULL CHECK (source_type IN ('quest', 'npc', 'library', 'investigation')),
+  source_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (arc_id, source_type, source_id)
+);
+CREATE TABLE IF NOT EXISTS campaign_session_plans (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  arc_id TEXT REFERENCES campaign_story_arcs(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  scheduled_at TEXT,
+  agenda TEXT NOT NULL DEFAULT '',
+  private_notes TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  next_steps TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS campaign_story_arcs_campaign_idx ON campaign_story_arcs(campaign_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS campaign_session_plans_campaign_idx ON campaign_session_plans(campaign_id, scheduled_at DESC);
 CREATE INDEX IF NOT EXISTS campaign_investigation_cards_campaign_idx
   ON campaign_investigation_cards(campaign_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS campaign_investigation_connections_campaign_idx
@@ -403,6 +446,8 @@ ensureColumn("campaign_investigation_cards", "board_type", "TEXT NOT NULL DEFAUL
 ensureColumn("campaign_investigation_cards", "owner_player_id", "TEXT REFERENCES users(id) ON DELETE CASCADE");
 ensureColumn("campaign_investigation_cards", "source_type", "TEXT");
 ensureColumn("campaign_investigation_cards", "source_id", "TEXT");
+ensureColumn("campaign_inventory_items", "equipment_slot", "TEXT");
+ensureColumn("campaign_shop_items", "store_id", "TEXT");
 database.exec("CREATE INDEX IF NOT EXISTS campaign_investigation_board_idx ON campaign_investigation_cards(campaign_id, board_type, owner_player_id, created_at)");
 ensureColumn("campaign_npcs", "access_level", "TEXT NOT NULL DEFAULT 'all'");
 if (!questPlayerStateColumns.some((column) => column.name === "reward_items_json")) {
@@ -942,28 +987,32 @@ function campaignPlayerExists(campaignId: string, playerId: string): boolean {
 
 function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
   const rows = database.prepare(
-    "SELECT id, name, description, category, image_asset_id, quantity, created_at FROM campaign_inventory_items " +
+    "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, created_at FROM campaign_inventory_items " +
     "WHERE campaign_id = ? AND player_user_id = ? ORDER BY name COLLATE NOCASE",
   ).all(campaignId, playerId) as Array<{
-    id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; created_at: string;
+    id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; equipment_slot: string | null; created_at: string;
   }>;
   return rows.map((row) => ({
     id: row.id, name: row.name, description: row.description, category: row.category,
-    imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity, createdAt: row.created_at,
+    imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity, equipmentSlot: row.equipment_slot, createdAt: row.created_at,
   }));
 }
 
 function getShopItems(campaignId: string, includeDisabled: boolean): Array<Record<string, unknown>> {
   const rows = database.prepare(
-    "SELECT id, name, description, category, image_asset_id, price_cp, enabled, created_at FROM campaign_shop_items " +
-    "WHERE campaign_id = ? " + (includeDisabled ? "" : "AND enabled = 1 ") + "ORDER BY name COLLATE NOCASE",
+    "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
+    "WHERE i.campaign_id = ? " + (includeDisabled ? "" : "AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1) ") + "ORDER BY s.name COLLATE NOCASE, i.name COLLATE NOCASE",
   ).all(campaignId) as Array<{
-    id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; enabled: number; created_at: string;
+    id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; enabled: number; store_id: string | null; store_name: string | null; store_region: string | null; store_enabled: number | null; created_at: string;
   }>;
   return rows.map((row) => ({
     id: row.id, name: row.name, description: row.description, category: row.category,
-    imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, enabled: row.enabled === 1, createdAt: row.created_at,
+    imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, enabled: row.enabled === 1, storeId: row.store_id, storeName: row.store_name, storeRegion: row.store_region, storeEnabled: row.store_enabled == null || row.store_enabled === 1, createdAt: row.created_at,
   }));
+}
+
+function getCampaignStores(campaignId: string): Array<Record<string, unknown>> {
+  return (database.prepare("SELECT id, name, region, enabled, created_at, updated_at FROM campaign_stores WHERE campaign_id = ? ORDER BY name COLLATE NOCASE, region COLLATE NOCASE").all(campaignId) as Array<{ id: string; name: string; region: string; enabled: number; created_at: string; updated_at: string }>).map((store) => ({ id: store.id, name: store.name, region: store.region, enabled: store.enabled === 1, createdAt: store.created_at, updatedAt: store.updated_at }));
 }
 
 function getEconomyTransactions(campaignId: string, playerId?: string): Array<Record<string, unknown>> {
@@ -1035,6 +1084,7 @@ app.get("/api/campaigns/:campaignId/economy", requireAuth, (request, response) =
         };
       }),
       shopItems: getShopItems(campaign.id, true),
+      stores: getCampaignStores(campaign.id),
       transactions: getEconomyTransactions(campaign.id),
     });
     return;
@@ -1052,8 +1102,37 @@ app.get("/api/campaigns/:campaignId/economy", requireAuth, (request, response) =
     wallet: { balanceCp: wallet.balance_cp },
     inventory: getInventoryForPlayer(campaign.id, account.id),
     shopItems: getShopItems(campaign.id, false),
+    stores: getCampaignStores(campaign.id).filter((store) => store.enabled === true),
     transactions: getEconomyTransactions(campaign.id, account.id),
   });
+});
+
+app.post("/api/campaigns/:campaignId/economy/stores", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?").get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (account.role !== "master" || !campaign || campaign.owner_user_id !== account.id) { response.status(403).json({ error: "Somente o Mestre desta campanha pode preparar lojas." }); return; }
+  const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 80) : "";
+  const region = typeof request.body?.region === "string" ? request.body.region.trim().slice(0, 100) : "";
+  if (name.length < 2 || region.length < 2) { response.status(400).json({ error: "Informe o nome da loja e a região." }); return; }
+  const id = randomUUID(); const now = new Date().toISOString();
+  try { database.prepare("INSERT INTO campaign_stores (id, campaign_id, name, region, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)").run(id, campaign.id, name, region, now, now); }
+  catch { response.status(409).json({ error: "Já existe uma loja com esse nome nesta região." }); return; }
+  emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
+  response.status(201).json({ id });
+});
+
+app.patch("/api/campaigns/:campaignId/economy/stores/:storeId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?").get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+  if (account.role !== "master" || !campaign || campaign.owner_user_id !== account.id) { response.status(403).json({ error: "Somente o Mestre desta campanha pode liberar lojas." }); return; }
+  if (typeof request.body?.enabled !== "boolean") { response.status(400).json({ error: "Informe se a loja deve ficar aberta." }); return; }
+  const storeId = String(request.params.storeId); const now = new Date().toISOString();
+  const result = database.prepare("UPDATE campaign_stores SET enabled = ?, updated_at = ? WHERE id = ? AND campaign_id = ?").run(request.body.enabled ? 1 : 0, now, storeId, campaign.id);
+  if (!result.changes) { response.status(404).json({ error: "Loja não encontrada." }); return; }
+  emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
+  const members = database.prepare("SELECT user_id FROM campaign_members WHERE campaign_id = ?").all(campaign.id) as Array<{ user_id: string }>;
+  for (const member of members) io.to("account:" + member.user_id).emit("campaign:economy:update", { campaignId: campaign.id, playerId: "" });
+  response.json({ ok: true });
 });
 
 app.post("/api/campaigns/:campaignId/economy/players/:playerId/wallet", requireAuth, (request, response) => {
@@ -1198,6 +1277,27 @@ app.delete("/api/campaigns/:campaignId/economy/players/:playerId/inventory/:item
   response.json({ ok: true });
 });
 
+app.patch("/api/campaigns/:campaignId/economy/players/:playerId/inventory/:itemId/equip", requireAuth, (request, response) => {
+  const account = getAccount(request); const campaignId = String(request.params.campaignId); const playerId = String(request.params.playerId);
+  const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?").get(campaignId) as { id: string; owner_user_id: string } | undefined;
+  if (!campaign || (account.role !== "master" && account.id !== playerId)) { response.status(403).json({ error: "Somente o dono da mochila pode equipar os próprios itens." }); return; }
+  if (account.role === "master" && campaign.owner_user_id !== account.id) { response.status(404).json({ error: "Campanha não encontrada." }); return; }
+  if (!campaignPlayerExists(campaignId, playerId)) { response.status(404).json({ error: "Jogador não encontrado nesta campanha." }); return; }
+  const slot = request.body?.slot === null || request.body?.slot === "" ? null : request.body?.slot;
+  const slots = ["head", "body", "hands", "feet", "main_hand", "off_hand", "accessory"];
+  if (slot !== null && (typeof slot !== "string" || !slots.includes(slot))) { response.status(400).json({ error: "Escolha um espaço válido de equipamento." }); return; }
+  const itemId = String(request.params.itemId);
+  const item = database.prepare("SELECT id, name, category FROM campaign_inventory_items WHERE id = ? AND campaign_id = ? AND player_user_id = ?").get(itemId, campaignId, playerId) as { id: string; name: string; category: string } | undefined;
+  if (!item) { response.status(404).json({ error: "Item não encontrado na mochila." }); return; }
+  if (slot && !["equipment", "weapon", "armor"].includes(item.category)) { response.status(400).json({ error: "Somente equipamentos, armas e armaduras podem ser equipados." }); return; }
+  const now = new Date().toISOString();
+  if (slot) database.prepare("UPDATE campaign_inventory_items SET equipment_slot = NULL, updated_at = ? WHERE campaign_id = ? AND player_user_id = ? AND equipment_slot = ?").run(now, campaignId, playerId, slot);
+  database.prepare("UPDATE campaign_inventory_items SET equipment_slot = ?, updated_at = ? WHERE id = ? AND campaign_id = ? AND player_user_id = ?").run(slot, now, itemId, campaignId, playerId);
+  database.prepare("INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) VALUES (?, ?, ?, ?, 'equipment', 0, ?, ?)").run(randomUUID(), campaignId, playerId, account.id, slot ? "Equipado: " + item.name : "Guardado: " + item.name, now);
+  emitEconomyUpdate(campaignId, playerId, campaign.owner_user_id);
+  response.json({ ok: true, equipmentSlot: slot });
+});
+
 app.post("/api/campaigns/:campaignId/economy/shop", requireAuth, (request, response) => {
   const account = getAccount(request);
   if (account.role !== "master") {
@@ -1216,8 +1316,9 @@ app.post("/api/campaigns/:campaignId/economy/shop", requireAuth, (request, respo
   const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
   const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
   const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
+  const storeId = typeof body.storeId === "string" && body.storeId ? body.storeId : null;
   const priceGp = body.priceGp;
-  if (!name || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
+  if (!name || (storeId && !database.prepare("SELECT id FROM campaign_stores WHERE id = ? AND campaign_id = ?").get(storeId, campaign.id)) || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
     response.status(400).json({ error: "Informe um nome e um preço válido em PO." });
     return;
   }
@@ -1229,9 +1330,9 @@ app.post("/api/campaigns/:campaignId/economy/shop", requireAuth, (request, respo
   const now = new Date().toISOString();
   const id = randomUUID();
   database.prepare(
-    "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, enabled, created_by_user_id, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
-  ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, account.id, now, now);
+    "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, enabled, created_by_user_id, store_id, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+  ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, account.id, storeId, now, now);
   response.status(201).json({ ok: true, id });
 });
 
@@ -1289,7 +1390,7 @@ app.post("/api/campaigns/:campaignId/economy/shop/:itemId/purchase", requireAuth
   database.exec("BEGIN IMMEDIATE");
   try {
     const item = database.prepare(
-      "SELECT id, name, description, category, image_asset_id, price_cp FROM campaign_shop_items WHERE id = ? AND campaign_id = ? AND enabled = 1",
+      "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id WHERE i.id = ? AND i.campaign_id = ? AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1)",
     ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number } | undefined;
     if (!item) {
       database.exec("ROLLBACK");
@@ -1930,6 +2031,97 @@ function emitNpcUpdate(campaignId: string, ownerId: string): void {
   for (const userId of recipients) io.to("account:" + userId).emit("campaign:npcs:update", { campaignId });
   emitInvestigationUpdate(campaignId, ownerId);
 }
+
+type StoryLinkType = "quest" | "npc" | "library" | "investigation";
+const storyLinkLabels: Record<StoryLinkType, string> = { quest: "Missão", npc: "Personagem", library: "Arquivo", investigation: "Pista" };
+
+function getStoryLinkTitle(campaignId: string, type: StoryLinkType, id: string): string | null {
+  const queries: Record<StoryLinkType, string> = {
+    quest: "SELECT title AS title FROM campaign_quests WHERE id = ? AND campaign_id = ?",
+    npc: "SELECT name AS title FROM campaign_npcs WHERE id = ? AND campaign_id = ?",
+    library: "SELECT original_name AS title FROM campaign_library_files WHERE id = ? AND campaign_id = ?",
+    investigation: "SELECT title AS title FROM campaign_investigation_cards WHERE id = ? AND campaign_id = ?",
+  };
+  const row = database.prepare(queries[type]).get(id, campaignId) as { title: string } | undefined;
+  return row?.title ?? null;
+}
+
+function storyCampaign(campaignId: string, account: Account): { id: string } | null {
+  if (account.role !== "master") return null;
+  return database.prepare("SELECT id FROM campaigns WHERE id = ? AND owner_user_id = ?").get(campaignId, account.id) as { id: string } | undefined ?? null;
+}
+
+app.get("/api/campaigns/:campaignId/planning", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaignId = String(request.params.campaignId);
+  if (!storyCampaign(campaignId, account)) { response.status(404).json({ error: "Área de planejamento disponível apenas ao Mestre desta campanha." }); return; }
+  const arcs = (database.prepare("SELECT id, title, description, status, private_notes, created_at, updated_at FROM campaign_story_arcs WHERE campaign_id = ? ORDER BY updated_at DESC").all(campaignId) as Array<{ id: string; title: string; description: string; status: string; private_notes: string; created_at: string; updated_at: string }>).map((arc) => ({
+    id: arc.id, title: arc.title, description: arc.description, status: arc.status, privateNotes: arc.private_notes, createdAt: arc.created_at, updatedAt: arc.updated_at,
+    links: (database.prepare("SELECT source_type, source_id, created_at FROM campaign_story_links WHERE arc_id = ? ORDER BY created_at").all(arc.id) as Array<{ source_type: StoryLinkType; source_id: string; created_at: string }>).flatMap((link) => {
+      const title = getStoryLinkTitle(campaignId, link.source_type, link.source_id);
+      return title ? [{ type: link.source_type, id: link.source_id, title, label: storyLinkLabels[link.source_type] }] : [];
+    }),
+  }));
+  const sessions = database.prepare("SELECT id, arc_id, title, scheduled_at, agenda, private_notes, summary, next_steps, created_at, updated_at FROM campaign_session_plans WHERE campaign_id = ? ORDER BY scheduled_at IS NULL, scheduled_at DESC, updated_at DESC").all(campaignId) as Array<{ id: string; arc_id: string | null; title: string; scheduled_at: string | null; agenda: string; private_notes: string; summary: string; next_steps: string; created_at: string; updated_at: string }>;
+  const sources = [
+    ...(database.prepare("SELECT id, title, 'quest' AS type FROM campaign_quests WHERE campaign_id = ? ORDER BY title").all(campaignId) as Array<{ id: string; title: string; type: StoryLinkType }>),
+    ...(database.prepare("SELECT id, name AS title, 'npc' AS type FROM campaign_npcs WHERE campaign_id = ? ORDER BY name").all(campaignId) as Array<{ id: string; title: string; type: StoryLinkType }>),
+    ...(database.prepare("SELECT id, original_name AS title, 'library' AS type FROM campaign_library_files WHERE campaign_id = ? ORDER BY original_name").all(campaignId) as Array<{ id: string; title: string; type: StoryLinkType }>),
+    ...(database.prepare("SELECT id, title, 'investigation' AS type FROM campaign_investigation_cards WHERE campaign_id = ? AND board_type = 'general' ORDER BY title").all(campaignId) as Array<{ id: string; title: string; type: StoryLinkType }>),
+  ];
+  response.json({ arcs, sessions: sessions.map((item) => ({ id: item.id, arcId: item.arc_id, title: item.title, scheduledAt: item.scheduled_at, agenda: item.agenda, privateNotes: item.private_notes, summary: item.summary, nextSteps: item.next_steps, createdAt: item.created_at, updatedAt: item.updated_at })), sources });
+});
+
+app.post("/api/campaigns/:campaignId/planning/arcs", requireAuth, (request, response) => {
+  const account = getAccount(request); const campaignId = String(request.params.campaignId);
+  if (!storyCampaign(campaignId, account)) { response.status(404).json({ error: "Campanha não encontrada ou sem permissão." }); return; }
+  const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
+  if (title.length < 2) { response.status(400).json({ error: "O arco precisa de um título com pelo menos 2 caracteres." }); return; }
+  const description = typeof body.description === "string" ? body.description.slice(0, 10000) : "";
+  const status = ["idea", "preparing", "active", "paused", "completed"].includes(String(body.status)) ? String(body.status) : "idea";
+  const privateNotes = typeof body.privateNotes === "string" ? body.privateNotes.slice(0, 50000) : "";
+  const links = Array.isArray(body.links) ? body.links as Array<Record<string, unknown>> : [];
+  const id = typeof body.id === "string" && database.prepare("SELECT id FROM campaign_story_arcs WHERE id = ? AND campaign_id = ?").get(body.id, campaignId) ? body.id : randomUUID();
+  const now = new Date().toISOString();
+  database.prepare("INSERT INTO campaign_story_arcs (id, campaign_id, title, description, status, private_notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description, status = excluded.status, private_notes = excluded.private_notes, updated_at = excluded.updated_at").run(id, campaignId, title, description, status, privateNotes, now, now);
+  database.prepare("DELETE FROM campaign_story_links WHERE arc_id = ?").run(id);
+  const insertLink = database.prepare("INSERT OR IGNORE INTO campaign_story_links (arc_id, source_type, source_id, created_at) VALUES (?, ?, ?, ?)");
+  for (const link of links.slice(0, 100)) {
+    const type = link.type as StoryLinkType; const sourceId = typeof link.id === "string" ? link.id : "";
+    if (["quest", "npc", "library", "investigation"].includes(type) && sourceId && getStoryLinkTitle(campaignId, type, sourceId)) insertLink.run(id, type, sourceId, now);
+  }
+  response.status(201).json({ id });
+});
+
+app.delete("/api/campaigns/:campaignId/planning/arcs/:arcId", requireAuth, (request, response) => {
+  const account = getAccount(request); const campaignId = String(request.params.campaignId);
+  if (!storyCampaign(campaignId, account)) { response.status(404).json({ error: "Campanha não encontrada ou sem permissão." }); return; }
+  database.prepare("DELETE FROM campaign_story_arcs WHERE id = ? AND campaign_id = ?").run(String(request.params.arcId), campaignId);
+  response.json({ ok: true });
+});
+
+app.post("/api/campaigns/:campaignId/planning/sessions", requireAuth, (request, response) => {
+  const account = getAccount(request); const campaignId = String(request.params.campaignId);
+  if (!storyCampaign(campaignId, account)) { response.status(404).json({ error: "Campanha não encontrada ou sem permissão." }); return; }
+  const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
+  if (title.length < 2) { response.status(400).json({ error: "A sessão precisa de um título com pelo menos 2 caracteres." }); return; }
+  const id = typeof body.id === "string" && database.prepare("SELECT id FROM campaign_session_plans WHERE id = ? AND campaign_id = ?").get(body.id, campaignId) ? body.id : randomUUID();
+  const arcId = typeof body.arcId === "string" && database.prepare("SELECT id FROM campaign_story_arcs WHERE id = ? AND campaign_id = ?").get(body.arcId, campaignId) ? body.arcId : null;
+  const scheduledAt = typeof body.scheduledAt === "string" && body.scheduledAt.length <= 40 ? body.scheduledAt : null;
+  const field = (name: string, max: number) => typeof body[name] === "string" ? (body[name] as string).slice(0, max) : "";
+  const now = new Date().toISOString();
+  database.prepare("INSERT INTO campaign_session_plans (id, campaign_id, arc_id, title, scheduled_at, agenda, private_notes, summary, next_steps, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET arc_id = excluded.arc_id, title = excluded.title, scheduled_at = excluded.scheduled_at, agenda = excluded.agenda, private_notes = excluded.private_notes, summary = excluded.summary, next_steps = excluded.next_steps, updated_at = excluded.updated_at").run(id, campaignId, arcId, title, scheduledAt, field("agenda", 30000), field("privateNotes", 30000), field("summary", 30000), field("nextSteps", 30000), now, now);
+  response.status(201).json({ id });
+});
+
+app.delete("/api/campaigns/:campaignId/planning/sessions/:sessionId", requireAuth, (request, response) => {
+  const account = getAccount(request); const campaignId = String(request.params.campaignId);
+  if (!storyCampaign(campaignId, account)) { response.status(404).json({ error: "Campanha não encontrada ou sem permissão." }); return; }
+  database.prepare("DELETE FROM campaign_session_plans WHERE id = ? AND campaign_id = ?").run(String(request.params.sessionId), campaignId);
+  response.json({ ok: true });
+});
 
 app.get("/api/campaigns/:campaignId/npcs", requireAuth, (request, response) => {
   const account = getAccount(request);
