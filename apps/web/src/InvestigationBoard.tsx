@@ -75,6 +75,13 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const [targetCardId, setTargetCardId] = useState("");
   const [connectionLabel, setConnectionLabel] = useState("");
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
+  const [immersive, setImmersive] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 820px), (pointer: coarse)").matches);
+  const [orientationLocked, setOrientationLocked] = useState(false);
+  const [orientationHint, setOrientationHint] = useState("");
+  const boardRef = useRef<HTMLElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     cardId: string;
@@ -114,6 +121,97 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
       socket.disconnect();
     };
   }, [campaignId]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 820px), (pointer: coarse)");
+    const updateMobile = () => setIsMobile(media.matches);
+    const updateFullscreen = () => setImmersive(document.fullscreenElement === boardRef.current);
+    const updateOrientation = () => {
+      const orientation = window.screen.orientation as { type?: string } | undefined;
+      setOrientationLocked(Boolean(orientation?.type?.includes("landscape")));
+    };
+    media.addEventListener("change", updateMobile);
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    window.screen.orientation?.addEventListener("change", updateOrientation);
+    updateOrientation();
+    return () => {
+      media.removeEventListener("change", updateMobile);
+      document.removeEventListener("fullscreenchange", updateFullscreen);
+      window.screen.orientation?.removeEventListener("change", updateOrientation);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!immersive) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [immersive]);
+
+  function fitBoard(): void {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const availableWidth = Math.max(180, viewport.clientWidth - 36);
+    const availableHeight = Math.max(160, viewport.clientHeight - 36);
+    const nextZoom = Math.min(1.5, availableWidth / canvasWidth, availableHeight / canvasHeight);
+    setZoom(Math.max(0.25, nextZoom));
+    viewport.scrollTo({ left: 0, top: 0, behavior: "smooth" });
+  }
+
+  async function enterImmersive(): Promise<void> {
+    const element = boardRef.current;
+    setSearch("");
+    setOrientationHint("");
+    setImmersive(true);
+    window.requestAnimationFrame(() => fitBoard());
+    if (!element?.requestFullscreen) {
+      setMessage("Seu navegador não oferece tela cheia. O modo expandido foi ativado.");
+      return;
+    }
+    try {
+      await element.requestFullscreen();
+    } catch {
+      setMessage("O navegador bloqueou a tela cheia. O modo expandido continua disponível nesta página.");
+    }
+  }
+
+  async function exitImmersive(): Promise<void> {
+    const orientation = window.screen.orientation as {
+      unlock?: () => void;
+    } | undefined;
+    try { orientation?.unlock?.(); } catch { /* Orientation locking is optional. */ }
+    setOrientationLocked(false);
+    setOrientationHint("");
+    setImmersive(false);
+    if (document.fullscreenElement === boardRef.current) {
+      try { await document.exitFullscreen(); } catch { /* The browser may already have exited fullscreen. */ }
+    }
+  }
+
+  async function toggleLandscape(): Promise<void> {
+    const orientation = window.screen.orientation as {
+      lock?: (value: string) => Promise<void>;
+      unlock?: () => void;
+      type?: string;
+    } | undefined;
+    if (orientationLocked) {
+      try { orientation?.unlock?.(); } catch { /* The browser may not support unlocking. */ }
+      setOrientationLocked(false);
+      setOrientationHint("Orientação desbloqueada. Você pode girar o aparelho livremente.");
+      return;
+    }
+    if (!orientation?.lock) {
+      setOrientationHint("Este navegador não permite travar a orientação. Gire o celular manualmente para usar o quadro na horizontal.");
+      return;
+    }
+    try {
+      await orientation.lock("landscape");
+      setOrientationLocked(true);
+      setOrientationHint("Modo horizontal ativado.");
+    } catch {
+      setOrientationHint("Não foi possível travar a orientação. Gire o celular manualmente para a horizontal.");
+    }
+  }
 
   async function perform(action: () => Promise<void>, successMessage: string): Promise<void> {
     setBusy(true);
@@ -212,8 +310,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   function moveDraggedCard(event: PointerEvent<HTMLDivElement>): void {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const x = Math.max(0, Math.min(1650, drag.startX + Math.round(event.clientX - drag.startClientX)));
-    const y = Math.max(0, Math.min(1120, drag.startY + Math.round(event.clientY - drag.startClientY)));
+    const x = Math.max(0, Math.min(1650, drag.startX + Math.round((event.clientX - drag.startClientX) / zoom)));
+    const y = Math.max(0, Math.min(1120, drag.startY + Math.round((event.clientY - drag.startClientY) / zoom)));
     setData((current) => ({
       ...current,
       cards: current.cards.map((card) => card.id === drag.cardId ? { ...card, x, y } : card),
@@ -251,19 +349,44 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const visibleIds = new Set(visibleCards.map((card) => card.id));
   const canManage = (card: InvestigationCard) => isMaster || card.createdById === data.currentUserId;
   const cardById = new Map(data.cards.map((card) => [card.id, card]));
-  const canvasWidth = 1900;
-  const canvasHeight = 1300;
+  const maxCardRight = data.cards.reduce((max, card) => Math.max(max, card.x + 248 + 48), 360);
+  const maxCardBottom = data.cards.reduce((max, card) => Math.max(max, card.y + 320 + 48), 500);
+  const viewportWidth = viewportRef.current?.clientWidth ?? 900;
+  const canvasWidth = Math.max(360, viewportWidth, Math.min(2200, maxCardRight));
+  const canvasHeight = Math.max(500, Math.min(1600, maxCardBottom));
 
   return (
-    <section className="panel investigation-panel">
+    <section ref={boardRef} className={"panel investigation-panel" + (immersive ? " is-immersive" : "")}>
       <div className="panel-heading investigation-heading">
         <div>
           <p className="eyebrow">INVESTIGATION ROOM / {isMaster ? "MASTER" : "PARTY"}</p>
           <h2>Quadro de investigação</h2>
           <p className="notes-subtitle">{campaignName} · Reúnam pistas, teorias e pessoas. Arrastem os cartões e registrem como as descobertas se relacionam.</p>
         </div>
-        <span className="count-badge">{data.cards.length} cartões</span>
+        <div className="investigation-view-toolbar" aria-label="Controles de visualização">
+          <button className="secondary-button compact-button" type="button" onClick={() => setZoom((current) => Math.max(0.25, Math.min(1.5, Math.round((current - 0.1) * 100) / 100)))} aria-label="Diminuir zoom" disabled={zoom <= 0.25}>−</button>
+          <span className="investigation-zoom-value">{Math.round(zoom * 100)}%</span>
+          <button className="secondary-button compact-button" type="button" onClick={() => setZoom((current) => Math.max(0.25, Math.min(1.5, Math.round((current + 0.1) * 100) / 100)))} aria-label="Aumentar zoom" disabled={zoom >= 1.5}>+</button>
+          <button className="secondary-button compact-button" type="button" onClick={fitBoard}>Ajustar</button>
+          <button className="secondary-button compact-button investigation-one-to-one" type="button" onClick={() => setZoom(1)}>100%</button>
+          {isMobile && immersive && (
+            <button className="secondary-button compact-button investigation-rotate-button" type="button" onClick={() => void toggleLandscape()}>
+              {orientationLocked ? "Destravar horizontal" : "Girar horizontal"}
+            </button>
+          )}
+          {immersive ? (
+            <button className="primary-button compact-button investigation-exit-button" type="button" onClick={() => void exitImmersive()}>
+              Sair do modo de investigação
+            </button>
+          ) : (
+            <button className="primary-button compact-button" type="button" onClick={() => void enterImmersive()}>
+              Tela cheia
+            </button>
+          )}
+        </div>
+        <span className="count-badge investigation-count">{data.cards.length} cartões</span>
       </div>
+      {orientationHint && immersive && <p className="investigation-orientation-hint" role="status">{orientationHint}</p>}
 
       {message && <p className="operation-message investigation-message" role="status">{message}</p>}
 
@@ -331,12 +454,14 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
         <>
           <div className="investigation-board-help">Área de investigação · arraste os cartões pelo cabeçalho para reorganizar o mural. No celular, deslize a área para explorar o quadro.</div>
           <div
+            ref={viewportRef}
             className="investigation-board-viewport"
             onPointerMove={moveDraggedCard}
             onPointerUp={(event) => void finishDrag(event)}
             onPointerCancel={(event) => void finishDrag(event)}
           >
-            <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight }}>
+            <div className="investigation-board-scaled" style={{ width: canvasWidth * zoom, height: canvasHeight * zoom }}>
+            <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight, transform: "scale(" + zoom + ")", transformOrigin: "top left" }}>
               <svg className="investigation-connections-layer" viewBox={"0 0 " + canvasWidth + " " + canvasHeight} aria-hidden="true">
                 {data.connections.map((connection) => {
                   const source = cardById.get(connection.sourceCardId);
@@ -399,6 +524,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
                   )}
                 </article>
               ))}
+            </div>
             </div>
           </div>
         </>
