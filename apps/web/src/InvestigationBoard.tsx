@@ -75,6 +75,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const [targetCardId, setTargetCardId] = useState("");
   const [connectionLabel, setConnectionLabel] = useState("");
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 820px), (pointer: coarse)").matches);
@@ -89,6 +90,13 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     startClientY: number;
     startX: number;
     startY: number;
+  } | null>(null);
+  const panRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
   } | null>(null);
 
   const maxCardRight = data.cards.reduce((max, card) => Math.max(max, card.x + 248 + 48), 360);
@@ -300,6 +308,21 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     }, "Relação removida.");
   }
 
+  function startPan(event: PointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0 || (event.target as HTMLElement).closest(".investigation-card")) return;
+    const viewport = event.currentTarget;
+    event.preventDefault();
+    viewport.setPointerCapture(event.pointerId);
+    panRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startScrollLeft: viewport.scrollLeft,
+      startScrollTop: viewport.scrollTop,
+    };
+    setIsPanning(true);
+  }
+
   function startDrag(event: PointerEvent<HTMLDivElement>, card: InvestigationCard): void {
     if (editingId === card.id || event.button !== 0) return;
     event.preventDefault();
@@ -316,6 +339,14 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   }
 
   function moveDraggedCard(event: PointerEvent<HTMLDivElement>): void {
+    const pan = panRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      viewport.scrollLeft = pan.startScrollLeft - (event.clientX - pan.startClientX);
+      viewport.scrollTop = pan.startScrollTop - (event.clientY - pan.startClientY);
+      return;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const x = Math.max(0, Math.min(1650, drag.startX + Math.round((event.clientX - drag.startClientX) / zoom)));
@@ -324,6 +355,16 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
       ...current,
       cards: current.cards.map((card) => card.id === drag.cardId ? { ...card, x, y } : card),
     }));
+  }
+
+  async function finishPointer(event: PointerEvent<HTMLDivElement>): Promise<void> {
+    const pan = panRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      panRef.current = null;
+      setIsPanning(false);
+      return;
+    }
+    await finishDrag(event);
   }
 
   async function finishDrag(event: PointerEvent<HTMLDivElement>): Promise<void> {
@@ -454,13 +495,14 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
         </div>
       ) : (
         <>
-          <div className="investigation-board-help">Área de investigação · arraste os cartões pelo cabeçalho para reorganizar o mural. No celular, deslize a área para explorar o quadro.</div>
+          <div className="investigation-board-help">Arraste o fundo para navegar pelo mural. Arraste o cabeçalho de um cartão para reorganizá-lo. No celular, use o mesmo gesto com o dedo.</div>
           <div
             ref={viewportRef}
-            className="investigation-board-viewport"
+            className={"investigation-board-viewport" + (isPanning ? " is-panning" : "")}
+            onPointerDown={startPan}
             onPointerMove={moveDraggedCard}
-            onPointerUp={(event) => void finishDrag(event)}
-            onPointerCancel={(event) => void finishDrag(event)}
+            onPointerUp={(event) => void finishPointer(event)}
+            onPointerCancel={(event) => void finishPointer(event)}
           >
             <div className="investigation-board-scaled" style={{ width: canvasWidth * zoom, height: canvasHeight * zoom }}>
             <div className="investigation-board-canvas" style={{ width: canvasWidth, height: canvasHeight, transform: "scale(" + zoom + ")", transformOrigin: "top left" }}>

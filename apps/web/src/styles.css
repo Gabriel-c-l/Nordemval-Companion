@@ -679,7 +679,19 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
 .investigation-exit-button { white-space: normal; }
 .investigation-rotate-button { border: 1px solid #c8d2c1; color: #425540; background: #edf1e9; }
 .investigation-orientation-hint { margin: -9px 0 10px; color: #687362; font-size: 11px; line-height: 1.45; }
-.investigation-board-viewport { position: relative; }
+.investigation-board-viewport {
+  position: relative;
+  cursor: grab;
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.investigation-board-viewport.is-panning { cursor: grabbing; }
+.investigation-board-viewport.is-panning .investigation-card { pointer-events: none; }
+.investigation-board-viewport .investigation-card { cursor: default; }
+.investigation-board-viewport .investigation-card-heading { cursor: grab; }
+.investigation-board-viewport .investigation-card-heading:active { cursor: grabbing; }
 .investigation-board-scaled { position: relative; flex: 0 0 auto; }
 .investigation-board-canvas { min-width: 0; min-height: 0; }
 
