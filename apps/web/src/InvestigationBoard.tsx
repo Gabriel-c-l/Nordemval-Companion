@@ -91,6 +91,12 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     startY: number;
   } | null>(null);
 
+  const maxCardRight = data.cards.reduce((max, card) => Math.max(max, card.x + 248 + 48), 360);
+  const maxCardBottom = data.cards.reduce((max, card) => Math.max(max, card.y + 320 + 48), 500);
+  const viewportWidth = viewportRef.current?.clientWidth ?? 900;
+  const canvasWidth = Math.max(360, viewportWidth, Math.min(2200, maxCardRight));
+  const canvasHeight = Math.max(500, Math.min(1600, maxCardBottom));
+
   async function refresh(): Promise<void> {
     const result = await request<InvestigationData>("/api/campaigns/" + encodeURIComponent(campaignId) + "/investigation");
     setData(result);
@@ -125,7 +131,16 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   useEffect(() => {
     const media = window.matchMedia("(max-width: 820px), (pointer: coarse)");
     const updateMobile = () => setIsMobile(media.matches);
-    const updateFullscreen = () => setImmersive(document.fullscreenElement === boardRef.current);
+    const updateFullscreen = () => {
+      const active = document.fullscreenElement === boardRef.current;
+      setImmersive(active);
+      if (!active) {
+        const orientation = window.screen.orientation as { unlock?: () => void } | undefined;
+        try { orientation?.unlock?.(); } catch { /* Orientation locking is optional. */ }
+        setOrientationLocked(false);
+        setOrientationHint("");
+      }
+    };
     media.addEventListener("change", updateMobile);
     document.addEventListener("fullscreenchange", updateFullscreen);
     return () => {
@@ -316,8 +331,8 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setDraggingCardId(null);
-    const x = Math.max(0, Math.min(1650, drag.startX + Math.round(event.clientX - drag.startClientX)));
-    const y = Math.max(0, Math.min(1120, drag.startY + Math.round(event.clientY - drag.startClientY)));
+    const x = Math.max(0, Math.min(1650, drag.startX + Math.round((event.clientX - drag.startClientX) / zoom)));
+    const y = Math.max(0, Math.min(1120, drag.startY + Math.round((event.clientY - drag.startClientY) / zoom)));
     setData((current) => ({
       ...current,
       cards: current.cards.map((card) => card.id === drag.cardId ? { ...card, x, y } : card),
@@ -342,12 +357,6 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const visibleIds = new Set(visibleCards.map((card) => card.id));
   const canManage = (card: InvestigationCard) => isMaster || card.createdById === data.currentUserId;
   const cardById = new Map(data.cards.map((card) => [card.id, card]));
-  const maxCardRight = data.cards.reduce((max, card) => Math.max(max, card.x + 248 + 48), 360);
-  const maxCardBottom = data.cards.reduce((max, card) => Math.max(max, card.y + 320 + 48), 500);
-  const viewportWidth = viewportRef.current?.clientWidth ?? 900;
-  const canvasWidth = Math.max(360, viewportWidth, Math.min(2200, maxCardRight));
-  const canvasHeight = Math.max(500, Math.min(1600, maxCardBottom));
-
   return (
     <section ref={boardRef} className={"panel investigation-panel" + (immersive ? " is-immersive" : "")}>
       <div className="panel-heading investigation-heading">
