@@ -49,6 +49,7 @@ function makeApi(baseUrl) {
   async function request(path, options = {}) {
     const headers = {};
     if (options.cookie) headers.Cookie = options.cookie;
+    if (options.origin !== false) headers.Origin = options.origin ?? baseUrl;
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
     const response = await fetch(baseUrl + path, {
       method: options.method ?? "GET",
@@ -95,13 +96,15 @@ function seedCampaign(database, campaignId, name, ownerId, memberIds, createdAt)
   for (const userId of memberIds) addMember.run(campaignId, userId, createdAt);
 }
 
-function connectSocket(baseUrl, cookie) {
+function connectSocket(baseUrl, cookie, origin) {
   return new Promise((resolve, reject) => {
+    const extraHeaders = { Cookie: cookie };
+    if (origin) extraHeaders.Origin = origin;
     const socket = createSocketClient(baseUrl, {
       autoConnect: false,
       reconnection: false,
       transports: ["websocket"],
-      extraHeaders: { Cookie: cookie },
+      extraHeaders,
     });
     const timeout = setTimeout(() => {
       socket.close();
@@ -373,6 +376,29 @@ test("security integration: campaign isolation, private data, files and sessions
       cookie: playerOne.cookie,
     });
     assert.equal(playerPlanning.response.status, 404);
+  });
+
+  await t.test("rejects cross-origin mutations and Socket.IO handshakes", async () => {
+    const crossOriginMutation = await api.request(
+      "/api/campaigns/" + campaignA + "/journal",
+      {
+        method: "POST",
+        cookie: playerOne.cookie,
+        origin: "http://attacker.example",
+        body: {
+          title: "Entrada de origem externa",
+          content: "Não deve ser criada",
+          entryDate: "2026-12-05",
+          visibility: "private",
+        },
+      },
+    );
+    assert.equal(crossOriginMutation.response.status, 403);
+
+    await assert.rejects(
+      connectSocket(baseUrl, playerOne.cookie, "http://attacker.example"),
+      "cross-origin Socket.IO connection should be rejected",
+    );
   });
 
   await t.test("keeps personal investigation boards scoped to their owner", async () => {
