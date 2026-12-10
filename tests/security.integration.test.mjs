@@ -397,7 +397,6 @@ test("security integration: campaign isolation, private data, files and sessions
 
     await assert.rejects(
       connectSocket(baseUrl, playerOne.cookie, "http://attacker.example"),
-      "cross-origin Socket.IO connection should be rejected",
     );
   });
 
