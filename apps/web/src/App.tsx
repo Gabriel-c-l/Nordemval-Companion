@@ -192,7 +192,7 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
   }
 
   return (
-    <article className="master-character-card" key={item.playerId}>
+    <article className="master-character-card" key={item.playerId} id={"source-character-" + item.playerId}>
       {character.portraitImageId && <img className="master-character-portrait" src={campaignImageUrl(item.campaignId, character.portraitImageId) ?? undefined} alt={character.name || item.playerName} />}
       <div className="master-character-heading">
         <div>
@@ -1106,7 +1106,7 @@ export default function App() {
             )}
           </section>
         ) : (
-          <section className="panel character-panel">
+          <section className="panel character-panel" id={"source-character-" + account?.id}>
             <div className="panel-heading">
               <div>
                 <p className="eyebrow">MY CHARACTER</p>
@@ -1260,7 +1260,7 @@ export default function App() {
                     <div className="empty-state compact-empty character-entry-empty"><strong>Nenhuma habilidade cadastrada</strong><p>Adicione as magias, passivas e habilidades que seu personagem possui.</p></div>
                   ) : (
                     <div className="character-entry-list">{characterSheet.entries.map((entry) => (
-                      <article className="character-entry-card" key={entry.id}>
+                      <article className="character-entry-card" key={entry.id} id={"source-character_entry-" + account?.id + ":" + entry.id}>
                         <div><span className={"entry-category " + entry.category}>{entryCategoryLabels[entry.category]}</span><strong>{entry.name}</strong>{entry.source && <span className="entry-source">{entry.source}</span>}</div>
                         <button className="danger-button" type="button" onClick={() => removeCharacterEntry(entry.id)}>Remover</button>
                       </article>
@@ -1387,7 +1387,7 @@ export default function App() {
                       participant.campaignIds.includes(selectedCampaignId),
                     );
                     return (
-                      <article className="campaign-note-card" key={note.authorId}>
+                      <article className="campaign-note-card" key={note.authorId} id={"source-campaign_note-" + note.authorId}>
                         <div className="campaign-note-heading">
                           <strong>{note.authorName}</strong>
                           <span className={online ? "note-presence is-online" : "note-presence"}>
@@ -1403,7 +1403,7 @@ export default function App() {
               )}
             </>
           ) : (
-            <div className="player-note-editor">
+            <div className="player-note-editor" id={"source-campaign_note-" + account?.id}>
               <label htmlFor="player-campaign-note">Sua anotação</label>
               <textarea
                 id="player-campaign-note"

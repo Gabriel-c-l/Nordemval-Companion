@@ -327,7 +327,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                     <p>{player.inventory.length} item(ns) no inventário</p>
                     <div className="economy-mini-inventory">
                       {player.inventory.length === 0 ? <span>Nenhum item</span> : player.inventory.map((item) => (
-                        <span className="economy-mini-item" key={item.id}>
+                        <span className="economy-mini-item" key={item.id} id={"source-inventory-" + item.id}>
                           {item.name} ×{item.quantity}
                           <button type="button" aria-label={"Remover " + item.name} title="Remover item" onClick={() => revokeItem(player.playerId, item)} disabled={busy}>×</button>
                         </span>
@@ -392,7 +392,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             <div className="economy-shop-list">
               {data.shopItems.length === 0 ? <div className="empty-state compact-empty"><strong>Loja vazia</strong><p>Cadastre os primeiros itens para disponibilizá-los aos jogadores.</p></div> :
                 data.shopItems.map((item) => (
-                  <article className="economy-shop-card" key={item.id}>
+                  <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
                     <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-actions">
@@ -420,7 +420,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             {data.inventory.length === 0 ? <div className="empty-state compact-empty"><strong>Seu inventário está vazio</strong><p>O Mestre pode enviar itens ou você pode comprar na loja da campanha.</p></div> :
               <div className="economy-inventory-list">
                 {data.inventory.map((item) => (
-                  <article className="economy-inventory-card" key={item.id}>
+                  <article className="economy-inventory-card" key={item.id} id={"source-inventory-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
                     <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · Quantidade: {item.quantity}</span>{item.description && <p>{item.description}</p>}</div>
                   </article>
@@ -433,7 +433,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             {data.shopItems.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhum item à venda</strong><p>O Mestre ainda não disponibilizou itens na loja.</p></div> :
               <div className="economy-shop-grid">
                 {data.shopItems.map((item) => (
-                  <article className="economy-shop-card" key={item.id}>
+                  <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
                     <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-buy">

@@ -99,7 +99,7 @@ function MasterFileCard({ campaignId, file, folders, players, busy, onSave, onDe
     file.accessLevel === "selected" ? file.accessPlayerIds.length + " jogador(es)" : "Somente Mestre";
 
   return (
-    <article className="library-file-card">
+    <article className="library-file-card" id={"source-library-" + file.id}>
       <div className="library-file-main">
         {file.mimeType.startsWith("image/") ? <img className="library-image-thumb" src={downloadPath(campaignId, file.id, true)} alt={file.name} /> :
         <span className="library-file-icon" aria-hidden="true">▤</span>
@@ -437,7 +437,7 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
             ) : (
               <div className="library-file-list">
                 {visibleFiles.map((file) => (
-                  <article className="library-file-card" key={file.id}>
+                  <article className="library-file-card" key={file.id} id={"source-library-" + file.id}>
                     <div className="library-file-main">
                       {file.mimeType.startsWith("image/") ? <img className="library-image-thumb" src={downloadPath(campaignId, file.id, true)} alt={file.name} /> :
                         <span className="library-file-icon" aria-hidden="true">▤</span>}

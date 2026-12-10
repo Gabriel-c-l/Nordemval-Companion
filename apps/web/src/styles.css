@@ -691,6 +691,19 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
 .investigation-import-notes small { max-width: 230px; padding-bottom: 8px; color: #81867b; font-size: 10px; line-height: 1.45; }
 .investigation-create-fields > .campaign-image-field { grid-column: 1 / -1; }
 .investigation-card-image { display: block; width: 100%; max-height: 220px; margin: 0 0 10px; object-fit: contain; background: #f0f1eb; }
+.investigation-board-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin: -5px 0 12px; padding: 10px 12px; border: 1px solid #e2e5db; background: #f8f9f5; }
+.investigation-board-picker > label { display: flex; align-items: center; gap: 7px; margin: 0; color: #4d5948; font-size: 11px; }
+.investigation-board-picker > label select { min-width: 150px; min-height: 34px; }
+.investigation-board-picker > span { color: #7d8378; font-size: 10px; }
+.investigation-board-tabs { display: flex; gap: 5px; padding: 3px; border: 1px solid #dfe3d9; border-radius: 7px; background: #eef0e9; }
+.investigation-board-tabs button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 5px; color: #687060; background: transparent; font-size: 11px; font-weight: 700; }
+.investigation-board-tabs button.active { color: #354330; background: #fff; box-shadow: 0 1px 3px #2833221a; }
+.investigation-card-source { margin: 9px 0; padding: 9px; border-left: 3px solid #819175; background: #f4f6f0; }
+.investigation-card-source > span { display: block; margin-bottom: 4px; color: #728069; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; }
+.investigation-card-source > strong { display: block; margin-bottom: 5px; color: #3f4d39; font-size: 12px; }
+.investigation-card-source p { margin: 5px 0; color: #596153; font-size: 10px; line-height: 1.45; white-space: pre-wrap; }
+.investigation-source-removed { display: block; margin: 8px 0; color: #9a6641; font-size: 10px; }
+.investigation-source-focus { outline: 3px solid #9ba984 !important; outline-offset: 3px; transition: outline .2s; }
 .quest-content-image { display: block; width: min(100%, 520px); max-height: 300px; margin: 10px 0; object-fit: contain; border: 1px solid #d9ddd2; background: #f0f1eb; }
 .quest-npc-link { color: #5c6753; font-size: 12px; }
 .quest-delivered-item { display: flex; align-items: center; gap: 8px; }
@@ -727,6 +740,9 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
   .investigation-import-notes { align-items: stretch; flex-direction: column; }
   .investigation-import-notes label { width: 100%; }
   .investigation-import-notes small { max-width: none; padding: 0; }
+  .investigation-board-picker { align-items: stretch; flex-direction: column; }
+  .investigation-board-picker > label { align-items: stretch; flex-direction: column; }
+  .investigation-board-tabs button { flex: 1; }
   .economy-item-image { width: 64px; height: 64px; flex-basis: 64px; }
 }
 

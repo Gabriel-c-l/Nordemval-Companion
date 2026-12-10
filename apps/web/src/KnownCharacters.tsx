@@ -183,7 +183,7 @@ export function KnownCharacters({ campaignId, campaignName, isMaster }: Props) {
       ) : (
         <div className="known-character-list">
           {characters.map((character) => (
-            <article className="known-character-card" key={character.id}>
+            <article className="known-character-card" key={character.id} id={"source-npc-" + character.id}>
               {campaignImageUrl(campaignId, character.imageAssetId) && <img className="known-character-portrait" src={campaignImageUrl(campaignId, character.imageAssetId) ?? undefined} alt={character.name} />}
               <div className="known-character-main">
                 <div className="known-character-heading"><div><h3>{character.name}</h3>{isMaster && <small className="known-character-access-label">{character.accessLevel === "all" ? "Visível para todos os jogadores" : "Visível para " + character.accessPlayerIds.length + " jogador(es)"}</small>}{character.description && <p>{character.description}</p>}</div>

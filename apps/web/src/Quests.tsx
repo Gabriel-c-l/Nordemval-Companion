@@ -157,7 +157,7 @@ function ObjectiveCard({ campaignId, objective, players, isMaster, canUpdate, bu
   }
 
   return (
-    <article className="quest-objective">
+    <article className="quest-objective" id={"source-objective-" + objective.id}>
       <div className="quest-objective-symbol" aria-hidden="true">{objective.status === "completed" ? "✓" : "○"}</div>
       {isMaster ? (
         <form className="quest-objective-edit" onSubmit={submit}>
@@ -462,7 +462,7 @@ function MasterQuestCard({ campaignId, quest, players, npcs, busy, onSave, onDel
   const pendingReviews = quest.playerStates.filter((player) => player.status === "completion_requested");
 
   return (
-    <article className="quest-master-card">
+    <article className="quest-master-card" id={"source-quest-" + quest.id}>
       <div className="quest-card-heading">
         <div>
           <span className={"quest-status-pill quest-" + quest.status}>{questStatusLabels[quest.status]}</span>
@@ -602,7 +602,7 @@ function PlayerQuestCard({ campaignId, quest, playerId, busy, onProgressSave, on
   const total = quest.objectives.length;
   const percent = total === 0 ? 0 : Math.round(completed / total * 100);
   return (
-    <article className="quest-player-card">
+    <article className="quest-player-card" id={"source-quest-" + quest.id}>
       <div className="quest-card-heading">
         <div>
           <span className={"quest-status-pill quest-" + quest.status}>{questStatusLabels[quest.status]}</span>

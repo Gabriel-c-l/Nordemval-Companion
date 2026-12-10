@@ -189,7 +189,7 @@ export function CharacterJournal({ campaignId, campaignName, isMaster }: Props) 
         ) : (
           <div className="journal-shared-list">
             {entries.map((entry) => (
-              <article className="journal-shared-card" key={entry.id}>
+              <article className="journal-shared-card" key={entry.id} id={"source-journal-" + entry.id}>
                 <div className="journal-entry-meta">
                   <span>{entry.playerName}</span>
                   <time>{displayDate(entry.entryDate)}</time>
@@ -220,6 +220,7 @@ export function CharacterJournal({ campaignId, campaignName, isMaster }: Props) 
                     className={selectedId === entry.id ? "journal-entry-choice active" : "journal-entry-choice"}
                     type="button"
                     key={entry.id}
+                    id={"source-journal-" + entry.id}
                     onClick={() => editEntry(entry)}
                   >
                     <span>{displayDate(entry.entryDate)}</span>
