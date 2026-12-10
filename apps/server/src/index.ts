@@ -456,12 +456,24 @@ if (!questPlayerStateColumns.some((column) => column.name === "reward_items_json
 
 const AUTH_COOKIE_NAME = "nordemval_session";
 const AUTH_SESSION_DAYS = 30;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const RECONNECT_GRACE_PERIOD_MS = 2 * 60 * 1000;
 const onlineParticipants = new Map<string, OnlineParticipant>();
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const participantIdBySocketId = new Map<string, string>();
 const campaignAutosaveTimers = new Map<string, ReturnType<typeof setInterval>>();
 
+// Defensive defaults for the documented trusted-LAN HTTP deployment.
+// HSTS is intentionally omitted because the local setup currently uses HTTP.
+app.disable("x-powered-by");
+app.use((_request, response, next) => {
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  next();
+});
 app.use(express.json({ limit: "1mb" }));
 
 function normalizeName(value: string): string {
@@ -492,13 +504,17 @@ for (const item of cookieHeader.split(";")) {
 return null;
 }
 
+function authCookieSecureAttribute(): string {
+return process.env.NODE_ENV === "production" && process.env.NORDEMVAL_SECURE_COOKIES === "true" ? "; Secure" : "";
+}
+
 function setAuthCookie(response: Response, token: string): void {
 const maxAge = AUTH_SESSION_DAYS * 24 * 60 * 60;
-response.setHeader("Set-Cookie", AUTH_COOKIE_NAME + "=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + maxAge);
+response.setHeader("Set-Cookie", AUTH_COOKIE_NAME + "=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + maxAge + authCookieSecureAttribute());
 }
 
 function clearAuthCookie(response: Response): void {
-response.setHeader("Set-Cookie", AUTH_COOKIE_NAME + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+response.setHeader("Set-Cookie", AUTH_COOKIE_NAME + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + authCookieSecureAttribute());
 }
 
 function toAccount(row: AccountRow): Account {
@@ -866,6 +882,7 @@ response.json({ status: "ok", service: "nordemval-local-server", timestamp: new 
 });
 
 app.get("/api/setup", (_request, response) => {
+response.setHeader("Cache-Control", "no-store");
 const hasMaster = getHasMasterAccount();
 response.json({ hasMaster, registrationRole: hasMaster ? "player" : "master" });
 });
@@ -941,15 +958,32 @@ if (!name || !password) {
   return;
 }
 
+// Rate-limit by remote address and account name to slow password guessing
+// without locking the account for every other device on the LAN.
+const now = Date.now();
+const key = (request.ip || request.socket.remoteAddress || "unknown") + ":" + normalizeName(name);
+const current = loginAttempts.get(key);
+if (current && current.resetAt <= now) loginAttempts.delete(key);
+const active = loginAttempts.get(key);
+if (active && active.count >= LOGIN_MAX_ATTEMPTS) {
+  response.setHeader("Retry-After", String(Math.max(1, Math.ceil((active.resetAt - now) / 1000))));
+  response.status(429).json({ error: "Muitas tentativas. Aguarde alguns minutos e tente novamente." });
+  return;
+}
+
 const row = database.prepare(`
   SELECT id, display_name, character_name, role, created_at, password_hash, password_salt
   FROM users WHERE normalized_name = ?
 `).get(normalizeName(name)) as AccountRow | undefined;
 
 if (!row?.password_hash || !row.password_salt || !verifyPassword(password, row.password_salt, row.password_hash)) {
+  const failed = loginAttempts.get(key);
+  loginAttempts.set(key, { count: (failed?.count ?? 0) + 1, resetAt: failed?.resetAt ?? now + LOGIN_WINDOW_MS });
   response.status(401).json({ error: "Nome ou senha incorretos." });
   return;
 }
+loginAttempts.delete(key);
+response.setHeader("Cache-Control", "no-store");
 createAuthSession(row.id, response);
 response.json({ account: toAccount(row) });
 });
@@ -960,11 +994,12 @@ response.json({ account: getAccount(request) });
 });
 
 app.post("/api/auth/logout", requireAuth, (request, response) => {
-const account = getAccount(request);
-database.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(account.id);
-removeOnlineParticipant(account.id);
-io.in("account:" + account.id).disconnectSockets(true);
+const tokenHash = request.authTokenHash;
+if (tokenHash) database.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(tokenHash);
+// Revoke only sockets authenticated by this session; other devices stay signed in.
+if (tokenHash) io.in("session:" + tokenHash).disconnectSockets(true);
 clearAuthCookie(response);
+response.setHeader("Cache-Control", "no-store");
 response.json({ ok: true });
 });
 
@@ -4365,6 +4400,8 @@ app.delete("/api/campaigns/:campaignId/investigation/connections/:connectionId",
   response.json({ ok: true });
 });
 
+type AuthenticatedSocketData = SocketData & { authTokenHash: string };
+
 io.use((socket, next) => {
 const token = parseCookie(socket.request.headers.cookie, AUTH_COOKIE_NAME);
 const session = token ? findAccountByToken(token) : null;
@@ -4372,7 +4409,8 @@ if (!session) {
   next(new Error("AUTH_REQUIRED"));
   return;
 }
-socket.data.account = session.account;
+(socket.data as AuthenticatedSocketData).account = session.account;
+(socket.data as AuthenticatedSocketData).authTokenHash = session.tokenHash;
 next();
 });
 
@@ -4404,6 +4442,7 @@ participant.socketIds.add(socket.id);
 onlineParticipants.set(account.id, participant);
 participantIdBySocketId.set(socket.id, account.id);
 socket.join("account:" + account.id);
+socket.join("session:" + (socket.data as AuthenticatedSocketData).authTokenHash);
 broadcastPresence();
 
 socket.on("activity:update", (activity) => {
