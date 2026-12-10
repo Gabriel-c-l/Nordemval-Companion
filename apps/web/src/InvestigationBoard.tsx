@@ -309,7 +309,12 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   }
 
   function startPan(event: PointerEvent<HTMLDivElement>): void {
-    if (event.button !== 0 || (event.target as HTMLElement).closest(".investigation-card")) return;
+    const target = event.target as HTMLElement;
+    if (
+      event.button !== 0 ||
+      target.closest(".investigation-card-heading") ||
+      target.closest("button, input, textarea, select, a, [contenteditable='true']")
+    ) return;
     const viewport = event.currentTarget;
     event.preventDefault();
     viewport.setPointerCapture(event.pointerId);
@@ -495,7 +500,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
         </div>
       ) : (
         <>
-          <div className="investigation-board-help">Arraste o fundo para navegar pelo mural. Arraste o cabeçalho de um cartão para reorganizá-lo. No celular, use o mesmo gesto com o dedo.</div>
+          <div className="investigation-board-help">Arraste o fundo ou o corpo de um cartão para mover o mural. Para reorganizar um cartão, arraste o cabeçalho.</div>
           <div
             ref={viewportRef}
             className={"investigation-board-viewport" + (isPanning ? " is-panning" : "")}

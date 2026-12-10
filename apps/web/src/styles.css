@@ -744,7 +744,7 @@ select:disabled { color: #465343; background: #eef0e9; opacity: 1; }
   height: auto;
   flex: 1 1 auto;
   overscroll-behavior: contain;
-  touch-action: pan-x pan-y;
+  touch-action: none;
 }
 .investigation-panel.is-immersive .investigation-board-canvas,
 .investigation-panel:fullscreen .investigation-board-canvas { min-width: 0; min-height: 0; }
