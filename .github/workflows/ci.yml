@@ -1,5 +1,6 @@
 name: CI
 
+# Push validation includes stacked refactor branches as well as the main development branches.
 on:
   pull_request:
     branches:
