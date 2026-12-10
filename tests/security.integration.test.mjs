@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -203,6 +203,14 @@ test("security integration: campaign isolation, private data, files and sessions
       "INSERT INTO campaign_story_arcs (id, campaign_id, title, description, status, private_notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     ).run("story-arc-private", campaignA, "Arco secreto", "", "idea", "Plano oculto do mestre", now, now);
 
+    const insertInvestigationCard = database.prepare(
+      "INSERT INTO campaign_investigation_cards (id, campaign_id, created_by_user_id, title, content, image_asset_id, board_type, owner_player_id, source_type, source_id, kind, x, y, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL, ?, 40, 40, ?, ?)",
+    );
+    insertInvestigationCard.run("general-card-player-two", campaignA, playerTwo.account.id, "Pista compartilhada", "", "general", null, "clue", now, now);
+    insertInvestigationCard.run("personal-card-player-one", campaignA, playerOne.account.id, "Rascunho um", "", "personal", playerOne.account.id, "note", now, now);
+    insertInvestigationCard.run("personal-card-player-two", campaignA, playerTwo.account.id, "Rascunho dois", "", "personal", playerTwo.account.id, "note", now, now);
+
     const insertLibraryFile = database.prepare(
       "INSERT INTO campaign_library_files (id, campaign_id, folder_id, original_name, stored_name, mime_type, size_bytes, description, access_level, uploaded_by_user_id, created_at, updated_at) " +
       "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -365,6 +373,59 @@ test("security integration: campaign isolation, private data, files and sessions
       cookie: playerOne.cookie,
     });
     assert.equal(playerPlanning.response.status, 404);
+  });
+
+  await t.test("keeps personal investigation boards scoped to their owner", async () => {
+    const playerOneBoard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation?board=personal",
+      { cookie: playerOne.cookie },
+    );
+    assert.equal(playerOneBoard.response.status, 200);
+    assert.deepEqual(playerOneBoard.data.cards.map((card) => card.id), ["personal-card-player-one"]);
+
+    const playerTwoBoard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation?board=personal",
+      { cookie: playerTwo.cookie },
+    );
+    assert.deepEqual(playerTwoBoard.data.cards.map((card) => card.id), ["personal-card-player-two"]);
+
+    const changedPlayerId = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation?board=personal&playerId=" + playerTwo.account.id,
+      { cookie: playerOne.cookie },
+    );
+    assert.equal(changedPlayerId.response.status, 400);
+
+    const sharedBoard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation?board=general",
+      { cookie: playerOne.cookie },
+    );
+    assert.deepEqual(sharedBoard.data.cards.map((card) => card.id), ["general-card-player-two"]);
+
+    const editAnotherPlayersCard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation/cards/general-card-player-two",
+      {
+        method: "PATCH",
+        cookie: playerOne.cookie,
+        body: { title: "Tentativa", content: "", kind: "clue", imageAssetId: null, sourceType: null, sourceId: null },
+      },
+    );
+    assert.equal(editAnotherPlayersCard.response.status, 403);
+
+    const deleteAnotherPlayersCard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation/cards/general-card-player-two",
+      { method: "DELETE", cookie: playerOne.cookie },
+    );
+    assert.equal(deleteAnotherPlayersCard.response.status, 403);
+
+    const editAnotherPlayersPersonalCard = await api.request(
+      "/api/campaigns/" + campaignA + "/investigation/cards/personal-card-player-two",
+      {
+        method: "PATCH",
+        cookie: playerOne.cookie,
+        body: { title: "Tentativa", content: "", kind: "note", imageAssetId: null, sourceType: null, sourceId: null },
+      },
+    );
+    assert.equal(editAnotherPlayersPersonalCard.response.status, 403);
   });
 
   await t.test("enforces library visibility on both listing and direct download", async () => {
