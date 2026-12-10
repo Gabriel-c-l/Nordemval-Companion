@@ -27,6 +27,7 @@ type CharacterEntryCategory = "passive" | "ability" | "spell" | "other";
 type CharacterEntry = { id: string; name: string; category: CharacterEntryCategory; source: string; notes: string };
 type CharacterSheetData = {
   name: string;
+  portraitImageId: string | null;
   species: string;
   className: string;
   subclass: string;
@@ -60,6 +61,7 @@ type ServerToClientEvents = {
   "campaign:journal:update": (payload: { campaignId: string; playerId: string; entryId: string }) => void;
   "campaign:quests:update": (payload: { campaignId: string }) => void;
   "campaign:investigation:update": (payload: { campaignId: string }) => void;
+  "campaign:npcs:update": (payload: { campaignId: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
 };
 type InterServerEvents = Record<string, never>;
@@ -157,6 +159,7 @@ CREATE TABLE IF NOT EXISTS campaign_inventory_items (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT 'other',
+  image_asset_id TEXT,
   quantity INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -167,6 +170,7 @@ CREATE TABLE IF NOT EXISTS campaign_shop_items (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT 'other',
+  image_asset_id TEXT,
   price_cp INTEGER NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_by_user_id TEXT NOT NULL REFERENCES users(id),
@@ -211,6 +215,34 @@ CREATE TABLE IF NOT EXISTS campaign_library_file_access (
   player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY (file_id, player_user_id)
 );
+CREATE TABLE IF NOT EXISTS campaign_assets (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  uploaded_by_user_id TEXT NOT NULL REFERENCES users(id),
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (campaign_id, stored_name)
+);
+CREATE TABLE IF NOT EXISTS campaign_npcs (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  image_asset_id TEXT,
+  created_by_user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_npc_notes (
+  npc_id TEXT NOT NULL REFERENCES campaign_npcs(id) ON DELETE CASCADE,
+  player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (npc_id, player_user_id)
+);
 
 CREATE TABLE IF NOT EXISTS campaign_journal_entries (
   id TEXT PRIMARY KEY,
@@ -228,6 +260,8 @@ CREATE TABLE IF NOT EXISTS campaign_quests (
   campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  image_asset_id TEXT,
+  npc_id TEXT REFERENCES campaign_npcs(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'completed', 'archived')),
   access_level TEXT NOT NULL DEFAULT 'all' CHECK (access_level IN ('all', 'selected')),
   created_by_user_id TEXT NOT NULL REFERENCES users(id),
@@ -244,6 +278,7 @@ CREATE TABLE IF NOT EXISTS campaign_quest_objectives (
   quest_id TEXT NOT NULL REFERENCES campaign_quests(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  image_asset_id TEXT,
   assigned_player_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed')),
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -256,6 +291,7 @@ CREATE TABLE IF NOT EXISTS campaign_investigation_cards (
   created_by_user_id TEXT NOT NULL REFERENCES users(id),
   title TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '',
+  image_asset_id TEXT,
   kind TEXT NOT NULL DEFAULT 'clue' CHECK (kind IN ('clue', 'theory', 'person', 'place', 'event', 'note')),
   x INTEGER NOT NULL DEFAULT 48,
   y INTEGER NOT NULL DEFAULT 48,
@@ -339,6 +375,20 @@ const questPlayerStateColumns = database.prepare("PRAGMA table_info(campaign_que
 if (!questPlayerStateColumns.some((column) => column.name === "reward_coins_cp")) {
   database.exec("ALTER TABLE campaign_quest_player_states ADD COLUMN reward_coins_cp INTEGER NOT NULL DEFAULT 0");
 }
+
+function ensureColumn(table: string, column: string, definition: string): void {
+  const columns = database.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>;
+  if (!columns.some((item) => item.name === column)) {
+    database.exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+  }
+}
+
+ensureColumn("campaign_inventory_items", "image_asset_id", "TEXT");
+ensureColumn("campaign_shop_items", "image_asset_id", "TEXT");
+ensureColumn("campaign_quests", "image_asset_id", "TEXT");
+ensureColumn("campaign_quests", "npc_id", "TEXT REFERENCES campaign_npcs(id) ON DELETE SET NULL");
+ensureColumn("campaign_quest_objectives", "image_asset_id", "TEXT");
+ensureColumn("campaign_investigation_cards", "image_asset_id", "TEXT");
 if (!questPlayerStateColumns.some((column) => column.name === "reward_items_json")) {
   database.exec("ALTER TABLE campaign_quest_player_states ADD COLUMN reward_items_json TEXT NOT NULL DEFAULT '[]'");
 }
@@ -649,6 +699,7 @@ function normalizeCharacterSheet(value: unknown): CharacterSheetData | null {
 
   return {
     name: text(raw.name, 60),
+    portraitImageId: text(raw.portraitImageId, 80) || null,
     species: text(raw.species, 80),
     className: text(raw.className, 80),
     subclass: text(raw.subclass, 80),
@@ -874,27 +925,27 @@ function campaignPlayerExists(campaignId: string, playerId: string): boolean {
 
 function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
   const rows = database.prepare(
-    "SELECT id, name, description, category, quantity, created_at FROM campaign_inventory_items " +
+    "SELECT id, name, description, category, image_asset_id, quantity, created_at FROM campaign_inventory_items " +
     "WHERE campaign_id = ? AND player_user_id = ? ORDER BY name COLLATE NOCASE",
   ).all(campaignId, playerId) as Array<{
-    id: string; name: string; description: string; category: string; quantity: number; created_at: string;
+    id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; created_at: string;
   }>;
   return rows.map((row) => ({
     id: row.id, name: row.name, description: row.description, category: row.category,
-    quantity: row.quantity, createdAt: row.created_at,
+    imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity, createdAt: row.created_at,
   }));
 }
 
 function getShopItems(campaignId: string, includeDisabled: boolean): Array<Record<string, unknown>> {
   const rows = database.prepare(
-    "SELECT id, name, description, category, price_cp, enabled, created_at FROM campaign_shop_items " +
+    "SELECT id, name, description, category, image_asset_id, price_cp, enabled, created_at FROM campaign_shop_items " +
     "WHERE campaign_id = ? " + (includeDisabled ? "" : "AND enabled = 1 ") + "ORDER BY name COLLATE NOCASE",
   ).all(campaignId) as Array<{
-    id: string; name: string; description: string; category: string; price_cp: number; enabled: number; created_at: string;
+    id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; enabled: number; created_at: string;
   }>;
   return rows.map((row) => ({
     id: row.id, name: row.name, description: row.description, category: row.category,
-    priceCp: row.price_cp, enabled: row.enabled === 1, createdAt: row.created_at,
+    imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, enabled: row.enabled === 1, createdAt: row.created_at,
   }));
 }
 
@@ -1075,17 +1126,18 @@ app.post("/api/campaigns/:campaignId/economy/players/:playerId/inventory", requi
   const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
   const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
   const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
+  const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
   const quantity = body.quantity;
-  if (!name || typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+  if (!name || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
     response.status(400).json({ error: "Informe o nome do item e uma quantidade válida." });
     return;
   }
   const now = new Date().toISOString();
   const itemId = randomUUID();
   database.prepare(
-    "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, quantity, created_at, updated_at) " +
-    "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-  ).run(itemId, campaign.id, playerId, name, description, category, quantity, now, now);
+    "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
+    "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(itemId, campaign.id, playerId, name, description, category, imageAssetId, quantity, now, now);
   database.prepare(
     "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
     "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
@@ -1145,8 +1197,9 @@ app.post("/api/campaigns/:campaignId/economy/shop", requireAuth, (request, respo
   const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
   const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
   const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
+  const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
   const priceGp = body.priceGp;
-  if (!name || typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
+  if (!name || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
     response.status(400).json({ error: "Informe um nome e um preço válido em PO." });
     return;
   }
@@ -1158,9 +1211,9 @@ app.post("/api/campaigns/:campaignId/economy/shop", requireAuth, (request, respo
   const now = new Date().toISOString();
   const id = randomUUID();
   database.prepare(
-    "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, price_cp, enabled, created_by_user_id, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
-  ).run(id, campaign.id, name, description, category, priceCp, account.id, now, now);
+    "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, enabled, created_by_user_id, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+  ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, account.id, now, now);
   response.status(201).json({ ok: true, id });
 });
 
@@ -1218,8 +1271,8 @@ app.post("/api/campaigns/:campaignId/economy/shop/:itemId/purchase", requireAuth
   database.exec("BEGIN IMMEDIATE");
   try {
     const item = database.prepare(
-      "SELECT id, name, description, category, price_cp FROM campaign_shop_items WHERE id = ? AND campaign_id = ? AND enabled = 1",
-    ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; price_cp: number } | undefined;
+      "SELECT id, name, description, category, image_asset_id, price_cp FROM campaign_shop_items WHERE id = ? AND campaign_id = ? AND enabled = 1",
+    ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number } | undefined;
     if (!item) {
       database.exec("ROLLBACK");
       response.status(404).json({ error: "Este item não está disponível para compra." });
@@ -1251,13 +1304,13 @@ app.post("/api/campaigns/:campaignId/economy/shop/:itemId/purchase", requireAuth
     ).get(campaign.id, account.id, item.id) as { id: string; quantity: number } | undefined;
     if (existing) {
       database.prepare(
-        "UPDATE campaign_inventory_items SET quantity = ?, updated_at = ? WHERE id = ?",
-      ).run(existing.quantity + quantity, now, existing.id);
+        "UPDATE campaign_inventory_items SET quantity = ?, image_asset_id = ?, updated_at = ? WHERE id = ?",
+      ).run(existing.quantity + quantity, item.image_asset_id, now, existing.id);
     } else {
       database.prepare(
-        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, quantity, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, quantity, now, now);
+        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, item.image_asset_id, quantity, now, now);
     }
     database.prepare(
       "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
@@ -1312,6 +1365,118 @@ function getCampaignLibraryDirectory(campaign: { id: string; folder_name: string
   mkdirSync(directory, { recursive: true });
   return directory;
 }
+
+type ImageCampaign = { id: string; owner_user_id: string; folder_name: string; storage_path: string | null };
+
+function campaignForImages(campaignId: string, account: Account): ImageCampaign | null {
+  const campaign = database.prepare(
+    "SELECT id, owner_user_id, folder_name, storage_path FROM campaigns WHERE id = ?",
+  ).get(campaignId) as ImageCampaign | undefined;
+  if (!campaign) return null;
+  if (account.role === "master") return campaign.owner_user_id === account.id ? campaign : null;
+  return database.prepare("SELECT 1 AS found FROM campaign_members WHERE campaign_id = ? AND user_id = ?")
+    .get(campaign.id, account.id) ? campaign : null;
+}
+
+function campaignImageUrl(campaignId: string, imageId: string | null): string | null {
+  return imageId ? "/api/campaigns/" + encodeURIComponent(campaignId) + "/images/" + encodeURIComponent(imageId) : null;
+}
+
+function campaignImageExists(campaignId: string, imageId: unknown): imageId is string {
+  return typeof imageId === "string" && imageId.length <= 80 && Boolean(database.prepare(
+    "SELECT 1 AS found FROM campaign_assets WHERE id = ? AND campaign_id = ?",
+  ).get(imageId, campaignId));
+}
+
+function sniffImage(buffer: Buffer): { mimeType: string; extension: string } | null {
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return { mimeType: "image/png", extension: ".png" };
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mimeType: "image/jpeg", extension: ".jpg" };
+  }
+  if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+    return { mimeType: "image/webp", extension: ".webp" };
+  }
+  if (buffer.length >= 6 && ["GIF87a", "GIF89a"].includes(buffer.toString("ascii", 0, 6))) {
+    return { mimeType: "image/gif", extension: ".gif" };
+  }
+  return null;
+}
+
+app.post(
+  "/api/campaigns/:campaignId/images",
+  requireAuth,
+  express.raw({ type: "application/octet-stream", limit: 8 * 1024 * 1024 }),
+  (request, response) => {
+    const account = getAccount(request);
+    const campaign = campaignForImages(String(request.params.campaignId), account);
+    if (!campaign) {
+      response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+      return;
+    }
+    const buffer = Buffer.isBuffer(request.body) ? request.body : null;
+    if (!buffer || buffer.length === 0) {
+      response.status(400).json({ error: "Selecione uma imagem válida." });
+      return;
+    }
+    if (buffer.length > 8 * 1024 * 1024) {
+      response.status(413).json({ error: "Cada imagem pode ter no máximo 8 MB." });
+      return;
+    }
+    const imageType = sniffImage(buffer);
+    if (!imageType) {
+      response.status(415).json({ error: "Use uma imagem PNG, JPEG, WebP ou GIF." });
+      return;
+    }
+    const id = randomUUID();
+    const storedName = id + imageType.extension;
+    const originalName = typeof request.query.name === "string"
+      ? request.query.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 180) : "";
+    const now = new Date().toISOString();
+    const directory = join(getCampaignFolderPath(campaign), "assets", "images");
+    mkdirSync(directory, { recursive: true });
+    const filePath = join(directory, storedName);
+    try {
+      writeFileSync(filePath, buffer, { flag: "wx" });
+      database.prepare(
+        "INSERT INTO campaign_assets (id, campaign_id, uploaded_by_user_id, original_name, stored_name, mime_type, size_bytes, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(id, campaign.id, account.id, originalName || "Imagem" + imageType.extension, storedName,
+        imageType.mimeType, buffer.length, now);
+    } catch (error) {
+      rmSync(filePath, { force: true });
+      response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível salvar a imagem." });
+      return;
+    }
+    response.status(201).json({ imageId: id, imageUrl: campaignImageUrl(campaign.id, id) });
+  },
+);
+
+app.get("/api/campaigns/:campaignId/images/:imageId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = campaignForImages(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Imagem não encontrada ou sem acesso." });
+    return;
+  }
+  const image = database.prepare(
+    "SELECT stored_name, mime_type FROM campaign_assets WHERE id = ? AND campaign_id = ?",
+  ).get(String(request.params.imageId), campaign.id) as { stored_name: string; mime_type: string } | undefined;
+  if (!image) {
+    response.status(404).json({ error: "Imagem não encontrada." });
+    return;
+  }
+  const imagePath = join(getCampaignFolderPath(campaign), "assets", "images", image.stored_name);
+  try {
+    response.setHeader("Content-Type", image.mime_type);
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Cache-Control", "private, max-age=3600");
+    response.send(readFileSync(imagePath));
+  } catch {
+    response.status(404).json({ error: "Arquivo de imagem não encontrado no armazenamento." });
+  }
+});
 
 function emitLibraryChange(campaignId: string, fileId: string, fileName: string, playerIds: string[], ownerId: string): void {
   const payload = { campaignId, fileId, fileName };
@@ -1670,6 +1835,9 @@ type QuestRow = {
   campaign_id: string;
   title: string;
   description: string;
+  image_asset_id: string | null;
+  npc_id: string | null;
+  npc_name: string | null;
   status: QuestStatus;
   access_level: QuestAccessLevel;
   created_at: string;
@@ -1681,6 +1849,7 @@ type QuestObjectiveRow = {
   quest_id: string;
   title: string;
   description: string;
+  image_asset_id: string | null;
   assigned_player_id: string | null;
   assigned_player_name: string | null;
   status: QuestObjectiveStatus;
@@ -1720,9 +1889,163 @@ function emitQuestUpdate(campaignId: string, ownerId: string): void {
   }
 }
 
+function emitNpcUpdate(campaignId: string, ownerId: string): void {
+  const recipients = new Set([
+    ownerId,
+    ...(database.prepare("SELECT user_id FROM campaign_members WHERE campaign_id = ?")
+      .all(campaignId) as Array<{ user_id: string }>).map((member) => member.user_id),
+  ]);
+  for (const userId of recipients) io.to("account:" + userId).emit("campaign:npcs:update", { campaignId });
+}
+
+app.get("/api/campaigns/:campaignId/npcs", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+    return;
+  }
+  const rows = database.prepare(
+    "SELECT id, name, description, image_asset_id, created_at, updated_at FROM campaign_npcs " +
+    "WHERE campaign_id = ? ORDER BY name COLLATE NOCASE",
+  ).all(campaign.id) as Array<{ id: string; name: string; description: string; image_asset_id: string | null; created_at: string; updated_at: string }>;
+  const noteRows = account.role === "master"
+    ? database.prepare(
+        "SELECT n.npc_id, n.player_user_id, u.display_name, n.content, n.updated_at FROM campaign_npc_notes n " +
+        "INNER JOIN users u ON u.id = n.player_user_id INNER JOIN campaign_npcs c ON c.id = n.npc_id " +
+        "WHERE c.campaign_id = ? ORDER BY u.display_name COLLATE NOCASE",
+      ).all(campaign.id) as Array<{ npc_id: string; player_user_id: string; display_name: string; content: string; updated_at: string }>
+    : database.prepare(
+        "SELECT npc_id, player_user_id, '' AS display_name, content, updated_at FROM campaign_npc_notes " +
+        "WHERE player_user_id = ? AND npc_id IN (SELECT id FROM campaign_npcs WHERE campaign_id = ?)",
+      ).all(account.id, campaign.id) as Array<{ npc_id: string; player_user_id: string; display_name: string; content: string; updated_at: string }>;
+  const notesByNpc = new Map<string, Array<{ playerId: string; playerName: string; content: string; updatedAt: string }>>();
+  for (const note of noteRows) {
+    const list = notesByNpc.get(note.npc_id) ?? [];
+    list.push({ playerId: note.player_user_id, playerName: note.display_name, content: note.content, updatedAt: note.updated_at });
+    notesByNpc.set(note.npc_id, list);
+  }
+  response.json({
+    npcs: rows.map((npc) => ({
+      id: npc.id, name: npc.name, description: npc.description, imageAssetId: npc.image_asset_id,
+      imageUrl: campaignImageUrl(campaign.id, npc.image_asset_id), createdAt: npc.created_at, updatedAt: npc.updated_at,
+      notes: notesByNpc.get(npc.id) ?? [],
+    })),
+    players: account.role === "master" ? getCampaignQuestPlayers(campaign.id) : [],
+  });
+});
+
+app.post("/api/campaigns/:campaignId/npcs", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode cadastrar personagens conhecidos." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
+  const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 5000) : "";
+  const rawImageAssetId = request.body?.imageAssetId;
+  const imageAssetId = typeof rawImageAssetId === "string" && rawImageAssetId ? rawImageAssetId : null;
+  if (!name || (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
+    response.status(400).json({ error: "Informe o nome do personagem e uma imagem válida." });
+    return;
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  database.prepare(
+    "INSERT INTO campaign_npcs (id, campaign_id, name, description, image_asset_id, created_by_user_id, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(id, campaign.id, name, description, imageAssetId, account.id, now, now);
+  emitNpcUpdate(campaign.id, campaign.owner_user_id);
+  response.status(201).json({ id });
+});
+
+app.patch("/api/campaigns/:campaignId/npcs/:npcId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode editar personagens conhecidos." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
+  const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 5000) : "";
+  const rawImageAssetId = request.body?.imageAssetId;
+  const imageAssetId = typeof rawImageAssetId === "string" && rawImageAssetId ? rawImageAssetId : null;
+  if (!name || (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
+    response.status(400).json({ error: "Informe o nome do personagem e uma imagem válida." });
+    return;
+  }
+  const result = database.prepare(
+    "UPDATE campaign_npcs SET name = ?, description = ?, image_asset_id = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+  ).run(name, description, imageAssetId, new Date().toISOString(), String(request.params.npcId), campaign.id);
+  if (!result.changes) {
+    response.status(404).json({ error: "Personagem conhecido não encontrado." });
+    return;
+  }
+  emitNpcUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true });
+});
+
+app.delete("/api/campaigns/:campaignId/npcs/:npcId", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "master") {
+    response.status(403).json({ error: "Somente o Mestre pode remover personagens conhecidos." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada." });
+    return;
+  }
+  const result = database.prepare("DELETE FROM campaign_npcs WHERE id = ? AND campaign_id = ?")
+    .run(String(request.params.npcId), campaign.id);
+  if (!result.changes) {
+    response.status(404).json({ error: "Personagem conhecido não encontrado." });
+    return;
+  }
+  emitNpcUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true });
+});
+
+app.put("/api/campaigns/:campaignId/npcs/:npcId/notes", requireAuth, (request, response) => {
+  const account = getAccount(request);
+  if (account.role !== "player") {
+    response.status(403).json({ error: "As anotações de personagens conhecidos são feitas pelos jogadores." });
+    return;
+  }
+  const campaign = campaignForQuests(String(request.params.campaignId), account);
+  if (!campaign) {
+    response.status(404).json({ error: "Campanha não encontrada ou sem acesso." });
+    return;
+  }
+  const npcId = String(request.params.npcId);
+  if (!database.prepare("SELECT 1 AS found FROM campaign_npcs WHERE id = ? AND campaign_id = ?").get(npcId, campaign.id)) {
+    response.status(404).json({ error: "Personagem conhecido não encontrado." });
+    return;
+  }
+  const content = typeof request.body?.content === "string" ? request.body.content.trim().slice(0, 5000) : "";
+  const now = new Date().toISOString();
+  database.prepare(
+    "INSERT INTO campaign_npc_notes (npc_id, player_user_id, content, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(npc_id, player_user_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
+  ).run(npcId, account.id, content, now);
+  emitNpcUpdate(campaign.id, campaign.owner_user_id);
+  response.json({ ok: true, updatedAt: now });
+});
+
 function readQuestInput(body: unknown): {
   title: string;
   description: string;
+  imageAssetId: string | null;
+  npcId: string | null;
   status: QuestStatus;
   accessLevel: QuestAccessLevel;
   playerIds: string[];
@@ -1731,16 +2054,20 @@ function readQuestInput(body: unknown): {
   const value = body as Record<string, unknown>;
   const title = typeof value.title === "string" ? value.title.trim() : "";
   const description = typeof value.description === "string" ? value.description.trim() : "";
+  const imageAssetId = value.imageAssetId === null || value.imageAssetId === undefined || value.imageAssetId === ""
+    ? null : typeof value.imageAssetId === "string" ? value.imageAssetId : "__invalid__";
+  const npcId = value.npcId === null || value.npcId === undefined || value.npcId === ""
+    ? null : typeof value.npcId === "string" ? value.npcId : "__invalid__";
   const status = value.status;
   const accessLevel = value.accessLevel;
   const playerIds = Array.isArray(value.playerIds)
     ? [...new Set(value.playerIds.filter((item): item is string => typeof item === "string"))]
     : [];
-  if (title.length < 2 || title.length > 120 || description.length > 5000 ||
+  if (title.length < 2 || title.length > 120 || description.length > 5000 || imageAssetId === "__invalid__" || npcId === "__invalid__" ||
       (status !== "draft" && status !== "active" && status !== "completed" && status !== "archived") ||
       (accessLevel !== "all" && accessLevel !== "selected") ||
       (accessLevel === "selected" && playerIds.length === 0)) return null;
-  return { title, description, status, accessLevel, playerIds };
+  return { title, description, imageAssetId, npcId, status, accessLevel, playerIds };
 }
 
 function questPlayerIdsAreValid(campaignId: string, playerIds: string[]): boolean {
@@ -1751,17 +2078,20 @@ function questPlayerIdsAreValid(campaignId: string, playerIds: string[]): boolea
 function readQuestObjectiveInput(body: unknown): {
   title: string;
   description: string;
+  imageAssetId: string | null;
   assignedPlayerId: string | null;
 } | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const value = body as Record<string, unknown>;
   const title = typeof value.title === "string" ? value.title.trim() : "";
   const description = typeof value.description === "string" ? value.description.trim() : "";
+  const imageAssetId = value.imageAssetId === null || value.imageAssetId === undefined || value.imageAssetId === ""
+    ? null : typeof value.imageAssetId === "string" ? value.imageAssetId : "__invalid__";
   const assignedPlayerId = value.assignedPlayerId === null || value.assignedPlayerId === undefined || value.assignedPlayerId === ""
     ? null
     : typeof value.assignedPlayerId === "string" ? value.assignedPlayerId : "__invalid__";
-  if (!title || title.length > 140 || description.length > 1500 || assignedPlayerId === "__invalid__") return null;
-  return { title, description, assignedPlayerId };
+  if (!title || title.length > 140 || description.length > 1500 || assignedPlayerId === "__invalid__" || imageAssetId === "__invalid__") return null;
+  return { title, description, imageAssetId, assignedPlayerId };
 }
 
 
@@ -1818,19 +2148,21 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
   const isMasterOwner = account.role === "master";
   const questRows = (isMasterOwner
     ? database.prepare(
-        "SELECT id, campaign_id, title, description, status, access_level, created_at, updated_at " +
-        "FROM campaign_quests WHERE campaign_id = ? ORDER BY updated_at DESC, created_at DESC",
+        "SELECT q.id, q.campaign_id, q.title, q.description, q.image_asset_id, q.npc_id, n.name AS npc_name, " +
+        "q.status, q.access_level, q.created_at, q.updated_at FROM campaign_quests q " +
+        "LEFT JOIN campaign_npcs n ON n.id = q.npc_id WHERE q.campaign_id = ? ORDER BY q.updated_at DESC, q.created_at DESC",
       ).all(campaign.id)
     : database.prepare(
-        "SELECT q.id, q.campaign_id, q.title, q.description, q.status, q.access_level, q.created_at, q.updated_at " +
-        "FROM campaign_quests q WHERE q.campaign_id = ? AND q.status <> 'draft' AND " +
+        "SELECT q.id, q.campaign_id, q.title, q.description, q.image_asset_id, q.npc_id, n.name AS npc_name, " +
+        "q.status, q.access_level, q.created_at, q.updated_at FROM campaign_quests q LEFT JOIN campaign_npcs n ON n.id = q.npc_id " +
+        "WHERE q.campaign_id = ? AND q.status <> 'draft' AND " +
         "(q.access_level = 'all' OR EXISTS (SELECT 1 FROM campaign_quest_access a " +
         "WHERE a.quest_id = q.id AND a.player_user_id = ?)) ORDER BY q.updated_at DESC, q.created_at DESC",
       ).all(campaign.id, account.id)) as QuestRow[];
 
   const quests = questRows.map((quest) => {
     const objectives = database.prepare(
-      "SELECT o.id, o.quest_id, o.title, o.description, o.assigned_player_id, " +
+      "SELECT o.id, o.quest_id, o.title, o.description, o.image_asset_id, o.assigned_player_id, " +
       "u.display_name AS assigned_player_name, o.status, o.sort_order, o.created_at, o.updated_at " +
       "FROM campaign_quest_objectives o LEFT JOIN users u ON u.id = o.assigned_player_id " +
       "WHERE o.quest_id = ? ORDER BY o.sort_order, o.created_at",
@@ -1870,6 +2202,10 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
       campaignId: quest.campaign_id,
       title: quest.title,
       description: quest.description,
+      imageAssetId: quest.image_asset_id,
+      imageUrl: campaignImageUrl(campaign.id, quest.image_asset_id),
+      npcId: quest.npc_id,
+      npcName: quest.npc_name,
       status: quest.status,
       accessLevel: quest.access_level,
       accessPlayerIds,
@@ -1881,6 +2217,8 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
         id: objective.id,
         title: objective.title,
         description: objective.description,
+        imageAssetId: objective.image_asset_id,
+        imageUrl: campaignImageUrl(campaign.id, objective.image_asset_id),
         assignedPlayerId: objective.assigned_player_id,
         assignedPlayerName: objective.assigned_player_name,
         status: objective.status,
@@ -1891,7 +2229,9 @@ app.get("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =>
     };
   });
 
-  response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [], currentPlayerId: isMasterOwner ? null : account.id });
+  const npcs = database.prepare("SELECT id, name FROM campaign_npcs WHERE campaign_id = ? ORDER BY name COLLATE NOCASE")
+    .all(campaign.id) as Array<{ id: string; name: string }>;
+  response.json({ quests, players: isMasterOwner ? getCampaignQuestPlayers(campaign.id) : [], npcs, currentPlayerId: isMasterOwner ? null : account.id });
 });
 
 
@@ -1997,7 +2337,7 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
     : Number.NaN;
   const rewardCategories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
   const rawRewardItems = body.rewardItems === undefined ? [] : body.rewardItems;
-  const rewardItems: Array<{ name: string; description: string; category: string; quantity: number }> = [];
+  const rewardItems: Array<{ name: string; description: string; category: string; quantity: number; imageAssetId: string | null }> = [];
   let rewardItemsAreValid = Array.isArray(rawRewardItems) && rawRewardItems.length <= 30;
   if (rewardItemsAreValid) {
     for (const rawItem of rawRewardItems as unknown[]) {
@@ -2009,13 +2349,16 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
       const name = typeof item.name === "string" ? item.name.trim() : "";
       const description = typeof item.description === "string" ? item.description.trim() : "";
       const category = typeof item.category === "string" && rewardCategories.includes(item.category) ? item.category : "";
+      const imageAssetId = item.imageAssetId === null || item.imageAssetId === undefined || item.imageAssetId === ""
+        ? null : typeof item.imageAssetId === "string" ? item.imageAssetId : "__invalid__";
       const quantity = item.quantity;
       if (!name || name.length > 100 || description.length > 1000 || !category ||
+          (imageAssetId && (imageAssetId === "__invalid__" || !campaignImageExists(campaign.id, imageAssetId))) ||
           typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
         rewardItemsAreValid = false;
         break;
       }
-      rewardItems.push({ name, description, category, quantity });
+      rewardItems.push({ name, description, category, quantity, imageAssetId });
     }
   }
 
@@ -2089,15 +2432,15 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/players/:playerId/review",
 
     if (body.approved && rewardItems.length > 0) {
       const addItem = database.prepare(
-        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, quantity, created_at, updated_at) " +
-        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
+        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?) ",
       );
       const addTransaction = database.prepare(
         "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
         "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
       );
       for (const item of rewardItems) {
-        addItem.run(randomUUID(), campaign.id, playerId, item.name, item.description, item.category, item.quantity, now, now);
+        addItem.run(randomUUID(), campaign.id, playerId, item.name, item.description, item.category, item.imageAssetId, item.quantity, now, now);
         addTransaction.run(randomUUID(), campaign.id, playerId, account.id,
           "Recompensa da missão: " + item.name + " ×" + item.quantity + " · " + quest.title, now);
       }
@@ -2181,14 +2524,19 @@ app.post("/api/campaigns/:campaignId/quests", requireAuth, (request, response) =
     response.status(400).json({ error: "Um ou mais jogadores selecionados não participam desta campanha." });
     return;
   }
+  if ((input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) ||
+      (input.npcId && !database.prepare("SELECT 1 AS found FROM campaign_npcs WHERE id = ? AND campaign_id = ?").get(input.npcId, campaign.id))) {
+    response.status(400).json({ error: "Confira a imagem e o personagem associado à missão." });
+    return;
+  }
   const id = randomUUID();
   const now = new Date().toISOString();
   database.exec("BEGIN IMMEDIATE");
   try {
     database.prepare(
-      "INSERT INTO campaign_quests (id, campaign_id, title, description, status, access_level, created_by_user_id, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, campaign.id, input.title, input.description, input.status, input.accessLevel, account.id, now, now);
+      "INSERT INTO campaign_quests (id, campaign_id, title, description, image_asset_id, npc_id, status, access_level, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, campaign.id, input.title, input.description, input.imageAssetId, input.npcId, input.status, input.accessLevel, account.id, now, now);
     const addAccess = database.prepare("INSERT INTO campaign_quest_access (quest_id, player_user_id) VALUES (?, ?)");
     if (input.accessLevel === "selected") {
       for (const playerId of input.playerIds) addAccess.run(id, playerId);
@@ -2222,6 +2570,11 @@ app.patch("/api/campaigns/:campaignId/quests/:questId", requireAuth, (request, r
     response.status(400).json({ error: "Um ou mais jogadores selecionados não participam desta campanha." });
     return;
   }
+  if ((input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) ||
+      (input.npcId && !database.prepare("SELECT 1 AS found FROM campaign_npcs WHERE id = ? AND campaign_id = ?").get(input.npcId, campaign.id))) {
+    response.status(400).json({ error: "Confira a imagem e o personagem associado à missão." });
+    return;
+  }
   const questId = String(request.params.questId);
   const exists = database.prepare("SELECT 1 AS found FROM campaign_quests WHERE id = ? AND campaign_id = ?")
     .get(questId, campaign.id);
@@ -2233,8 +2586,8 @@ app.patch("/api/campaigns/:campaignId/quests/:questId", requireAuth, (request, r
   database.exec("BEGIN IMMEDIATE");
   try {
     database.prepare(
-      "UPDATE campaign_quests SET title = ?, description = ?, status = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
-    ).run(input.title, input.description, input.status, input.accessLevel, now, questId, campaign.id);
+      "UPDATE campaign_quests SET title = ?, description = ?, image_asset_id = ?, npc_id = ?, status = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+    ).run(input.title, input.description, input.imageAssetId, input.npcId, input.status, input.accessLevel, now, questId, campaign.id);
     database.prepare("DELETE FROM campaign_quest_access WHERE quest_id = ?").run(questId);
     if (input.accessLevel === "selected") {
       const addAccess = database.prepare("INSERT INTO campaign_quest_access (quest_id, player_user_id) VALUES (?, ?)");
@@ -2298,14 +2651,18 @@ app.post("/api/campaigns/:campaignId/quests/:questId/objectives", requireAuth, (
     response.status(400).json({ error: "O jogador selecionado não participa desta campanha." });
     return;
   }
+  if (input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) {
+    response.status(400).json({ error: "A imagem do objetivo não pertence a esta campanha." });
+    return;
+  }
   const id = randomUUID();
   const now = new Date().toISOString();
   const sortRow = database.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM campaign_quest_objectives WHERE quest_id = ?")
     .get(questId) as { next_order: number };
   database.prepare(
-    "INSERT INTO campaign_quest_objectives (id, quest_id, title, description, assigned_player_id, status, sort_order, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
-  ).run(id, questId, input.title, input.description, input.assignedPlayerId, sortRow.next_order, now, now);
+    "INSERT INTO campaign_quest_objectives (id, quest_id, title, description, image_asset_id, assigned_player_id, status, sort_order, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+  ).run(id, questId, input.title, input.description, input.imageAssetId, input.assignedPlayerId, sortRow.next_order, now, now);
   emitQuestUpdate(campaign.id, campaign.owner_user_id);
   response.status(201).json({ id });
 });
@@ -2362,10 +2719,14 @@ app.patch("/api/campaigns/:campaignId/quests/:questId/objectives/:objectiveId", 
       response.status(400).json({ error: "O jogador selecionado não participa desta campanha." });
       return;
     }
+    if (input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) {
+      response.status(400).json({ error: "A imagem do objetivo não pertence a esta campanha." });
+      return;
+    }
     database.prepare(
-      "UPDATE campaign_quest_objectives SET title = ?, description = ?, assigned_player_id = ?, status = ?, updated_at = ? " +
+      "UPDATE campaign_quest_objectives SET title = ?, description = ?, image_asset_id = ?, assigned_player_id = ?, status = ?, updated_at = ? " +
       "WHERE id = ? AND quest_id = ?",
-    ).run(input.title, input.description, input.assignedPlayerId, status as QuestObjectiveStatus, now, objectiveId, questId);
+    ).run(input.title, input.description, input.imageAssetId, input.assignedPlayerId, status as QuestObjectiveStatus, now, objectiveId, questId);
   }
 
   emitQuestUpdate(campaign.id, campaign.owner_user_id);
@@ -2665,7 +3026,7 @@ app.post("/api/campaigns/:campaignId/character", requireAuth, (request, response
   }
 
   const character = normalizeCharacterSheet(request.body);
-  if (!character || !character.name.trim()) {
+  if (!character || !character.name.trim() || (character.portraitImageId && !campaignImageExists(campaign.id, character.portraitImageId))) {
     response.status(400).json({ error: "Informe pelo menos o nome do personagem." });
     return;
   }
@@ -2738,11 +3099,16 @@ app.put("/api/campaigns/:campaignId/character", requireAuth, (request, response)
     response.status(400).json({ error: "Os dados da ficha são inválidos." });
     return;
   }
+  if (submittedCharacter.portraitImageId && !campaignImageExists(campaign.id, submittedCharacter.portraitImageId)) {
+    response.status(400).json({ error: "A imagem escolhida não pertence a esta campanha." });
+    return;
+  }
 
   // Once created, the player may only change ability scores and the manually maintained powers list.
   // Identity, level, XP, hit points and resource values are controlled by the Master.
   const character: CharacterSheetData = {
     ...savedCharacter,
+    portraitImageId: submittedCharacter.portraitImageId,
     abilities: submittedCharacter.abilities,
     entries: submittedCharacter.entries,
   };
@@ -3281,16 +3647,19 @@ function readInvestigationCardInput(body: unknown): {
   title: string;
   content: string;
   kind: InvestigationCardKind;
+  imageAssetId: string | null;
 } | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const value = body as Record<string, unknown>;
   const title = typeof value.title === "string" ? value.title.trim() : "";
   const content = typeof value.content === "string" ? value.content.trim() : "";
+  const imageAssetId = value.imageAssetId === null || value.imageAssetId === undefined || value.imageAssetId === ""
+    ? null : typeof value.imageAssetId === "string" ? value.imageAssetId : "__invalid__";
   const kind = value.kind;
-  if (title.length < 2 || title.length > 120 || content.length > 10000 ||
+  if (title.length < 2 || title.length > 120 || content.length > 10000 || imageAssetId === "__invalid__" ||
       (kind !== "clue" && kind !== "theory" && kind !== "person" &&
        kind !== "place" && kind !== "event" && kind !== "note")) return null;
-  return { title, content, kind };
+  return { title, content, kind, imageAssetId };
 }
 
 app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, response) => {
@@ -3302,12 +3671,12 @@ app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, respo
   }
 
   const cards = database.prepare(
-    "SELECT c.id, c.title, c.content, c.kind, c.x, c.y, c.created_by_user_id, " +
+    "SELECT c.id, c.title, c.content, c.kind, c.image_asset_id, c.x, c.y, c.created_by_user_id, " +
     "u.display_name AS created_by_name, c.created_at, c.updated_at " +
     "FROM campaign_investigation_cards c INNER JOIN users u ON u.id = c.created_by_user_id " +
     "WHERE c.campaign_id = ? ORDER BY c.created_at",
   ).all(campaign.id) as Array<{
-    id: string; title: string; content: string; kind: InvestigationCardKind;
+    id: string; title: string; content: string; kind: InvestigationCardKind; image_asset_id: string | null;
     x: number; y: number; created_by_user_id: string; created_by_name: string;
     created_at: string; updated_at: string;
   }>;
@@ -3329,6 +3698,8 @@ app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, respo
       title: card.title,
       content: card.content,
       kind: card.kind,
+      imageAssetId: card.image_asset_id,
+      imageUrl: campaignImageUrl(campaign.id, card.image_asset_id),
       x: card.x,
       y: card.y,
       createdById: card.created_by_user_id,
@@ -3360,6 +3731,10 @@ app.post("/api/campaigns/:campaignId/investigation/cards", requireAuth, (request
     response.status(400).json({ error: "Informe um título, conteúdo e tipo válidos. O título deve ter de 2 a 120 caracteres." });
     return;
   }
+  if (input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) {
+    response.status(400).json({ error: "A imagem do cartão não pertence a esta campanha." });
+    return;
+  }
   const position = database.prepare(
     "SELECT COUNT(*) AS total FROM campaign_investigation_cards WHERE campaign_id = ?",
   ).get(campaign.id) as { total: number };
@@ -3369,9 +3744,9 @@ app.post("/api/campaigns/:campaignId/investigation/cards", requireAuth, (request
   const id = randomUUID();
   const now = new Date().toISOString();
   database.prepare(
-    "INSERT INTO campaign_investigation_cards (id, campaign_id, created_by_user_id, title, content, kind, x, y, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(id, campaign.id, account.id, input.title, input.content, input.kind, x, y, now, now);
+    "INSERT INTO campaign_investigation_cards (id, campaign_id, created_by_user_id, title, content, kind, image_asset_id, x, y, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(id, campaign.id, account.id, input.title, input.content, input.kind, input.imageAssetId, x, y, now, now);
   emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
   response.status(201).json({ ok: true, id });
 });
@@ -3400,10 +3775,14 @@ app.patch("/api/campaigns/:campaignId/investigation/cards/:cardId", requireAuth,
     response.status(400).json({ error: "Informe um título, conteúdo e tipo válidos." });
     return;
   }
+  if (input.imageAssetId && !campaignImageExists(campaign.id, input.imageAssetId)) {
+    response.status(400).json({ error: "A imagem do cartão não pertence a esta campanha." });
+    return;
+  }
   const now = new Date().toISOString();
   database.prepare(
-    "UPDATE campaign_investigation_cards SET title = ?, content = ?, kind = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
-  ).run(input.title, input.content, input.kind, now, cardId, campaign.id);
+    "UPDATE campaign_investigation_cards SET title = ?, content = ?, kind = ?, image_asset_id = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+  ).run(input.title, input.content, input.kind, input.imageAssetId, now, cardId, campaign.id);
   emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
   response.json({ ok: true });
 });

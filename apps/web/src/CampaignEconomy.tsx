@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { io } from "socket.io-client";
+import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type Currency = "cp" | "sp" | "ep" | "gp" | "pp";
 type InventoryItem = {
@@ -7,6 +8,8 @@ type InventoryItem = {
   name: string;
   description: string;
   category: string;
+  imageAssetId: string | null;
+  imageUrl: string | null;
   quantity: number;
   createdAt: string;
 };
@@ -15,6 +18,8 @@ type ShopItem = {
   name: string;
   description: string;
   category: string;
+  imageAssetId: string | null;
+  imageUrl: string | null;
   priceCp: number;
   enabled: boolean;
   createdAt: string;
@@ -110,10 +115,12 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   const [grantDescription, setGrantDescription] = useState("");
   const [grantCategory, setGrantCategory] = useState("equipment");
   const [grantQuantity, setGrantQuantity] = useState("1");
+  const [grantImageId, setGrantImageId] = useState<string | null>(null);
   const [shopName, setShopName] = useState("");
   const [shopDescription, setShopDescription] = useState("");
   const [shopCategory, setShopCategory] = useState("equipment");
   const [shopPriceGp, setShopPriceGp] = useState("1");
+  const [shopImageId, setShopImageId] = useState<string | null>(null);
   const [purchaseQuantities, setPurchaseQuantities] = useState<Record<string, string>>({});
 
   async function refresh() {
@@ -237,11 +244,12 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + selectedPlayerId + "/inventory", {
       method: "POST",
-      body: JSON.stringify({ name: grantName, description: grantDescription, category: grantCategory, quantity }),
+      body: JSON.stringify({ name: grantName, description: grantDescription, category: grantCategory, quantity, imageAssetId: grantImageId }),
     }), "Item enviado para o inventário do jogador.");
     setGrantName("");
     setGrantDescription("");
     setGrantQuantity("1");
+    setGrantImageId(null);
   }
 
   function createShopItem(event: FormEvent<HTMLFormElement>) {
@@ -253,11 +261,12 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/shop", {
       method: "POST",
-      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp }),
+      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId }),
     }), "Item adicionado à loja.");
     setShopName("");
     setShopDescription("");
     setShopPriceGp("1");
+    setShopImageId(null);
   }
 
   function toggleShopItem(item: ShopItem) {
@@ -362,6 +371,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                       <label>Quantidade<input type="number" min="1" max="9999" value={grantQuantity} onChange={(event) => setGrantQuantity(event.target.value)} required /></label>
                     </div>
                     <label>Descrição (opcional)<textarea rows={2} value={grantDescription} onChange={(event) => setGrantDescription(event.target.value)} maxLength={1000} placeholder="Detalhes ou observações do item" /></label>
+                    <CampaignImageField campaignId={campaignId} imageId={grantImageId} onChange={setGrantImageId} label="Imagem do item" />
                     <button className="primary-button" type="submit" disabled={busy || !selectedPlayerId}>Enviar item</button>
                   </form>
                 </div>
@@ -376,12 +386,14 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
               <label>Categoria<select value={shopCategory} onChange={(event) => setShopCategory(event.target.value)}>{categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
               <label>Preço (PO)<input type="number" min="0.01" max="1000000" step="0.01" value={shopPriceGp} onChange={(event) => setShopPriceGp(event.target.value)} required /></label>
               <label className="economy-description-field">Descrição<textarea rows={2} value={shopDescription} onChange={(event) => setShopDescription(event.target.value)} maxLength={1000} placeholder="Descrição do item" /></label>
+              <CampaignImageField campaignId={campaignId} imageId={shopImageId} onChange={setShopImageId} label="Imagem do item" />
               <button className="primary-button" type="submit" disabled={busy}>Adicionar à loja</button>
             </form>
             <div className="economy-shop-list">
               {data.shopItems.length === 0 ? <div className="empty-state compact-empty"><strong>Loja vazia</strong><p>Cadastre os primeiros itens para disponibilizá-los aos jogadores.</p></div> :
                 data.shopItems.map((item) => (
                   <article className="economy-shop-card" key={item.id}>
+                    {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
                     <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-actions">
                       <span className={item.enabled ? "economy-availability available" : "economy-availability"}>{item.enabled ? "Disponível" : "Indisponível"}</span>
@@ -409,6 +421,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
               <div className="economy-inventory-list">
                 {data.inventory.map((item) => (
                   <article className="economy-inventory-card" key={item.id}>
+                    {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
                     <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · Quantidade: {item.quantity}</span>{item.description && <p>{item.description}</p>}</div>
                   </article>
                 ))}
@@ -421,6 +434,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
               <div className="economy-shop-grid">
                 {data.shopItems.map((item) => (
                   <article className="economy-shop-card" key={item.id}>
+                    {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
                     <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-buy">
                       <label>Quantidade<input type="number" min="1" max="99" value={purchaseQuantities[item.id] || "1"} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>

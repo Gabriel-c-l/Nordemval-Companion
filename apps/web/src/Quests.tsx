@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { io } from "socket.io-client";
+import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type QuestStatus = "draft" | "active" | "completed" | "archived";
 type AccessLevel = "all" | "selected";
 type ObjectiveStatus = "pending" | "in_progress" | "completed";
 type Player = { id: string; name: string };
+type NpcOption = { id: string; name: string };
 type ParticipationStatus = "active" | "abandoned" | "completion_requested" | "needs_work" | "completed";
 type QuestPlayerState = {
   playerId: string;
@@ -14,11 +16,11 @@ type QuestPlayerState = {
   rewardText: string;
   xpAwarded: number;
   rewardCoinsCp: number;
-  rewardItems: Array<{ name: string; description: string; category: string; quantity: number }>;
+  rewardItems: Array<{ name: string; description: string; category: string; quantity: number; imageAssetId: string | null }>;
   notificationPending: boolean;
   updatedAt: string | null;
 };
-type RewardItemDraft = { name: string; description: string; category: string; quantity: number };
+type RewardItemDraft = { name: string; description: string; category: string; quantity: number; imageAssetId: string | null };
 type QuestReviewDraft = {
   approved: boolean;
   feedback: string;
@@ -27,11 +29,12 @@ type QuestReviewDraft = {
   coinRewards: { cp: number; sp: number; ep: number; gp: number; pp: number };
   rewardItems: RewardItemDraft[];
 };
-type RewardItemForm = { name: string; description: string; category: string; quantity: string };
+type RewardItemForm = { name: string; description: string; category: string; quantity: string; imageAssetId: string | null };
 type Objective = {
   id: string;
   title: string;
   description: string;
+  imageAssetId: string | null;
   assignedPlayerId: string | null;
   assignedPlayerName: string | null;
   status: ObjectiveStatus;
@@ -40,6 +43,9 @@ type Quest = {
   id: string;
   title: string;
   description: string;
+  imageAssetId: string | null;
+  npcId: string | null;
+  npcName: string | null;
   status: QuestStatus;
   accessLevel: AccessLevel;
   accessPlayerIds: string[];
@@ -48,12 +54,12 @@ type Quest = {
   playerStates: QuestPlayerState[];
   updatedAt: string;
 };
-type QuestData = { quests: Quest[]; players: Player[]; currentPlayerId: string | null };
-type QuestDraft = { title: string; description: string; status: QuestStatus; accessLevel: AccessLevel; playerIds: string[] };
-type ObjectiveDraft = { title: string; description: string; assignedPlayerId: string | null; status: ObjectiveStatus };
+type QuestData = { quests: Quest[]; players: Player[]; npcs: NpcOption[]; currentPlayerId: string | null };
+type QuestDraft = { title: string; description: string; imageAssetId: string | null; npcId: string | null; status: QuestStatus; accessLevel: AccessLevel; playerIds: string[] };
+type ObjectiveDraft = { title: string; description: string; imageAssetId: string | null; assignedPlayerId: string | null; status: ObjectiveStatus };
 type ApiError = { error?: string };
 
-const emptyData = (): QuestData => ({ quests: [], players: [], currentPlayerId: null });
+const emptyData = (): QuestData => ({ quests: [], players: [], npcs: [], currentPlayerId: null });
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
@@ -118,6 +124,7 @@ const participationLabels: Record<ParticipationStatus, string> = {
 };
 
 type ObjectiveCardProps = {
+  campaignId: string;
   objective: Objective;
   players: Player[];
   isMaster: boolean;
@@ -128,23 +135,25 @@ type ObjectiveCardProps = {
   onDelete: () => void;
 };
 
-function ObjectiveCard({ objective, players, isMaster, canUpdate, busy, onMasterSave, onProgressSave, onDelete }: ObjectiveCardProps) {
+function ObjectiveCard({ campaignId, objective, players, isMaster, canUpdate, busy, onMasterSave, onProgressSave, onDelete }: ObjectiveCardProps) {
   const [title, setTitle] = useState(objective.title);
   const [description, setDescription] = useState(objective.description);
   const [assignedPlayerId, setAssignedPlayerId] = useState(objective.assignedPlayerId ?? "");
   const [status, setStatus] = useState<ObjectiveStatus>(objective.status);
+  const [imageAssetId, setImageAssetId] = useState<string | null>(objective.imageAssetId);
 
   useEffect(() => {
     setTitle(objective.title);
     setDescription(objective.description);
     setAssignedPlayerId(objective.assignedPlayerId ?? "");
     setStatus(objective.status);
+    setImageAssetId(objective.imageAssetId);
   }, [objective]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!title.trim()) return;
-    await onMasterSave({ title: title.trim(), description: description.trim(), assignedPlayerId: assignedPlayerId || null, status });
+    await onMasterSave({ title: title.trim(), description: description.trim(), imageAssetId, assignedPlayerId: assignedPlayerId || null, status });
   }
 
   return (
@@ -171,6 +180,7 @@ function ObjectiveCard({ objective, players, isMaster, canUpdate, busy, onMaster
               </select>
             </label>
           </div>
+          <CampaignImageField campaignId={campaignId} imageId={imageAssetId} onChange={setImageAssetId} label="Imagem do objetivo" />
           <div className="quest-objective-actions">
             <button className="secondary-button compact-button" type="submit" disabled={busy || !title.trim()}>Salvar objetivo</button>
             <button className="danger-button" type="button" onClick={onDelete} disabled={busy}>Excluir</button>
@@ -179,6 +189,7 @@ function ObjectiveCard({ objective, players, isMaster, canUpdate, busy, onMaster
       ) : (
         <div className="quest-objective-player">
           <div className="quest-objective-copy">
+            {objective.imageAssetId && <img className="quest-content-image" src={campaignImageUrl(campaignId, objective.imageAssetId) ?? undefined} alt={objective.title} />}
             <strong>{objective.title}</strong>
             {objective.description && <p>{objective.description}</p>}
             <small>{objective.assignedPlayerName ? "Responsável: " + objective.assignedPlayerName : "Sem responsável definido"}</small>
@@ -204,6 +215,7 @@ function ObjectiveCard({ objective, players, isMaster, canUpdate, busy, onMaster
 
 
 type QuestReviewCardProps = {
+  campaignId: string;
   questTitle: string;
   player: QuestPlayerState;
   busy: boolean;
@@ -212,7 +224,7 @@ type QuestReviewCardProps = {
 
 const emptyRewardCoins = () => ({ cp: "0", sp: "0", ep: "0", gp: "0", pp: "0" });
 
-function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCardProps) {
+function QuestReviewCard({ campaignId, questTitle, player, busy, onReview }: QuestReviewCardProps) {
   const [mode, setMode] = useState<"approve" | "reject" | null>(null);
   const [xpAwarded, setXpAwarded] = useState("0");
   const [rewardText, setRewardText] = useState("");
@@ -246,6 +258,7 @@ function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCard
       description: item.description.trim(),
       category: item.category,
       quantity: Number(item.quantity),
+      imageAssetId: item.imageAssetId,
     }));
     const hasInvalidItems = items.some((item) =>
       !item.name || item.name.length > 100 ||
@@ -306,7 +319,7 @@ function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCard
               <strong>Itens para a mochila</strong>
               <button className="secondary-button compact-button" type="button" onClick={() => setRewardItems((current) => [
                 ...current,
-                { name: "", description: "", category: "equipment", quantity: "1" },
+                { name: "", description: "", category: "equipment", quantity: "1", imageAssetId: null },
               ])} disabled={busy || rewardItems.length >= 30}>Adicionar item</button>
             </div>
             {rewardItems.length === 0 ? (
@@ -319,6 +332,7 @@ function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCard
                       <strong>Item {index + 1}</strong>
                       <button className="danger-button" type="button" onClick={() => setRewardItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={busy}>Remover</button>
                     </div>
+                    <CampaignImageField campaignId={campaignId} imageId={item.imageAssetId} onChange={(imageId) => setRewardItems((current) => current.map((reward, itemIndex) => itemIndex === index ? { ...reward, imageAssetId: imageId } : reward))} label="Imagem do item" />
                     <div className="quest-reward-item-fields">
                       <label>Nome do item
                         <input value={item.name} onChange={(event) => updateRewardItem(index, "name", event.target.value)} maxLength={100} placeholder="Ex.: Poção de cura" required />
@@ -381,8 +395,10 @@ function QuestReviewCard({ questTitle, player, busy, onReview }: QuestReviewCard
 }
 
 type MasterQuestCardProps = {
+  campaignId: string;
   quest: Quest;
   players: Player[];
+  npcs: NpcOption[];
   busy: boolean;
   onSave: (draft: QuestDraft) => Promise<void>;
   onDelete: () => void;
@@ -392,15 +408,18 @@ type MasterQuestCardProps = {
   onReview: (playerId: string, draft: QuestReviewDraft) => Promise<void>;
 };
 
-function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjective, onSaveObjective, onDeleteObjective, onReview }: MasterQuestCardProps) {
+function MasterQuestCard({ campaignId, quest, players, npcs, busy, onSave, onDelete, onAddObjective, onSaveObjective, onDeleteObjective, onReview }: MasterQuestCardProps) {
   const [title, setTitle] = useState(quest.title);
   const [description, setDescription] = useState(quest.description);
   const [status, setStatus] = useState<QuestStatus>(quest.status);
   const [accessLevel, setAccessLevel] = useState<AccessLevel>(quest.accessLevel);
   const [playerIds, setPlayerIds] = useState<string[]>(quest.accessPlayerIds);
+  const [imageAssetId, setImageAssetId] = useState<string | null>(quest.imageAssetId);
+  const [npcId, setNpcId] = useState(quest.npcId ?? "");
   const [objectiveTitle, setObjectiveTitle] = useState("");
   const [objectiveDescription, setObjectiveDescription] = useState("");
   const [objectivePlayerId, setObjectivePlayerId] = useState("");
+  const [objectiveImageId, setObjectiveImageId] = useState<string | null>(null);
 
   useEffect(() => {
     setTitle(quest.title);
@@ -408,6 +427,8 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
     setStatus(quest.status);
     setAccessLevel(quest.accessLevel);
     setPlayerIds(quest.accessPlayerIds);
+    setImageAssetId(quest.imageAssetId);
+    setNpcId(quest.npcId ?? "");
   }, [quest]);
 
   function togglePlayer(playerId: string) {
@@ -418,7 +439,7 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
 
   async function saveQuest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await onSave({ title: title.trim(), description: description.trim(), status, accessLevel, playerIds });
+    await onSave({ title: title.trim(), description: description.trim(), imageAssetId, npcId: npcId || null, status, accessLevel, playerIds });
   }
 
   async function createObjective(event: FormEvent<HTMLFormElement>) {
@@ -427,11 +448,13 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
     await onAddObjective({
       title: objectiveTitle.trim(),
       description: objectiveDescription.trim(),
+      imageAssetId: objectiveImageId,
       assignedPlayerId: objectivePlayerId || null,
     });
     setObjectiveTitle("");
     setObjectiveDescription("");
     setObjectivePlayerId("");
+    setObjectiveImageId(null);
   }
 
   const completedCount = quest.objectives.filter((objective) => objective.status === "completed").length;
@@ -453,6 +476,13 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
         </label>
         <label>Descrição
           <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={5000} rows={3} placeholder="Contexto, pistas, recompensas ou informações conhecidas..." />
+        </label>
+        <CampaignImageField campaignId={campaignId} imageId={imageAssetId} onChange={setImageAssetId} label="Imagem da missão" />
+        <label>NPC associado
+          <select value={npcId} onChange={(event) => setNpcId(event.target.value)}>
+            <option value="">Nenhum NPC</option>
+            {npcs.map((npc) => <option key={npc.id} value={npc.id}>{npc.name}</option>)}
+          </select>
         </label>
         <div className="quest-settings-row">
           <label>Situação
@@ -492,7 +522,7 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
         <div className="quest-reviews-section">
           <div className="quest-section-heading"><strong>Solicitações de conclusão</strong><span>{pendingReviews.length}</span></div>
           {pendingReviews.map((player) => (
-            <QuestReviewCard key={player.playerId} questTitle={quest.title} player={player} busy={busy} onReview={onReview} />
+          <QuestReviewCard key={player.playerId} campaignId={campaignId} questTitle={quest.title} player={player} busy={busy} onReview={onReview} />
           ))}
         </div>
       )}
@@ -519,6 +549,7 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
           <div className="quest-objectives-list">
             {quest.objectives.map((objective) => (
               <ObjectiveCard
+                campaignId={campaignId}
                 key={objective.id}
                 objective={objective}
                 players={players}
@@ -532,6 +563,7 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
             ))}
           </div>
         )}
+        <CampaignImageField campaignId={campaignId} imageId={objectiveImageId} onChange={setObjectiveImageId} label="Imagem do objetivo" />
         <form className="quest-add-objective" onSubmit={createObjective}>
           <strong>Adicionar objetivo</strong>
           <label>Título
@@ -556,6 +588,7 @@ function MasterQuestCard({ quest, players, busy, onSave, onDelete, onAddObjectiv
 }
 
 type PlayerQuestCardProps = {
+  campaignId: string;
   quest: Quest;
   playerId: string;
   busy: boolean;
@@ -563,7 +596,7 @@ type PlayerQuestCardProps = {
   onParticipation: (action: "abandon" | "request_completion") => Promise<void>;
 };
 
-function PlayerQuestCard({ quest, playerId, busy, onProgressSave, onParticipation }: PlayerQuestCardProps) {
+function PlayerQuestCard({ campaignId, quest, playerId, busy, onProgressSave, onParticipation }: PlayerQuestCardProps) {
   const participation = quest.playerState?.status ?? "active";
   const completed = quest.objectives.filter((objective) => objective.status === "completed").length;
   const total = quest.objectives.length;
@@ -577,6 +610,8 @@ function PlayerQuestCard({ quest, playerId, busy, onProgressSave, onParticipatio
         {total > 0 && <strong className="quest-progress-count">{completed}/{total}</strong>}
       </div>
       <h3>{quest.title}</h3>
+      {quest.imageAssetId && <img className="quest-content-image" src={campaignImageUrl(campaignId, quest.imageAssetId) ?? undefined} alt={quest.title} />}
+      {quest.npcName && <p className="quest-npc-link">NPC associado: <strong>{quest.npcName}</strong></p>}
       {quest.description && <p className="quest-player-description">{quest.description}</p>}
       {total > 0 && (
         <div className="quest-progress-track" role="progressbar" aria-label="Objetivos concluídos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
@@ -592,6 +627,7 @@ function PlayerQuestCard({ quest, playerId, busy, onProgressSave, onParticipatio
               objective.assignedPlayerId === playerId;
             return (
               <ObjectiveCard
+                campaignId={campaignId}
                 key={objective.id}
                 objective={objective}
                 players={[]}
@@ -633,7 +669,7 @@ function PlayerQuestCard({ quest, playerId, busy, onProgressSave, onParticipatio
           {quest.playerState?.xpAwarded ? <small>+{quest.playerState.xpAwarded.toLocaleString("pt-BR")} XP creditados na sua ficha.</small> : null}
           {quest.playerState?.rewardCoinsCp ? <small>Moedas recebidas: {formatQuestCoins(quest.playerState.rewardCoinsCp)}.</small> : null}
           {quest.playerState?.rewardItems.map((item, index) => (
-            <small key={index}>+ {item.quantity} × {item.name} adicionados à mochila.</small>
+            <small className="quest-delivered-item" key={index}>{item.imageAssetId && <img src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt="" />}+ {item.quantity} × {item.name} adicionados à mochila.</small>
           ))}
           {quest.playerState?.rewardText && <small>{quest.playerState.rewardText}</small>}
         </div>
@@ -664,6 +700,8 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
   const [message, setMessage] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [newImageId, setNewImageId] = useState<string | null>(null);
+  const [newNpcId, setNewNpcId] = useState("");
   const [newStatus, setNewStatus] = useState<QuestStatus>("draft");
   const [newAccessLevel, setNewAccessLevel] = useState<AccessLevel>("all");
   const [newPlayerIds, setNewPlayerIds] = useState<string[]>([]);
@@ -712,6 +750,8 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
     const draft: QuestDraft = {
       title: newTitle.trim(),
       description: newDescription.trim(),
+      imageAssetId: newImageId,
+      npcId: newNpcId || null,
       status: newStatus,
       accessLevel: newAccessLevel,
       playerIds: newAccessLevel === "selected" ? newPlayerIds : [],
@@ -720,6 +760,8 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
       await request("/api/campaigns/" + campaignId + "/quests", { method: "POST", body: JSON.stringify(draft) });
       setNewTitle("");
       setNewDescription("");
+      setNewImageId(null);
+      setNewNpcId("");
       setNewStatus("draft");
       setNewAccessLevel("all");
       setNewPlayerIds([]);
@@ -832,6 +874,13 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
             <label>Descrição
               <textarea value={newDescription} onChange={(event) => setNewDescription(event.target.value)} maxLength={5000} rows={3} placeholder="Apresente o contexto e o que os personagens sabem..." />
             </label>
+            <CampaignImageField campaignId={campaignId} imageId={newImageId} onChange={setNewImageId} label="Imagem da missão" />
+            <label>NPC associado
+              <select value={newNpcId} onChange={(event) => setNewNpcId(event.target.value)}>
+                <option value="">Nenhum NPC</option>
+                {data.npcs.map((npc) => <option key={npc.id} value={npc.id}>{npc.name}</option>)}
+              </select>
+            </label>
             <div className="quest-settings-row">
               <label>Situação inicial
                 <select value={newStatus} onChange={(event) => setNewStatus(event.target.value as QuestStatus)}>
@@ -870,9 +919,11 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
             <div className="quest-master-list">
               {data.quests.map((quest) => (
                 <MasterQuestCard
+                  campaignId={campaignId}
                   key={quest.id}
                   quest={quest}
                   players={data.players}
+                  npcs={data.npcs}
                   busy={busy}
                   onSave={(draft) => updateQuest(quest.id, draft)}
                   onDelete={() => void deleteQuest(quest)}
@@ -891,6 +942,7 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
         <div className="quest-player-list">
           {data.quests.map((quest) => (
             <PlayerQuestCard
+              campaignId={campaignId}
               key={quest.id}
               quest={quest}
               playerId={data.currentPlayerId ?? ""}
@@ -922,7 +974,7 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
                 <div className="quest-reward-delivered-items">
                   <strong>Adicionado à sua mochila</strong>
                   {completedQuest.playerState.rewardItems.map((item, index) => (
-                    <div key={index}><span>{item.name}</span><b>×{item.quantity}</b></div>
+                    <div key={index}>{item.imageAssetId && <img src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt="" />}<span>{item.name}</span><b>×{item.quantity}</b></div>
                   ))}
                 </div>
               )}

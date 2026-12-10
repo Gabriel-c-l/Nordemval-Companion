@@ -101,7 +101,9 @@ function MasterFileCard({ campaignId, file, folders, players, busy, onSave, onDe
   return (
     <article className="library-file-card">
       <div className="library-file-main">
+        {file.mimeType.startsWith("image/") ? <img className="library-image-thumb" src={downloadPath(campaignId, file.id, true)} alt={file.name} /> :
         <span className="library-file-icon" aria-hidden="true">▤</span>
+        }
         <div className="library-file-info">
           <strong>{file.name}</strong>
           <span>{file.folderName} · {formatSize(file.sizeBytes)} · {formatDate(file.createdAt)}</span>
@@ -437,7 +439,8 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster }: Props) {
                 {visibleFiles.map((file) => (
                   <article className="library-file-card" key={file.id}>
                     <div className="library-file-main">
-                      <span className="library-file-icon" aria-hidden="true">▤</span>
+                      {file.mimeType.startsWith("image/") ? <img className="library-image-thumb" src={downloadPath(campaignId, file.id, true)} alt={file.name} /> :
+                        <span className="library-file-icon" aria-hidden="true">▤</span>}
                       <div className="library-file-info">
                         <strong>{file.name}</strong>
                         <span>{file.folderName} · {formatSize(file.sizeBytes)} · Compartilhado em {formatDate(file.updatedAt)}</span>

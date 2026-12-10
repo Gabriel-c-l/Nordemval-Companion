@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type TouchEvent as ReactTouchEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { io } from "socket.io-client";
+import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type CardKind = "clue" | "theory" | "person" | "place" | "event" | "note";
 type InvestigationCard = {
@@ -7,6 +8,7 @@ type InvestigationCard = {
   title: string;
   content: string;
   kind: CardKind;
+  imageAssetId: string | null;
   x: number;
   y: number;
   createdById: string;
@@ -29,7 +31,8 @@ type InvestigationData = {
   cards: InvestigationCard[];
   connections: InvestigationConnection[];
 };
-type CardDraft = { title: string; content: string; kind: CardKind };
+type CardDraft = { title: string; content: string; kind: CardKind; imageAssetId: string | null };
+type JournalEntry = { id: string; title: string; content: string; visibility: "private" | "master" };
 type ApiError = { error?: string };
 
 const cardKinds: Array<{ value: CardKind; label: string }> = [
@@ -70,7 +73,10 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
   const [newKind, setNewKind] = useState<CardKind>("clue");
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<CardDraft>({ title: "", content: "", kind: "clue" });
+  const [editDraft, setEditDraft] = useState<CardDraft>({ title: "", content: "", kind: "clue", imageAssetId: null });
+  const [newImageId, setNewImageId] = useState<string | null>(null);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [selectedJournalId, setSelectedJournalId] = useState("");
   const [sourceCardId, setSourceCardId] = useState("");
   const [targetCardId, setTargetCardId] = useState("");
   const [connectionLabel, setConnectionLabel] = useState("");
@@ -131,6 +137,9 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
         if (active) setMessage(error instanceof Error ? error.message : "Não foi possível carregar o mural.");
       })
       .finally(() => { if (active) setLoading(false); });
+    request<{ entries: JournalEntry[] }>("/api/campaigns/" + encodeURIComponent(campaignId) + "/journal")
+      .then((result) => { if (active) setJournalEntries(result.entries); })
+      .catch(() => undefined);
 
     const socket = io({ autoConnect: false });
     socket.on("campaign:investigation:update", (payload: { campaignId: string }) => {
@@ -325,6 +334,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
           title: newTitle.trim(),
           content: newContent.trim(),
           kind: newKind,
+          imageAssetId: newImageId,
           x: 48 + (data.cards.length % 5) * 270,
           y: 48 + (Math.floor(data.cards.length / 5) % 5) * 220,
         }),
@@ -332,12 +342,13 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
       setNewTitle("");
       setNewContent("");
       setNewKind("clue");
+      setNewImageId(null);
     }, "Cartão adicionado ao mural.");
   }
 
   function beginEdit(card: InvestigationCard): void {
     setEditingId(card.id);
-    setEditDraft({ title: card.title, content: card.content, kind: card.kind });
+    setEditDraft({ title: card.title, content: card.content, kind: card.kind, imageAssetId: card.imageAssetId });
     setMessage("");
   }
 
@@ -352,6 +363,19 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
       });
       setEditingId(null);
     }, "Cartão atualizado.");
+  }
+
+  async function importJournalEntry(): Promise<void> {
+    const entry = journalEntries.find((item) => item.id === selectedJournalId);
+    if (!entry) return;
+    if (!window.confirm("Adicionar \"" + entry.title + "\" ao mural compartilhado? Os participantes da campanha poderão ler essa anotação.")) return;
+    await perform(async () => {
+      await request("/api/campaigns/" + campaignId + "/investigation/cards", {
+        method: "POST",
+        body: JSON.stringify({ title: entry.title, content: entry.content, kind: "note", imageAssetId: null }),
+      });
+      setSelectedJournalId("");
+    }, "Anotação adicionada ao mural compartilhado.");
   }
 
   async function deleteCard(card: InvestigationCard): Promise<void> {
@@ -527,9 +551,21 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
           <label className="investigation-content-field">Detalhes
             <textarea value={newContent} onChange={(event) => setNewContent(event.target.value)} maxLength={10000} rows={2} placeholder="O que foi encontrado? Quem percebeu? O que ainda não sabemos?" />
           </label>
+          <CampaignImageField campaignId={campaignId} imageId={newImageId} onChange={setNewImageId} label="Imagem da descoberta (opcional)" />
           <button className="primary-button" type="submit" disabled={busy || newTitle.trim().length < 2}>Adicionar cartão</button>
         </div>
       </form>
+
+      <div className="investigation-import-notes">
+        <label>Anotação salva
+          <select value={selectedJournalId} onChange={(event) => setSelectedJournalId(event.target.value)} disabled={journalEntries.length === 0}>
+            <option value="">{journalEntries.length ? "Escolher uma anotação" : "Nenhuma anotação disponível"}</option>
+            {journalEntries.map((entry) => <option value={entry.id} key={entry.id}>{entry.title}</option>)}
+          </select>
+        </label>
+        <button className="secondary-button compact-button" type="button" onClick={() => void importJournalEntry()} disabled={busy || !selectedJournalId}>Trazer anotação para o mural</button>
+        <small>Ao trazer, o texto passa a ficar visível para a campanha.</small>
+      </div>
 
       <div className="investigation-tools">
         <label className="investigation-search">Buscar no mural
@@ -626,6 +662,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
                       <label>Detalhes
                         <textarea value={editDraft.content} onChange={(event) => setEditDraft((current) => ({ ...current, content: event.target.value }))} maxLength={10000} rows={5} />
                       </label>
+                      <CampaignImageField campaignId={campaignId} imageId={editDraft.imageAssetId} onChange={(imageAssetId) => setEditDraft((current) => ({ ...current, imageAssetId }))} label="Imagem da descoberta" />
                       <div className="investigation-card-actions">
                         <button className="primary-button compact-button" type="submit" disabled={busy || editDraft.title.trim().length < 2}>Salvar</button>
                         <button className="secondary-button compact-button" type="button" onClick={() => setEditingId(null)}>Cancelar</button>
@@ -634,6 +671,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster }: Props
                   ) : (
                     <>
                       <h3>{card.title}</h3>
+                      {card.imageAssetId && <img className="investigation-card-image" src={campaignImageUrl(campaignId, card.imageAssetId) ?? undefined} alt={card.title} />}
                       {card.content ? <p className="investigation-card-content">{card.content}</p> : <p className="investigation-card-empty">Sem detalhes registrados.</p>}
                       <div className="investigation-card-footer">
                         <span>Atualizado {formatBoardDate(card.updatedAt)}</span>

@@ -5,6 +5,8 @@ import { CampaignLibrary } from "./CampaignLibrary";
 import { CharacterJournal } from "./CharacterJournal";
 import { Quests } from "./Quests";
 import { InvestigationBoard } from "./InvestigationBoard";
+import { KnownCharacters } from "./KnownCharacters";
+import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 type AccountRole = "master" | "player";
 type PresenceStatus = "online" | "reconnecting";
@@ -30,6 +32,7 @@ type CharacterEntryCategory = "passive" | "ability" | "spell" | "other";
 type CharacterEntry = { id: string; name: string; category: CharacterEntryCategory; source: string; notes: string };
 type CharacterSheet = {
   name: string;
+  portraitImageId: string | null;
   species: string;
   className: string;
   subclass: string;
@@ -190,6 +193,7 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
 
   return (
     <article className="master-character-card" key={item.playerId}>
+      {character.portraitImageId && <img className="master-character-portrait" src={campaignImageUrl(item.campaignId, character.portraitImageId) ?? undefined} alt={character.name || item.playerName} />}
       <div className="master-character-heading">
         <div>
           <strong>{character.name || item.playerName}</strong>
@@ -264,6 +268,7 @@ function formatDate(value: string): string {
 function emptyCharacterSheet(name = ""): CharacterSheet {
   return {
     name,
+    portraitImageId: null,
     species: "",
     className: "",
     subclass: "",
@@ -1136,6 +1141,7 @@ export default function App() {
                   <div className="character-section-heading">
                     <div><h3>Identidade</h3><p>{characterExists ? "Esses dados não podem mais ser alterados pelo jogador." : "Preencha com as informações do seu personagem."}</p></div>
                   </div>
+                  <CampaignImageField campaignId={selectedCampaignId || ""} imageId={characterSheet.portraitImageId} onChange={(portraitImageId) => updateCharacter({ portraitImageId })} label="Retrato do personagem" />
                   {characterExists ? (
                     <div className="character-readonly-grid">
                       <div><span>Nome</span><strong>{characterSheet.name || "—"}</strong></div>
@@ -1304,6 +1310,14 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
         <Quests
+          campaignId={selectedCampaignId}
+          campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
+          isMaster={isMaster}
+        />
+      )}
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (
+        <KnownCharacters
           campaignId={selectedCampaignId}
           campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"}
           isMaster={isMaster}
