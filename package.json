@@ -16,7 +16,8 @@
     "dev:server": "npm run dev --workspace @nordemval/server",
     "dev:web": "npm run dev --workspace @nordemval/web",
     "build": "npm run build --workspace @nordemval/web",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "node --test tests/security.integration.test.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
