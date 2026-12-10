@@ -395,7 +395,12 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     return { safetyBackupId: safetyBackup.id, campaignCount: targets.length };
   }
 
-  app.get("/api/backups", requireAuth, (request, response) => {
+  const noStore: RequestHandler = (_request, response, next) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    next();
+  };
+
+  app.get("/api/backups", noStore, requireAuth, (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     if (!assertMaster(request)) {
       response.status(403).json({ error: "Somente o Mestre pode consultar os backups do servidor." });
@@ -409,7 +414,7 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     });
   });
 
-  app.post("/api/backups", requireAuth, (request, response) => {
+  app.post("/api/backups", noStore, requireAuth, (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     if (!assertMaster(request)) {
       response.status(403).json({ error: "Somente o Mestre pode criar backups do servidor." });
@@ -424,7 +429,7 @@ export function registerBackupRoutes(app: Application, dependencies: BackupDepen
     }
   });
 
-  app.post("/api/backups/:backupId/restore", requireAuth, (request, response) => {
+  app.post("/api/backups/:backupId/restore", noStore, requireAuth, (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     if (!assertMaster(request)) {
       response.status(403).json({ error: "Somente o Mestre pode restaurar backups do servidor." });
