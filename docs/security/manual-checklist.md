@@ -22,7 +22,7 @@ Use separate browser profiles or private windows so the accounts do not share co
 - [ ] Try editing and deleting another player's journal entry by reusing its ID. The server must reject both requests.
 - [ ] Create private campaign notes as both players. Confirm each player sees only their own notes and the Mestre can see the campaign members' notes.
 - [ ] Add private notes to a story arc and session plan as the Mestre. Confirm players cannot retrieve them, even by calling the endpoint directly.
-- [ ] Create NPCs with access set to all players and selected players. Verify the list, notes and direct image access match the intended audience.
+- [ ] Create NPCs with access set to all players and selected players. Verify the list and notes match the intended audience. Campaign image URLs are campaign-scoped, not restricted separately by an NPC's selected-player setting.
 
 ## Library and investigation board
 
