@@ -458,7 +458,26 @@ const AUTH_COOKIE_NAME = "nordemval_session";
 const AUTH_SESSION_DAYS = 30;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 10;
+const LOGIN_MAX_TRACKED_KEYS = 10_000;
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function registerFailedLogin(key: string, now: number): void {
+  const existing = loginAttempts.get(key);
+  if (existing && existing.resetAt > now) {
+    existing.count += 1;
+    return;
+  }
+  if (loginAttempts.size >= LOGIN_MAX_TRACKED_KEYS) {
+    for (const [trackedKey, attempt] of loginAttempts) {
+      if (attempt.resetAt <= now) loginAttempts.delete(trackedKey);
+    }
+    if (loginAttempts.size >= LOGIN_MAX_TRACKED_KEYS) {
+      const oldestKey = loginAttempts.keys().next().value;
+      if (oldestKey !== undefined) loginAttempts.delete(oldestKey);
+    }
+  }
+  loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+}
 const RECONNECT_GRACE_PERIOD_MS = 2 * 60 * 1000;
 const onlineParticipants = new Map<string, OnlineParticipant>();
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -977,8 +996,7 @@ const row = database.prepare(`
 `).get(normalizeName(name)) as AccountRow | undefined;
 
 if (!row?.password_hash || !row.password_salt || !verifyPassword(password, row.password_salt, row.password_hash)) {
-  const failed = loginAttempts.get(key);
-  loginAttempts.set(key, { count: (failed?.count ?? 0) + 1, resetAt: failed?.resetAt ?? now + LOGIN_WINDOW_MS });
+  registerFailedLogin(key, now);
   response.status(401).json({ error: "Nome ou senha incorretos." });
   return;
 }
