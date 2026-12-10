@@ -19,6 +19,7 @@ type EconomyDependencies = {
   requireAuth: RequestHandler;
   getAccount: (request: Request) => Account;
   emitInvestigationUpdate: (campaignId: string, ownerId: string) => void;
+  emitEconomyUpdate: (campaignId: string, playerId: string, ownerId: string) => void;
   campaignPlayerExists: (campaignId: string, playerId: string) => boolean;
   campaignImageUrl: (campaignId: string, imageId: string | null) => string | null;
   campaignImageExists: (campaignId: string, imageId: unknown) => imageId is string;
@@ -31,18 +32,12 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     requireAuth,
     getAccount,
     emitInvestigationUpdate,
+    emitEconomyUpdate,
     campaignPlayerExists,
     campaignImageUrl,
     campaignImageExists,
   } = dependencies;
 
-  function emitEconomyUpdate(campaignId: string, playerId: string, ownerId: string): void {
-    const payload = { campaignId, playerId };
-    io.to("account:" + playerId).emit("campaign:economy:update", payload);
-    io.to("account:" + ownerId).emit("campaign:economy:update", payload);
-    emitInvestigationUpdate(campaignId, ownerId);
-  }
-  
   function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
     const rows = database.prepare(
       "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, created_at FROM campaign_inventory_items " +
