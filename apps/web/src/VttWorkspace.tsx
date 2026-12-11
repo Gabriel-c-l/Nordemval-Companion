@@ -350,8 +350,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
   const [enemyNameDraft, setEnemyNameDraft] = useState("");
   const [enemyHpDraft, setEnemyHpDraft] = useState("20");
+  const [enemyCurrentHpDraft, setEnemyCurrentHpDraft] = useState("20");
   const [enemyResourceNameDraft, setEnemyResourceNameDraft] = useState("Mana");
   const [enemyResourceDraft, setEnemyResourceDraft] = useState("0");
+  const [enemyCurrentResourceDraft, setEnemyCurrentResourceDraft] = useState("0");
   const [enemyInventoryDraft, setEnemyInventoryDraft] = useState("");
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
@@ -1377,8 +1379,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       y: selectedMap.height / 2,
       color: "#8f625b",
       size: defaultTokenSize,
-      hitPoints: { current: maximumHp, maximum: maximumHp, temporary: 0 },
-      resource: { name: enemyResourceNameDraft.trim().slice(0, 40) || "Mana", current: maximumResource, maximum: maximumResource },
+      hitPoints: { current: Math.max(0, Math.min(maximumHp, Math.trunc(Number(enemyCurrentHpDraft) || maximumHp))), maximum: maximumHp, temporary: 0 },
+      resource: { name: enemyResourceNameDraft.trim().slice(0, 40) || "Mana", current: Math.max(0, Math.min(maximumResource, Math.trunc(Number(enemyCurrentResourceDraft) || 0))), maximum: maximumResource },
       inventoryText: enemyInventoryDraft.trim().slice(0, 1500),
     };
     setBusy(true);
@@ -1403,11 +1405,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   async function saveEnemyTokenStatus() {
     if (!selectedMap || !isMaster || !selectedCombatToken || selectedCombatToken.entityType !== "enemy") return;
     const maximumHp = Math.max(1, Math.min(99999, Math.trunc(Number(enemyHpDraft) || 1)));
+    const currentHp = Math.max(0, Math.min(maximumHp, Math.trunc(Number(enemyCurrentHpDraft) || 0)));
     const maximumResource = Math.max(0, Math.min(99999, Math.trunc(Number(enemyResourceDraft) || 0)));
+    const currentResource = Math.max(0, Math.min(maximumResource, Math.trunc(Number(enemyCurrentResourceDraft) || 0)));
     const nextTokens = tokens.map((token) => token.id === selectedCombatToken.id ? {
       ...token,
-      hitPoints: { current: Math.min(selectedCombatToken.hitPoints?.current ?? maximumHp, maximumHp), maximum: maximumHp, temporary: selectedCombatToken.hitPoints?.temporary ?? 0 },
-      resource: { name: selectedCombatToken.resource?.name || enemyResourceNameDraft, current: Math.min(selectedCombatToken.resource?.current ?? maximumResource, maximumResource), maximum: maximumResource },
+      hitPoints: { current: currentHp, maximum: maximumHp, temporary: selectedCombatToken.hitPoints?.temporary ?? 0 },
+      resource: { name: enemyResourceNameDraft || selectedCombatToken.resource?.name || "Mana", current: currentResource, maximum: maximumResource },
       inventoryText: enemyInventoryDraft.trim().slice(0, 1500),
     } : token);
     const nextState = { ...latestMapState.current, tokens: nextTokens };
@@ -2258,7 +2262,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                           } else if (isMaster && workspaceMode === "play") {
                             setSelectedCombatTokenId(token.id);
                             setEnemyHpDraft(String(token.hitPoints?.maximum ?? token.hitPoints?.current ?? 20));
+                            setEnemyCurrentHpDraft(String(token.hitPoints?.current ?? 0));
                             setEnemyResourceDraft(String(token.resource?.maximum ?? token.resource?.current ?? 0));
+                            setEnemyCurrentResourceDraft(String(token.resource?.current ?? 0));
                             setEnemyResourceNameDraft(token.resource?.name ?? "Mana");
                             setEnemyInventoryDraft(token.inventoryText ?? "");
                           }
