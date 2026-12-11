@@ -299,6 +299,19 @@ test("security integration: campaign isolation, private data, files and sessions
     database.prepare(
       "INSERT INTO campaign_library_file_access (file_id, player_user_id) VALUES (?, ?)",
     ).run(selectedFileId, playerTwo.account.id);
+
+    const vttState = {
+      grid: { enabled: false, size: 50 },
+      tokens: [
+        { id: "vtt-player-one-token", playerId: playerOne.account.id, name: "Aventureiro Um", x: 100, y: 100 },
+        { id: "vtt-player-two-token", playerId: playerTwo.account.id, name: "Aventureiro Dois", x: 100, y: 50 },
+      ],
+      segments: [{ id: "vtt-test-wall", type: "wall", x1: 150, y1: 0, x2: 150, y2: 200 }],
+    };
+    database.prepare(
+      "INSERT INTO campaign_vtt_maps (id, campaign_id, name, width, height, state_json, is_published, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+    ).run("vtt-collision-map", campaignA, "Mapa de colisão", 500, 500, JSON.stringify(vttState), master.account.id, now, now);
   } finally {
     database.close();
   }
@@ -389,6 +402,55 @@ test("security integration: campaign isolation, private data, files and sessions
 
     const playerTwoCampaigns = await api.request("/api/campaigns", { cookie: playerTwo.cookie });
     assert.deepEqual(new Set(playerTwoCampaigns.data.campaigns.map((item) => item.id)), new Set([campaignA, campaignB]));
+  });
+
+  await t.test("blocks player token movement through walls, windows and closed doors", async () => {
+    const mapId = "vtt-collision-map";
+    const mapPath = "/api/campaigns/" + campaignA + "/vtt/maps/" + mapId;
+    const movePath = mapPath + "/tokens/vtt-player-one-token/move";
+    const setSegments = async (segments) => {
+      const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+      try {
+        const row = database.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+        const state = JSON.parse(row.state_json);
+        state.segments = segments;
+        database.prepare("UPDATE campaign_vtt_maps SET state_json = ? WHERE id = ?").run(JSON.stringify(state), mapId);
+      } finally {
+        database.close();
+      }
+    };
+    const wall = { id: "vtt-test-wall", type: "wall", x1: 150, y1: 0, x2: 150, y2: 200 };
+    const windowSegment = { id: "vtt-test-window", type: "window", x1: 150, y1: 0, x2: 150, y2: 200 };
+    const closedDoor = { id: "vtt-test-door", type: "door", x1: 150, y1: 0, x2: 150, y2: 200, open: false };
+    const openDoor = { ...closedDoor, open: true };
+
+    const blockedByWall = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 200, y: 100 },
+    });
+    assert.equal(blockedByWall.response.status, 409, blockedByWall.text);
+
+    await setSegments([windowSegment]);
+    const blockedByWindow = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 200, y: 100 },
+    });
+    assert.equal(blockedByWindow.response.status, 409, blockedByWindow.text);
+
+    await setSegments([closedDoor]);
+    const blockedByDoor = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 200, y: 100 },
+    });
+    assert.equal(blockedByDoor.response.status, 409, blockedByDoor.text);
+
+    await setSegments([openDoor]);
+    const throughOpenDoor = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 200, y: 100 },
+    });
+    assert.equal(throughOpenDoor.response.status, 200, throughOpenDoor.text);
+
+    const cannotMoveOtherToken = await api.request(mapPath + "/tokens/vtt-player-two-token/move", {
+      method: "POST", cookie: playerOne.cookie, body: { x: 180, y: 50 },
+    });
+    assert.equal(cannotMoveOtherToken.response.status, 403);
   });
 
   await t.test("enforces quest visibility and objective assignment", async () => {
