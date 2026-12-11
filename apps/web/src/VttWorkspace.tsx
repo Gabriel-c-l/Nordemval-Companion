@@ -834,7 +834,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function eraseAlongPath(from: { x: number; y: number }, to: { x: number; y: number }) {
-    const radius = gridEnabled ? Math.max(12, gridSize * 0.32) : 16;
+    const radius = 22
     const distance = Math.hypot(to.x - from.x, to.y - from.y);
     const steps = Math.max(1, Math.ceil(distance / (radius * 0.45)));
     for (let step = 1; step <= steps; step++) {
@@ -900,7 +900,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       eraserPointerId.current = event.pointerId;
       lastEraserPoint.current = point;
       eraserChanged.current = false;
-      eraseAtPoint(point, gridEnabled ? Math.max(12, gridSize * 0.32) : 16);
+      eraseAtPoint(point, 22);
       return;
     }
     if (isBuilding && (drawMode === "wall" || drawMode === "door" || drawMode === "window")) {
@@ -1559,7 +1559,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         className={"vtt-segment vtt-segment-" + displayType + (segment.type === "door" && segment.open && !secretLooksLikeWall ? " open" : "") + (isBuilding && segment.secret ? " secret" : "") + (isBuilding && selectedSegmentId === segment.id ? " selected" : "") + (drawMode === "erase" && isBuilding ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
                         onPointerDown={(event) => {
-                          if (isBuilding || playerPerspective || segment.type === "door") event.stopPropagation();
+                          if (!isBuilding || drawMode === "select") event.stopPropagation();
                         }}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -1581,8 +1581,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       style={{
                         left: eraserCursor.x,
                         top: eraserCursor.y,
-                        width: (gridEnabled ? Math.max(12, gridSize * 0.32) : 16) * 2,
-                        height: (gridEnabled ? Math.max(12, gridSize * 0.32) : 16) * 2,
+                        width: 44,
+                        height: 44,
                       }}
                     />
                   )}
