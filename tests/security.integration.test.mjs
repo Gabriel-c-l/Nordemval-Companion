@@ -186,6 +186,7 @@ test("security integration: campaign isolation, private data, files and sessions
   const draftQuestAssetId = "asset-draft-quest";
   const playerOrphanAssetId = "asset-player-orphan";
   const catalogItemImageAssetId = "asset-ground-item-inventory";
+  const catalogItemMapAssetId = "asset-ground-item-map";
 
   const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
   try {
@@ -238,6 +239,7 @@ test("security integration: campaign isolation, private data, files and sessions
       { id: draftQuestAssetId, uploader: master.account.id },
       { id: playerOrphanAssetId, uploader: playerOne.account.id },
       { id: catalogItemImageAssetId, uploader: master.account.id },
+      { id: catalogItemMapAssetId, uploader: master.account.id },
     ];
     for (const asset of imageFixtures) {
       const storedName = asset.id + ".png";
@@ -703,7 +705,7 @@ test("security integration: campaign isolation, private data, files and sessions
         description: "Uma pequena esfera que libera uma nuvem espessa.",
         category: "thrown",
         inventoryImageAssetId: catalogItemImageAssetId,
-        mapImageAssetId: playerOrphanAssetId,
+        mapImageAssetId: catalogItemMapAssetId,
       },
     });
     assert.equal(createdCatalogItem.response.status, 201, createdCatalogItem.text);
@@ -737,7 +739,7 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(hiddenPlayerItems.response.status, 200);
     assert.equal(hiddenPlayerItems.data.items.some((item) => item.id === groundItemId), false);
     const hiddenArtDenied = await api.request(
-      "/api/campaigns/" + campaignA + "/images/" + playerOrphanAssetId,
+      "/api/campaigns/" + campaignA + "/images/" + catalogItemMapAssetId,
       { cookie: playerTwo.cookie },
     );
     assert.equal(hiddenArtDenied.response.status, 404, "art belonging only to a hidden ground item must stay private");
@@ -760,7 +762,7 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.ok(visibleItem.imageUrl);
 
     const mapArtAllowed = await api.request(
-      "/api/campaigns/" + campaignA + "/images/" + playerOrphanAssetId,
+      "/api/campaigns/" + campaignA + "/images/" + catalogItemMapAssetId,
       { cookie: playerTwo.cookie },
     );
     assert.equal(mapArtAllowed.response.status, 200, "visible ground item artwork should be accessible to players");
@@ -814,6 +816,12 @@ test("security integration: campaign isolation, private data, files and sessions
       { cookie: playerTwo.cookie },
     );
     assert.equal(collectedArtDeniedToOtherPlayer.response.status, 404);
+    const collectedMapArtDeniedToOtherPlayer = await api.request(
+      "/api/campaigns/" + campaignA + "/images/" + catalogItemMapAssetId,
+      { cookie: playerTwo.cookie },
+    );
+    assert.equal(collectedMapArtDeniedToOtherPlayer.response.status, 404,
+      "the loose map sprite should become private again after the item is collected");
 
     const catalogDeleteWhilePlaced = await api.request(catalogPath + "/" + catalogItemId, {
       method: "DELETE",
