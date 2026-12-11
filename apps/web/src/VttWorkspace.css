@@ -89,3 +89,12 @@
 
 .vtt-token{transition:left 45ms linear,top 45ms linear}
 .vtt-token.following{cursor:grabbing;box-shadow:0 0 0 3px rgba(219,190,132,.34),0 4px 16px rgba(0,0,0,.7)}
+
+.vtt-fog-tools{border-top:1px solid rgba(210,190,150,.14);margin-top:-.45rem}
+.vtt-fog-brush{display:flex;align-items:center;gap:.5rem;color:var(--text-muted,#aaa092);font-size:.72rem}
+.vtt-fog-brush input{width:110px;accent-color:#c5a568;cursor:pointer}
+.vtt-fog-brush span{min-width:42px;color:var(--text-primary,#eee8dc);font-variant-numeric:tabular-nums}
+.vtt-fog-layer{position:absolute;left:0;top:0;z-index:4;overflow:visible;pointer-events:none}
+.vtt-fog-cursor{fill:rgba(207,179,125,.12);stroke:#e4c68d;stroke-width:2;stroke-dasharray:7 5;vector-effect:non-scaling-stroke}
+.vtt-token{z-index:5}
+.vtt-editor-viewport[data-draw-mode="fog-reveal"],.vtt-editor-viewport[data-draw-mode="fog-hide"]{cursor:crosshair}
