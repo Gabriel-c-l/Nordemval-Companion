@@ -477,6 +477,37 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(cannotMoveOtherToken.response.status, 403);
   });
 
+  await t.test("persists fog of war so players receive the same revealed areas", async () => {
+    const mapId = "vtt-collision-map";
+    const mapsPath = "/api/campaigns/" + campaignA + "/vtt/maps";
+    const mapPath = mapsPath + "/" + mapId;
+    const masterMaps = await api.request(mapsPath, { cookie: master.cookie });
+    assert.equal(masterMaps.response.status, 200);
+    const map = masterMaps.data.maps.find((item) => item.id === mapId);
+    assert.ok(map, "master should be able to load the VTT map");
+
+    const fog = {
+      enabled: true,
+      strokes: [
+        { id: "fog-test-reveal", mode: "reveal", radius: 70, points: [{ x: 80, y: 80 }, { x: 120, y: 80 }] },
+        { id: "fog-test-hide", mode: "hide", radius: 30, points: [{ x: 100, y: 80 }] },
+      ],
+    };
+    const updated = await api.request(mapPath, {
+      method: "PATCH",
+      cookie: master.cookie,
+      body: { state: { ...map.state, fog } },
+    });
+    assert.equal(updated.response.status, 200, updated.text);
+    assert.deepEqual(updated.data.map.state.fog, fog);
+
+    const playerMaps = await api.request(mapsPath, { cookie: playerOne.cookie });
+    assert.equal(playerMaps.response.status, 200);
+    const playerMap = playerMaps.data.maps.find((item) => item.id === mapId);
+    assert.ok(playerMap, "published map should be visible to players");
+    assert.deepEqual(playerMap.state.fog, fog, "players should receive persisted reveal and hide strokes");
+  });
+
   await t.test("enforces quest visibility and objective assignment", async () => {
     const masterQuests = await api.request("/api/campaigns/" + campaignA + "/quests", {
       cookie: master.cookie,
