@@ -601,7 +601,7 @@ test("security integration: campaign isolation, private data, files and sessions
       id: "vtt-hidden-lever",
       type: "lever",
       name: "Alavanca oculta",
-      x: 110,
+      x: 220,
       y: 100,
       active: false,
       hidden: true,
