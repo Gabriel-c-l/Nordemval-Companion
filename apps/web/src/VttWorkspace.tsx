@@ -190,7 +190,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   async function addToken() {
     if (!selectedMap || !isMaster) return;
     const nextToken: VttToken = {
-      id: crypto.randomUUID(),
+      id: "token-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
       name: "Personagem " + (tokens.length + 1),
       x: selectedMap.width / 2,
       y: selectedMap.height / 2,
@@ -208,7 +208,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
 
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest("[data-vtt-token]")) return;
+    if ((event.target as HTMLElement).closest("[data-vtt-token], .vtt-zoom-controls")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     setPan({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: viewport.x, originY: viewport.y });
   }
