@@ -358,8 +358,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     ? selectedMap.state.grid as { enabled?: boolean; size?: number }
     : null;
   const gridEnabled = gridConfig?.enabled === true;
-  const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig.size) >= 20 && Number(gridConfig.size) <= 200
-    ? Number(gridConfig.size)
+  const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
+    ? Number(gridConfig?.size)
     : 50;
   const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
   const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
