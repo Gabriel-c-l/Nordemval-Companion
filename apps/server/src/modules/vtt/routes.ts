@@ -50,7 +50,7 @@ function gridSizeOf(state: VttStateObject): number {
 function gridTokenSizeOf(state: VttStateObject): number {
   const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
   const size = Number(grid.tokenSize);
-  return Number.isInteger(size) && size >= 20 && size <= 100 ? size : 42;
+  return Number.isInteger(size) && size >= 20 && size <= 200 ? size : 42;
 }
 
 function snapToGrid(value: number, limit: number, size: number): number {
