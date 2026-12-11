@@ -437,7 +437,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }).finally(() => {
       explorationSaving.current = false;
     });
-  }, [campaignId, isMaster, fogEnabled, selectedMap, selectedMapId, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize, visionRange, visionConfigurationKey]);
+  }, [campaignId, isMaster, fogEnabled, selectedMap, selectedMapId, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize, visionRange, visionConfigurationKey, exploredPolygons]);
 
   useEffect(() => {
     setViewport({ x: 28, y: 28, zoom: 0.45 });
