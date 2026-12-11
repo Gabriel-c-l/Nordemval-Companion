@@ -146,6 +146,8 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     const backgroundAssetId = request.body?.backgroundAssetId === undefined
       ? existing.background_asset_id
       : request.body.backgroundAssetId;
+    const width = request.body?.width === undefined ? existing.width : Number(request.body.width);
+    const height = request.body?.height === undefined ? existing.height : Number(request.body.height);
     const state = request.body?.state === undefined
       ? JSON.parse(existing.state_json) as Record<string, unknown>
       : request.body.state;
@@ -158,8 +160,15 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       response.status(400).json({ error: "O estado de publicação é inválido." });
       return;
     }
-    if (backgroundAssetId !== null && typeof backgroundAssetId !== "string") {
-      response.status(400).json({ error: "A imagem de fundo é inválida." });
+    if (backgroundAssetId !== null && (typeof backgroundAssetId !== "string" ||
+        !database.prepare("SELECT 1 FROM campaign_assets WHERE id = ? AND campaign_id = ?")
+          .get(backgroundAssetId, campaignId))) {
+      response.status(400).json({ error: "A imagem de fundo não pertence a esta campanha." });
+      return;
+    }
+    if (!Number.isInteger(width) || width < 320 || width > 10000 ||
+        !Number.isInteger(height) || height < 240 || height > 10000) {
+      response.status(400).json({ error: "As dimensões do mapa são inválidas." });
       return;
     }
     if (!state || typeof state !== "object" || Array.isArray(state) ||
@@ -171,9 +180,9 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     const updatedAt = new Date().toISOString();
     database.prepare(`
       UPDATE campaign_vtt_maps
-      SET name = ?, background_asset_id = ?, state_json = ?, is_published = ?, updated_at = ?
+      SET name = ?, width = ?, height = ?, background_asset_id = ?, state_json = ?, is_published = ?, updated_at = ?
       WHERE id = ? AND campaign_id = ?
-    `).run(name, backgroundAssetId, JSON.stringify(state), published ? 1 : 0, updatedAt, mapId, campaignId);
+    `).run(name, width, height, backgroundAssetId, JSON.stringify(state), published ? 1 : 0, updatedAt, mapId, campaignId);
 
     emitMapUpdate(campaignId, mapId);
     const row = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(mapId) as VttMapRow;
