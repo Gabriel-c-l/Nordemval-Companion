@@ -761,6 +761,13 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.ok(visibleItem.mapImageUrl);
     assert.ok(visibleItem.imageUrl);
 
+    const catalogDeleteWhilePlaced = await api.request(catalogPath + "/" + catalogItemId, {
+      method: "DELETE",
+      cookie: master.cookie,
+    });
+    assert.equal(catalogDeleteWhilePlaced.response.status, 409,
+      "an item with an available map copy cannot be deleted from the catalog");
+
     const mapArtAllowed = await api.request(
       "/api/campaigns/" + campaignA + "/images/" + catalogItemMapAssetId,
       { cookie: playerTwo.cookie },
@@ -823,12 +830,12 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(collectedMapArtDeniedToOtherPlayer.response.status, 404,
       "the loose map sprite should become private again after the item is collected");
 
-    const catalogDeleteWhilePlaced = await api.request(catalogPath + "/" + catalogItemId, {
+    const catalogDeleteAfterPickup = await api.request(catalogPath + "/" + catalogItemId, {
       method: "DELETE",
       cookie: master.cookie,
     });
-    assert.equal(catalogDeleteWhilePlaced.response.status, 409,
-      "a catalog definition cannot be deleted while a ground copy still references it");
+    assert.equal(catalogDeleteAfterPickup.response.status, 200,
+      "after all map copies are collected, the master can remove the catalog definition");
   });
 
   await t.test("enforces quest visibility and objective assignment", async () => {
