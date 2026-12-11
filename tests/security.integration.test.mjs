@@ -536,6 +536,111 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.deepEqual(playerMap.state.grid, mapScale, "players should receive the map's calibrated grid and token sizes");
   });
 
+  await t.test("keeps hidden levers and secret doors private until discovery", async () => {
+    const mapId = "vtt-collision-map";
+    const mapsPath = "/api/campaigns/" + campaignA + "/vtt/maps";
+    const mapPath = mapsPath + "/" + mapId;
+    const masterMaps = await api.request(mapsPath, { cookie: master.cookie });
+    assert.equal(masterMaps.response.status, 200);
+    const existingMap = masterMaps.data.maps.find((item) => item.id === mapId);
+    assert.ok(existingMap);
+
+    const secretDoor = {
+      id: "vtt-secret-door",
+      type: "door",
+      x1: 280,
+      y1: 20,
+      x2: 280,
+      y2: 180,
+      open: false,
+      secret: true,
+      revealed: false,
+    };
+    const hiddenLever = {
+      id: "vtt-hidden-lever",
+      type: "lever",
+      name: "Alavanca oculta",
+      x: 110,
+      y: 100,
+      active: false,
+      hidden: true,
+      revealed: false,
+      linkedSegmentId: secretDoor.id,
+    };
+    const configured = await api.request(mapPath, {
+      method: "PATCH",
+      cookie: master.cookie,
+      body: {
+        state: {
+          ...existingMap.state,
+          segments: [...(existingMap.state.segments ?? []), secretDoor],
+          objects: [...(existingMap.state.objects ?? []), hiddenLever],
+        },
+      },
+    });
+    assert.equal(configured.response.status, 200, configured.text);
+
+    const hiddenPlayerMaps = await api.request(mapsPath, { cookie: playerOne.cookie });
+    assert.equal(hiddenPlayerMaps.response.status, 200);
+    let playerMap = hiddenPlayerMaps.data.maps.find((item) => item.id === mapId);
+    assert.ok(playerMap);
+    assert.equal((playerMap.state.objects ?? []).some((item) => item.id === hiddenLever.id), false,
+      "unrevealed levers must not be sent to players");
+    let playerDoor = playerMap.state.segments.find((item) => item.id === secretDoor.id);
+    assert.equal(playerDoor.type, "wall", "an undiscovered secret door should be represented as a normal wall");
+    assert.equal("secret" in playerDoor, false);
+    assert.equal("revealed" in playerDoor, false);
+    assert.equal("open" in playerDoor, false);
+
+    const hiddenLeverAttempt = await api.request(mapPath + "/objects/" + hiddenLever.id + "/interact", {
+      method: "POST",
+      cookie: playerOne.cookie,
+    });
+    assert.equal(hiddenLeverAttempt.response.status, 404, "players must not activate a hidden lever by guessing its ID");
+    const hiddenDoorAttempt = await api.request(mapPath + "/segments/" + secretDoor.id + "/interact", {
+      method: "POST",
+      cookie: playerOne.cookie,
+    });
+    assert.equal(hiddenDoorAttempt.response.status, 404, "players must not interact with an undiscovered secret door");
+
+    const revealedLeverState = {
+      ...configured.data.map.state,
+      objects: configured.data.map.state.objects.map((item) =>
+        item.id === hiddenLever.id ? { ...item, revealed: true } : item,
+      ),
+    };
+    const revealLever = await api.request(mapPath, {
+      method: "PATCH",
+      cookie: master.cookie,
+      body: { state: revealedLeverState },
+    });
+    assert.equal(revealLever.response.status, 200, revealLever.text);
+
+    const revealedPlayerMaps = await api.request(mapsPath, { cookie: playerOne.cookie });
+    assert.equal(revealedPlayerMaps.response.status, 200);
+    playerMap = revealedPlayerMaps.data.maps.find((item) => item.id === mapId);
+    const visibleLever = playerMap.state.objects.find((item) => item.id === hiddenLever.id);
+    assert.ok(visibleLever, "the master should be able to reveal the lever");
+    assert.equal("linkedSegmentId" in visibleLever, false, "the lever's hidden connection must not be exposed to players");
+
+    const activated = await api.request(mapPath + "/objects/" + hiddenLever.id + "/interact", {
+      method: "POST",
+      cookie: playerOne.cookie,
+    });
+    assert.equal(activated.response.status, 200, activated.text);
+    assert.equal(activated.data.object.active, true);
+    assert.equal("linkedSegmentId" in activated.data.object, false);
+
+    const discoveredMaps = await api.request(mapsPath, { cookie: playerOne.cookie });
+    assert.equal(discoveredMaps.response.status, 200);
+    playerMap = discoveredMaps.data.maps.find((item) => item.id === mapId);
+    playerDoor = playerMap.state.segments.find((item) => item.id === secretDoor.id);
+    assert.equal(playerDoor.type, "door", "activating the lever should reveal the secret door");
+    assert.equal(playerDoor.open, true, "activating the lever should open the connected door");
+    assert.equal("secret" in playerDoor, false);
+    assert.equal("revealed" in playerDoor, false);
+  });
+
   await t.test("enforces quest visibility and objective assignment", async () => {
     const masterQuests = await api.request("/api/campaigns/" + campaignA + "/quests", {
       cookie: master.cookie,
