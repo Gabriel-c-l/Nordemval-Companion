@@ -373,7 +373,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
     ? Number(gridConfig?.size)
     : 50;
-  const tokenSize = Number.isInteger(gridConfig?.tokenSize) && Number(gridConfig?.tokenSize) >= 20 && Number(gridConfig?.tokenSize) <= 100
+  const tokenSize = Number.isInteger(gridConfig?.tokenSize) && Number(gridConfig?.tokenSize) >= 20 && Number(gridConfig?.tokenSize) <= 200
     ? Number(gridConfig?.tokenSize)
     : 42;
   const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
@@ -1192,7 +1192,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                 {isMaster && (
                   <div className="vtt-scale-controls" aria-label="Ajustes de escala do mapa">
                     <label className="vtt-scale-control">
-                      <span>Tamanho da casa</span>
+                      <span>Tamanho do quadrado</span>
                       <input
                         type="range"
                         min="20"
@@ -1208,7 +1208,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <input
                         type="range"
                         min="20"
-                        max="100"
+                        max="200"
                         step="1"
                         value={tokenSizeDraft}
                         onChange={(event) => setTokenSizeDraft(Number(event.target.value))}
@@ -1223,6 +1223,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     >
                       Aplicar escala
                     </button>
+                    <span className="vtt-scale-hint">Ajuste a grade e os tokens para combinar com a escala desta imagem. A configuração fica salva neste mapa.</span>
                   </div>
                 )}
               </div>
