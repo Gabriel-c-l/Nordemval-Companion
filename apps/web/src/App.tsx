@@ -46,11 +46,13 @@ type CharacterSheet = {
   experience: number;
   hitPoints: { current: number; maximum: number; temporary: number };
   resource: { name: string; current: number; maximum: number };
+  movementRange: number;
+  visionRange: number;
   abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
   entries: CharacterEntry[];
 };
 type CampaignCharacter = { campaignId: string; playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null; levelUpRequested: boolean };
-type CharacterAdminDraft = { level: number; experience: number; currentHitPoints: number; maximumHitPoints: number; temporaryHitPoints: number; currentResource: number; maximumResource: number };
+type CharacterAdminDraft = { level: number; experience: number; currentHitPoints: number; maximumHitPoints: number; temporaryHitPoints: number; currentResource: number; maximumResource: number; movementRange: number; visionRange: number };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
@@ -164,6 +166,8 @@ function createAdminDraft(character: CharacterSheet): CharacterAdminDraft {
     temporaryHitPoints: character.hitPoints.temporary,
     currentResource: character.resource.current,
     maximumResource: character.resource.maximum,
+    movementRange: character.movementRange,
+    visionRange: character.visionRange,
   };
 }
 
@@ -179,6 +183,7 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
   const [draft, setDraft] = useState<CharacterAdminDraft>(() => character ? createAdminDraft(character) : {
     level: 1, experience: 0, currentHitPoints: 0, maximumHitPoints: 0,
     temporaryHitPoints: 0, currentResource: 0, maximumResource: 0,
+    movementRange: 6, visionRange: 4,
   });
 
   useEffect(() => {
@@ -238,6 +243,8 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
             <NumericInput label="Vida temporária" value={draft.temporaryHitPoints} max={9999} onCommit={(value) => updateDraft("temporaryHitPoints", value)} />
             <NumericInput label="Recurso atual" value={draft.currentResource} max={9999} onCommit={(value) => updateDraft("currentResource", value)} />
             <NumericInput label="Recurso máximo" value={draft.maximumResource} max={9999} onCommit={(value) => updateDraft("maximumResource", value)} />
+            <NumericInput label="Deslocamento (casas)" value={draft.movementRange} min={1} max={20} onCommit={(value) => updateDraft("movementRange", value)} />
+            <NumericInput label="Alcance de visão (casas)" value={draft.visionRange} min={1} max={20} onCommit={(value) => updateDraft("visionRange", value)} />
           </div>
           <p className="help-text">O recurso usa o nome escolhido na criação da ficha ({character.resource.name || "sem nome"}).</p>
           <div className="master-character-actions">
@@ -282,6 +289,8 @@ function emptyCharacterSheet(name = ""): CharacterSheet {
     experience: 0,
     hitPoints: { current: 1, maximum: 1, temporary: 0 },
     resource: { name: "", current: 0, maximum: 0 },
+    movementRange: 6,
+    visionRange: 4,
     abilities: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
     entries: [],
   };
@@ -1335,6 +1344,16 @@ export default function App() {
                     }
                     return null;
                   })()}
+                </section>
+
+                <section className="character-section">
+                  <div className="character-section-heading">
+                    <div><h3>Movimento e percepção</h3><p>Limites definidos pelo Mestre para a exploração no mapa.</p></div>
+                  </div>
+                  <div className="character-progress-summary">
+                    <div><span>Deslocamento por movimento</span><strong>{characterSheet.movementRange} casas</strong></div>
+                    <div><span>Alcance de visão</span><strong>{characterSheet.visionRange} casas</strong></div>
+                  </div>
                 </section>
 
                 <section className="character-section">
