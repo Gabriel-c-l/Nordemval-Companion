@@ -115,6 +115,17 @@ function segmentToSegmentDistance(
   );
 }
 
+
+function segmentSidesChange(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): boolean {
+  const side = (px: number, py: number) => (dx - cx) * (py - cy) - (dy - cy) * (px - cx);
+  const startSide = side(ax, ay);
+  const endSide = side(bx, by);
+  return startSide * endSide < -0.001;
+}
+
 function segmentsIntersect(
   ax: number, ay: number, bx: number, by: number,
   cx: number, cy: number, dx: number, dy: number,
@@ -381,9 +392,17 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         );
         const startDistance = pointToSegmentDistance(oldX, oldY, segment.x1, segment.y1, segment.x2, segment.y2);
         const endDistance = pointToSegmentDistance(x, y, segment.x1, segment.y1, segment.x2, segment.y2);
-        // Tokens have a visible footprint; block a path that crosses or presses into a barrier.
-        // Allow moving away from an obstacle if a wall was just drawn over an existing token.
-        return pathDistance <= 18 && endDistance <= startDistance + 0.5;
+        // Check the entire swept path, not only the destination. This prevents a long drag
+        // from teleporting through a barrier and ending far away on the other side.
+        const collisionRadius = 18;
+        const crossesToTheOtherSide = segmentSidesChange(
+          oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2,
+        );
+        // If the GM drew a barrier over an existing token, let the player leave the overlap
+        // on the same side. Never grant this recovery exception when the path crosses the wall.
+        const escapingExistingOverlap = startDistance < collisionRadius &&
+          endDistance > startDistance + 0.5 && !crossesToTheOtherSide;
+        return pathDistance < collisionRadius - 0.25 && !escapingExistingOverlap;
       });
       if (blocked) {
         response.status(409).json({ error: "Há uma parede, janela ou porta fechada bloqueando esse caminho." });
