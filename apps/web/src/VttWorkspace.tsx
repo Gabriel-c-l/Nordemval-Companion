@@ -528,6 +528,16 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setWorkspaceMode(mode);
     setDrawMode("select");
     setDraftSegment(null);
+    drawingPointerId.current = null;
+    eraserPointerId.current = null;
+    lastEraserPoint.current = null;
+    fogPointerId.current = null;
+    fogDraftRef.current = null;
+    setFogDraft(null);
+    setFogCursor(null);
+    setEraserCursor(null);
+    setDragging(null);
+    setPan(null);
     setSelectedObjectId(null);
     setSelectedSegmentId(null);
     setSelectedSecretDoorId(null);
@@ -1271,7 +1281,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         <div>
           <p className="eyebrow">MESA VIRTUAL · {campaignName}</p>
           <h1>Mapas da campanha</h1>
-          <p>Prepare os cenários e escolha quando eles serão revelados à companhia.</p>
+          <p>{isBuilding ? "Monte o cenário, posicione elementos e edite cada detalhe." : isPreviewing ? "Confira o que um personagem consegue perceber no mapa." : isMaster ? "Conduza a sessão, mova personagens e acione os mecanismos." : "Explore o cenário e interaja com seus elementos."}</p>
         </div>
         <div className="vtt-heading-actions">
           {isMaster ? (
@@ -1544,12 +1554,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         type="button"
                         key={segment.id}
                         data-vtt-segment
-                        aria-label={segment.displayAsWall ? "Parede" : segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
-                        title={segment.displayAsWall && !isMaster ? "Parede" : segment.secret ? "Porta secreta · clique para configurar" : segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
+                        aria-label={secretLooksLikeWall ? "Parede" : segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
+                        title={secretLooksLikeWall ? "Parede" : segment.secret ? "Porta secreta · clique para configurar" : segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
                         className={"vtt-segment vtt-segment-" + displayType + (segment.type === "door" && segment.open && !secretLooksLikeWall ? " open" : "") + (isBuilding && segment.secret ? " secret" : "") + (isBuilding && selectedSegmentId === segment.id ? " selected" : "") + (drawMode === "erase" && isBuilding ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
                         onPointerDown={(event) => {
-                          if (isBuilding || playerPerspective) event.stopPropagation();
+                          if (isBuilding || playerPerspective || segment.type === "door") event.stopPropagation();
                         }}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -1722,7 +1732,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster && drawMode === "fog-reveal" ? "Arraste para revelar a área aos jogadores" : isMaster && drawMode === "fog-hide" ? "Arraste para cobrir a área novamente" : isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : fogEnabled ? "Visão atual iluminada; áreas visitadas permanecem na memória" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {!isMaster ? "Deslocamento: " + movementRange + " casas · Visão: " + visionRange + " casas" : ""} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
+                <span className="vtt-canvas-hint">{isBuilding ? drawMode === "erase" ? "Pincel: arraste sobre paredes, portas, janelas e objetos para remover." : drawMode === "wall" || drawMode === "door" || drawMode === "window" ? "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede." : drawMode === "door" ? "uma porta." : "uma janela.") : "Selecione um elemento para editar ou excluir; arraste objetos e tokens para reposicionar." : isPreviewing ? "Prévia da perspectiva do personagem selecionado · sem alterações no cenário." : isMaster ? "Modo de jogo · arraste tokens e clique em portas ou mecanismos para interagir." : fogEnabled ? "Visão atual iluminada; áreas visitadas permanecem na memória." : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem."} {!isMaster ? "· Movimento: " + movementRange + " casas · Visão: " + visionRange + " casas" : ""} · {gridEnabled ? "Grade ativa" : "Movimento livre"}</span>
               </div>
             </>
           ) : (
