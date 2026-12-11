@@ -272,6 +272,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
           };
         }),
         shopItems: getShopItems(campaign.id, true),
+        catalogItems: getCatalogItems(campaign.id),
         stores: getCampaignStores(campaign.id),
         transactions: getEconomyTransactions(campaign.id),
       });
