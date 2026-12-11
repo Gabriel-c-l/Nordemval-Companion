@@ -185,6 +185,7 @@ test("security integration: campaign isolation, private data, files and sessions
   const selectedQuestAssetId = "asset-selected-quest";
   const draftQuestAssetId = "asset-draft-quest";
   const playerOrphanAssetId = "asset-player-orphan";
+  const catalogItemImageAssetId = "asset-ground-item-inventory";
 
   const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
   try {
@@ -236,6 +237,7 @@ test("security integration: campaign isolation, private data, files and sessions
       { id: selectedQuestAssetId, uploader: playerOne.account.id },
       { id: draftQuestAssetId, uploader: master.account.id },
       { id: playerOrphanAssetId, uploader: playerOne.account.id },
+      { id: catalogItemImageAssetId, uploader: master.account.id },
     ];
     for (const asset of imageFixtures) {
       const storedName = asset.id + ".png";
@@ -700,7 +702,7 @@ test("security integration: campaign isolation, private data, files and sessions
         name: "Bomba de fumaça",
         description: "Uma pequena esfera que libera uma nuvem espessa.",
         category: "thrown",
-        inventoryImageAssetId: draftQuestAssetId,
+        inventoryImageAssetId: catalogItemImageAssetId,
         mapImageAssetId: playerOrphanAssetId,
       },
     });
@@ -795,7 +797,7 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.ok(inventoryCopy, "collected items must be added to the player's existing inventory");
     assert.equal(inventoryCopy.category, "thrown");
     assert.equal(inventoryCopy.quantity, 2);
-    assert.equal(inventoryCopy.imageAssetId, draftQuestAssetId);
+    assert.equal(inventoryCopy.imageAssetId, catalogItemImageAssetId);
 
     const afterPickup = await api.request(groundPath, { cookie: playerOne.cookie });
     assert.equal(afterPickup.response.status, 200);
@@ -803,12 +805,12 @@ test("security integration: campaign isolation, private data, files and sessions
       "a collected item should disappear from the shared map");
 
     const collectedArtAllowed = await api.request(
-      "/api/campaigns/" + campaignA + "/images/" + draftQuestAssetId,
+      "/api/campaigns/" + campaignA + "/images/" + catalogItemImageAssetId,
       { cookie: playerOne.cookie },
     );
     assert.equal(collectedArtAllowed.response.status, 200, "the collected item's inventory art should follow the player's inventory permissions");
     const collectedArtDeniedToOtherPlayer = await api.request(
-      "/api/campaigns/" + campaignA + "/images/" + draftQuestAssetId,
+      "/api/campaigns/" + campaignA + "/images/" + catalogItemImageAssetId,
       { cookie: playerTwo.cookie },
     );
     assert.equal(collectedArtDeniedToOtherPlayer.response.status, 404);
