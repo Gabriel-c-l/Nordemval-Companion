@@ -71,6 +71,120 @@ function snapMapLineCoordinate(value: number, limit: number, size: number): numb
   return Math.max(0, Math.min(limit, Math.round(value / size) * size));
 }
 
+const VTT_TOKEN_COLLISION_RADIUS = 18;
+
+function pointToSegmentDistance(px: number, py: number, segment: VttSegment): number {
+  const dx = segment.x2 - segment.x1;
+  const dy = segment.y2 - segment.y1;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return Math.hypot(px - segment.x1, py - segment.y1);
+  const t = Math.max(0, Math.min(1, ((px - segment.x1) * dx + (py - segment.y1) * dy) / lengthSquared));
+  return Math.hypot(px - (segment.x1 + t * dx), py - (segment.y1 + t * dy));
+}
+
+function segmentsIntersect(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): boolean {
+  const cross = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const onSegment = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    rx >= Math.min(px, qx) - 0.001 && rx <= Math.max(px, qx) + 0.001 &&
+    ry >= Math.min(py, qy) - 0.001 && ry <= Math.max(py, qy) + 0.001;
+  const o1 = cross(ax, ay, bx, by, cx, cy);
+  const o2 = cross(ax, ay, bx, by, dx, dy);
+  const o3 = cross(cx, cy, dx, dy, ax, ay);
+  const o4 = cross(cx, cy, dx, dy, bx, by);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+  return (Math.abs(o1) <= 0.001 && onSegment(ax, ay, bx, by, cx, cy)) ||
+    (Math.abs(o2) <= 0.001 && onSegment(ax, ay, bx, by, dx, dy)) ||
+    (Math.abs(o3) <= 0.001 && onSegment(cx, cy, dx, dy, ax, ay)) ||
+    (Math.abs(o4) <= 0.001 && onSegment(cx, cy, dx, dy, bx, by));
+}
+
+function segmentSidesChange(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): boolean {
+  const side = (px: number, py: number) => (dx - cx) * (py - cy) - (dy - cy) * (px - cx);
+  return side(ax, ay) * side(bx, by) < -0.001;
+}
+
+function segmentToSegmentDistance(
+  ax: number, ay: number, bx: number, by: number, segment: VttSegment,
+): number {
+  if (segmentsIntersect(ax, ay, bx, by, segment.x1, segment.y1, segment.x2, segment.y2)) return 0;
+  return Math.min(
+    pointToSegmentDistance(ax, ay, segment),
+    pointToSegmentDistance(bx, by, segment),
+    pointToSegmentDistance(segment.x1, segment.y1, { x1: ax, y1: ay, x2: bx, y2: by } as VttSegment),
+    pointToSegmentDistance(segment.x2, segment.y2, { x1: ax, y1: ay, x2: bx, y2: by } as VttSegment),
+  );
+}
+
+function canMoveTokenAlongStep(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  segments: VttSegment[],
+): boolean {
+  for (const segment of segments) {
+    const solid = segment.type === "wall" || segment.type === "window" ||
+      (segment.type === "door" && segment.open !== true);
+    if (!solid) continue;
+
+    const pathDistance = segmentToSegmentDistance(from.x, from.y, to.x, to.y, segment);
+    if (pathDistance >= VTT_TOKEN_COLLISION_RADIUS - 0.25) continue;
+
+    const startDistance = pointToSegmentDistance(from.x, from.y, segment);
+    const endDistance = pointToSegmentDistance(to.x, to.y, segment);
+    const crossesToTheOtherSide = segmentSidesChange(
+      from.x, from.y, to.x, to.y, segment.x1, segment.y1, segment.x2, segment.y2,
+    );
+    // A token overlapped by a newly drawn wall may leave that overlap, but cannot cross it.
+    const escapingExistingOverlap = startDistance < VTT_TOKEN_COLLISION_RADIUS &&
+      endDistance > startDistance + 0.1 && !crossesToTheOtherSide;
+    if (!escapingExistingOverlap) return false;
+  }
+  return true;
+}
+
+function moveTokenWithCollision(
+  start: { x: number; y: number },
+  target: { x: number; y: number },
+  segments: VttSegment[],
+  allowSliding: boolean,
+): { x: number; y: number } {
+  const dx = target.x - start.x;
+  const dy = target.y - start.y;
+  const distance = Math.hypot(dx, dy);
+  const steps = Math.max(1, Math.ceil(distance / 4));
+  let current = { ...start };
+
+  // Sweep the token in small increments so a quick mouse movement cannot tunnel through a wall.
+  for (let step = 1; step <= steps; step++) {
+    const progress = step / steps;
+    const desired = { x: start.x + dx * progress, y: start.y + dy * progress };
+    if (canMoveTokenAlongStep(current, desired, segments)) {
+      current = desired;
+      continue;
+    }
+    if (!allowSliding) return start;
+
+    // Try each axis independently. This lets the token slide along a wall instead of sticking.
+    const candidates = [
+      { x: desired.x, y: current.y },
+      { x: current.x, y: desired.y },
+    ].filter((candidate) => canMoveTokenAlongStep(current, candidate, segments));
+    if (candidates.length === 0) break;
+    candidates.sort((a, b) =>
+      Math.hypot(target.x - a.x, target.y - a.y) - Math.hypot(target.x - b.x, target.y - b.y),
+    );
+    current = candidates[0];
+  }
+
+  return current;
+}
+
 export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
   const [characters, setCharacters] = useState<VttCharacter[]>([]);
@@ -502,6 +616,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     if (!selectedMap || (!isMaster && token.playerId !== currentUserId) || (isMaster && drawMode !== "select")) return;
     draggedObjectId.current = null;
     draggedTokenId.current = token.id;
+    event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: token.x, originY: token.y });
@@ -513,10 +628,26 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const dy = (event.clientY - dragging.startY) / viewport.zoom;
     const rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
     const rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
-    const nextX = gridEnabled ? snapMapCoordinate(rawX, selectedMap.width, gridSize) : rawX;
-    const nextY = gridEnabled ? snapMapCoordinate(rawY, selectedMap.height, gridSize) : rawY;
-    const updated = tokens.map((item) => item.id === token.id ? { ...item, x: nextX, y: nextY } : item);
-    const nextState = { ...selectedMap.state, tokens: updated };
+    const target = {
+      x: gridEnabled ? snapMapCoordinate(rawX, selectedMap.width, gridSize) : rawX,
+      y: gridEnabled ? snapMapCoordinate(rawY, selectedMap.height, gridSize) : rawY,
+    };
+    const currentTokens = Array.isArray(latestMapState.current.tokens)
+      ? latestMapState.current.tokens as VttToken[]
+      : tokens;
+    const currentToken = currentTokens.find((item) => item.id === token.id) ?? token;
+    const nextPosition = isMaster
+      ? target
+      : moveTokenWithCollision(
+        { x: currentToken.x, y: currentToken.y },
+        target,
+        segments,
+        !gridEnabled,
+      );
+    const updated = currentTokens.map((item) =>
+      item.id === token.id ? { ...item, ...nextPosition } : item,
+    );
+    const nextState = { ...latestMapState.current, tokens: updated };
     latestMapState.current = nextState;
     setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: nextState } : map));
   }
@@ -570,7 +701,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       } else if (tokenId) {
         const latestTokens = Array.isArray(latestMapState.current.tokens) ? latestMapState.current.tokens as VttToken[] : tokens;
         const moved = latestTokens.find((token) => token.id === tokenId);
-        if (moved) await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/tokens/" + tokenId + "/move", { method: "POST", body: JSON.stringify({ x: moved.x, y: moved.y }) });
+        if (moved) {
+          await request<{ ok: true; token: VttToken }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/tokens/" + tokenId + "/move", {
+            method: "POST",
+            body: JSON.stringify({ x: moved.x, y: moved.y }),
+          });
+          // Reload the authoritative position accepted by the server.
+          await loadMaps();
+        }
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Não foi possível salvar a posição do token.";
