@@ -12,6 +12,10 @@ type InventoryItem = {
   imageUrl: string | null;
   quantity: number;
   equipmentSlot: string | null;
+  weightKg: number;
+  effectType: string;
+  effectValue: number;
+  effectDurationSeconds: number;
   createdAt: string;
 };
 type ShopItem = {
@@ -38,6 +42,10 @@ type CatalogItem = {
   inventoryImageUrl: string | null;
   mapImageAssetId: string | null;
   mapImageUrl: string | null;
+  weightKg: number;
+  effectType: string;
+  effectValue: number;
+  effectDurationSeconds: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -51,11 +59,15 @@ type Transaction = {
   description: string;
   createdAt: string;
 };
+type CarryingSummary = { inventoryWeightKg: number; coinWeightKg: number; totalWeightKg: number; capacityKg: number; overloaded: boolean; movementFactor: number };
+type ActiveEffect = { id: string; effectType: string; name: string; value: number; expiresAt: string; remainingSeconds: number };
 type PlayerEconomy = {
   playerId: string;
   playerName: string;
   balanceCp: number;
   inventory: InventoryItem[];
+  carrying: CarryingSummary;
+  activeEffects: ActiveEffect[];
 };
 type EconomyState = {
   currentPlayerId: string;
@@ -66,6 +78,8 @@ type EconomyState = {
   catalogItems: CatalogItem[];
   transactions: Transaction[];
   stores: Store[];
+  carrying: CarryingSummary | null;
+  activeEffects: ActiveEffect[];
 };
 type Store = { id: string; name: string; region: string; enabled: boolean; createdAt: string; updatedAt: string };
 type Props = { campaignId: string; campaignName: string; isMaster: boolean };
@@ -90,6 +104,17 @@ const categoryOptions = [
   ["other", "Outro"],
 ] as const;
 const categoryLabels = Object.fromEntries(categoryOptions) as Record<string, string>;
+const effectOptions = [
+  ["none", "Sem efeito"],
+  ["heal", "Cura imediata"],
+  ["strength", "Força"],
+  ["speed", "Velocidade · +casas"],
+  ["celerity", "Celeridade · +% movimento"],
+] as const;
+const effectLabels = Object.fromEntries(effectOptions) as Record<string, string>;
+function formatWeight(value: number) {
+  return (Math.round(value * 1000) / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " kg";
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
@@ -121,7 +146,7 @@ function formatDate(value: string): string {
 }
 
 function emptyState(): EconomyState {
-  return { currentPlayerId: "", wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], catalogItems: [], transactions: [], stores: [] };
+  return { currentPlayerId: "", wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], catalogItems: [], transactions: [], stores: [], carrying: null, activeEffects: [] };
 }
 
 export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
@@ -153,6 +178,10 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   const [catalogCategory, setCatalogCategory] = useState("other");
   const [catalogInventoryImageId, setCatalogInventoryImageId] = useState<string | null>(null);
   const [catalogMapImageId, setCatalogMapImageId] = useState<string | null>(null);
+  const [catalogWeightKg, setCatalogWeightKg] = useState("0");
+  const [catalogEffectType, setCatalogEffectType] = useState("none");
+  const [catalogEffectValue, setCatalogEffectValue] = useState("10");
+  const [catalogEffectDurationMinutes, setCatalogEffectDurationMinutes] = useState("10");
   const [catalogEditingId, setCatalogEditingId] = useState<string | null>(null);
   const [catalogSendQuantity, setCatalogSendQuantity] = useState("1");
 
@@ -168,6 +197,8 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         catalogItems: Array.isArray(response.catalogItems) ? response.catalogItems as CatalogItem[] : [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
         stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
+        carrying: null,
+        activeEffects: [],
       });
     } else {
       setData({
@@ -178,7 +209,11 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
         catalogItems: [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+        carrying: response.carrying as CarryingSummary | null ?? null,
+        activeEffects: Array.isArray(response.activeEffects) ? response.activeEffects as ActiveEffect[] : [],
         stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
+        carrying: null,
+        activeEffects: [],
       });
     }
   }
@@ -199,6 +234,8 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             catalogItems: Array.isArray(response.catalogItems) ? response.catalogItems as CatalogItem[] : [],
             transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
             stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
+            carrying: null,
+            activeEffects: [],
           });
         } else {
           setData({
@@ -209,7 +246,11 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
             catalogItems: [],
             transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+            carrying: null,
+            activeEffects: [],
             stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
+            carrying: null,
+            activeEffects: [],
           });
         }
       })
@@ -319,6 +360,10 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
       category: catalogCategory,
       inventoryImageAssetId: catalogInventoryImageId,
       mapImageAssetId: catalogMapImageId,
+      weightKg: Number(catalogWeightKg),
+      effectType: catalogCategory === "consumable" ? catalogEffectType : "none",
+      effectValue: catalogEffectType === "none" ? 0 : Number(catalogEffectValue),
+      effectDurationSeconds: catalogEffectType === "none" ? 0 : Number(catalogEffectDurationMinutes) * 60,
     };
     const url = "/api/campaigns/" + campaignId + "/economy/items" + (catalogEditingId ? "/" + catalogEditingId : "");
     void perform(() => request(url, {
@@ -330,6 +375,10 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setCatalogCategory("other");
     setCatalogInventoryImageId(null);
     setCatalogMapImageId(null);
+    setCatalogWeightKg("0");
+    setCatalogEffectType("none");
+    setCatalogEffectValue("10");
+    setCatalogEffectDurationMinutes("10");
     setCatalogEditingId(null);
   }
 
@@ -340,6 +389,10 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setCatalogCategory(item.category);
     setCatalogInventoryImageId(item.inventoryImageAssetId);
     setCatalogMapImageId(item.mapImageAssetId);
+    setCatalogWeightKg(String(item.weightKg ?? 0));
+    setCatalogEffectType(item.effectType ?? "none");
+    setCatalogEffectValue(String(item.effectValue || 10));
+    setCatalogEffectDurationMinutes(String(Math.max(1, Math.round((item.effectDurationSeconds || 600) / 60))));
     document.getElementById("campaign-item-catalog-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
@@ -350,6 +403,10 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setCatalogCategory("other");
     setCatalogInventoryImageId(null);
     setCatalogMapImageId(null);
+    setCatalogWeightKg("0");
+    setCatalogEffectType("none");
+    setCatalogEffectValue("10");
+    setCatalogEffectDurationMinutes("10");
   }
 
   function deleteCatalogItem(item: CatalogItem) {
@@ -372,6 +429,10 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         category: item.category,
         quantity,
         imageAssetId: item.inventoryImageAssetId,
+        weightKg: item.weightKg,
+        effectType: item.effectType,
+        effectValue: item.effectValue,
+        effectDurationSeconds: item.effectDurationSeconds,
       }),
     }), item.name + " enviado para o inventário do jogador.");
   }
@@ -422,6 +483,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + playerId + "/inventory/" + item.id, {
       method: "DELETE",
     }), "Item removido do inventário.");
+  }
+
+  function useConsumable(item: InventoryItem) {
+    if (!data.currentPlayerId || item.category !== "consumable") return;
+    void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + data.currentPlayerId + "/inventory/" + item.id + "/use", {
+      method: "POST",
+    }), item.name + " utilizado.");
   }
 
   function purchase(item: ShopItem) {
