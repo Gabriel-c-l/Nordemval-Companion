@@ -340,3 +340,47 @@
 
 .vtt-workspace:fullscreen .vtt-create-map-folder,.vtt-workspace.is-fullscreen .vtt-create-map-folder{display:flex;min-width:240px;padding:0;border:0;background:transparent}
 .vtt-workspace:fullscreen .vtt-create-map-folder input,.vtt-workspace.is-fullscreen .vtt-create-map-folder input{min-width:130px;padding:.4rem .55rem}
+
+
+/* Ground items on the VTT map */
+.vtt-ground-item{position:absolute;z-index:3;display:grid;place-items:center;min-width:20px;min-height:20px;padding:2px;border:1px solid rgba(226,207,165,.85);border-radius:7px;background:rgba(31,28,22,.88);box-shadow:0 3px 12px rgba(0,0,0,.68);transform:translate(-50%,-50%);cursor:pointer;touch-action:none;overflow:visible}
+.vtt-ground-item>img{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}
+.vtt-ground-item>span{display:grid;place-items:center;width:100%;height:100%;color:#ecd9ae;font-size:clamp(14px,2vw,28px);text-shadow:0 2px 4px #000}
+.vtt-ground-item>small{position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);max-width:180px;padding:3px 6px;border:1px solid rgba(220,205,170,.2);background:rgba(13,13,11,.9);color:#f1eadc;font-size:9px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.vtt-ground-item.editable{cursor:grab}
+.vtt-ground-item.selected{outline:2px solid #e6c98f;outline-offset:4px;box-shadow:0 0 0 7px rgba(220,188,124,.16),0 4px 15px rgba(0,0,0,.7)}
+.vtt-ground-item.hidden-from-players{border-style:dashed;border-color:#c49b6a;background:rgba(89,56,35,.75)}
+.vtt-ground-item>i{position:absolute;right:-8px;top:-9px;padding:2px 4px;background:#64452f;color:#f5d6a1;border:1px solid #c49b6a;font-size:7px;font-style:normal;letter-spacing:.04em;pointer-events:none}
+.vtt-ground-visibility{display:flex;align-items:center;gap:.4rem;color:#c9bea9;font-size:.68rem;white-space:nowrap}
+.vtt-ground-visibility input{accent-color:#c5a568;width:15px;height:15px}
+.vtt-ground-size-control{min-width:220px;max-width:370px;flex:1}
+.vtt-ground-size-control input{flex:1;width:auto;max-width:180px}
+.vtt-ground-size-control span{min-width:95px}
+.vtt-ground-catalog-select{min-width:220px}
+.vtt-folder-empty-hint{color:#a39b8c;font-size:.62rem;line-height:1.35}
+.vtt-success{margin:0;padding:.65rem .85rem;border:1px solid rgba(139,174,115,.35);background:rgba(86,121,68,.13);color:#bfd3ad;font-size:.75rem}
+.vtt-pickup-backdrop{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:18px;background:rgba(5,7,6,.78);backdrop-filter:blur(7px)}
+.vtt-pickup-dialog{position:relative;display:grid;grid-template-columns:minmax(150px,230px) minmax(240px,1fr);gap:22px;width:min(620px,100%);max-height:min(82vh,560px);overflow:auto;padding:24px;border:1px solid rgba(205,176,119,.45);background:linear-gradient(145deg,#24231d,#171914 70%);box-shadow:0 22px 90px rgba(0,0,0,.7);color:#eee7d9}
+.vtt-pickup-close{position:absolute;right:10px;top:8px;width:30px;height:30px;border:1px solid rgba(220,205,170,.2);background:rgba(255,255,255,.04);color:#d9caa9;font-size:20px;cursor:pointer}
+.vtt-pickup-art{display:grid;place-items:center;min-height:190px;padding:14px;border:1px solid rgba(210,190,150,.2);background:radial-gradient(ellipse at center,rgba(170,140,88,.13),rgba(10,12,10,.45))}
+.vtt-pickup-art img{display:block;width:100%;height:100%;max-height:220px;object-fit:contain}
+.vtt-pickup-art>span{color:#c9ae7a;font-size:5rem}
+.vtt-pickup-copy{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:12px 16px 8px 0}
+.vtt-pickup-kicker{color:#c5a568;font-size:.58rem;letter-spacing:.16em}
+.vtt-pickup-copy h3{margin:0;font-family:var(--font-display,Georgia,serif);font-size:1.7rem;font-weight:500;color:#f1e8d7}
+.vtt-pickup-copy p{margin:0;color:#bcb4a5;font-size:.82rem;line-height:1.65;white-space:pre-wrap}
+.vtt-pickup-copy>small{color:#cbb88d;font-size:.7rem}
+.vtt-pickup-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:14px}
+.vtt-pickup-actions .primary-button,.vtt-pickup-actions .secondary-button{font-size:.72rem}
+.vtt-pickup-readonly{color:#b8a9c5;font-size:.68rem}
+@media(max-width:620px){
+  .vtt-pickup-dialog{grid-template-columns:1fr;gap:12px;padding:16px}
+  .vtt-pickup-art{min-height:130px;max-height:180px}
+  .vtt-pickup-art img{max-height:145px}
+  .vtt-pickup-copy{padding:6px 0 0}
+  .vtt-pickup-copy h3{font-size:1.35rem}
+  .vtt-pickup-actions{width:100%}
+  .vtt-pickup-actions button{flex:1}
+}
+.vtt-workspace:fullscreen .vtt-pickup-backdrop,.vtt-workspace.is-fullscreen .vtt-pickup-backdrop{z-index:10001}
+.vtt-workspace:fullscreen .vtt-pickup-dialog,.vtt-workspace.is-fullscreen .vtt-pickup-dialog{max-height:80vh}
