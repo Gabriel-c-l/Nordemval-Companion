@@ -427,12 +427,13 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     }
     const item = database.prepare(
       "SELECT gi.id, gi.x, gi.y, gi.quantity, gi.visible_to_players, gi.collected_by_player_id, " +
-      "ci.name, ci.description, ci.category, ci.inventory_image_asset_id " +
+      "ci.name, ci.description, ci.category, ci.inventory_image_asset_id, ci.weight_kg, ci.effect_type, ci.effect_value, ci.effect_duration_seconds " +
       "FROM campaign_vtt_ground_items gi INNER JOIN campaign_item_catalog ci ON ci.id = gi.catalog_item_id " +
       "WHERE gi.id = ? AND gi.map_id = ? AND gi.campaign_id = ?",
     ).get(String(request.params.groundItemId), mapId, campaignId) as {
       id: string; x: number; y: number; quantity: number; visible_to_players: number; collected_by_player_id: string | null;
       name: string; description: string; category: string; inventory_image_asset_id: string | null;
+      weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number;
     } | undefined;
     if (!item || item.visible_to_players !== 1 || item.collected_by_player_id) {
       response.status(404).json({ error: "Este item não está mais disponível no cenário." });
@@ -460,9 +461,9 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         return;
       }
       database.prepare(
-        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
-        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(inventoryItemId, campaignId, account.id, item.name, item.description, item.category, item.inventory_image_asset_id, item.quantity, now, now);
+        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at) " +
+        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(inventoryItemId, campaignId, account.id, item.name, item.description, item.category, item.inventory_image_asset_id, item.quantity, item.weight_kg, item.effect_type, item.effect_value, item.effect_duration_seconds, now, now);
       database.prepare(
         "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
         "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
