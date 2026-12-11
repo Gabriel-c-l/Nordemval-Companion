@@ -42,6 +42,7 @@ type CharacterSheetData = {
   resource: { name: string; current: number; maximum: number };
   movementRange: number;
   visionRange: number;
+  carryingCapacityKg: number;
   abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
   entries: CharacterEntry[];
 };
@@ -688,6 +689,10 @@ function normalizeCharacterSheet(value: unknown): CharacterSheetData | null {
     if (typeof input !== "number" || !Number.isFinite(input)) return fallback;
     return Math.min(max, Math.max(min, Math.trunc(input)));
   };
+  const decimal = (input: unknown, fallback: number, min: number, max: number): number => {
+    if (typeof input !== "number" || !Number.isFinite(input)) return fallback;
+    return Math.round(Math.min(max, Math.max(min, input)) * 100) / 100;
+  };
   const hitPoints = raw.hitPoints && typeof raw.hitPoints === "object"
     ? raw.hitPoints as Record<string, unknown> : {};
   const resource = raw.resource && typeof raw.resource === "object"
@@ -734,6 +739,7 @@ function normalizeCharacterSheet(value: unknown): CharacterSheetData | null {
     },
     movementRange: numeric(raw.movementRange, 6, 1, 20),
     visionRange: numeric(raw.visionRange, 4, 1, 20),
+    carryingCapacityKg: decimal(raw.carryingCapacityKg, 30, 0, 10000),
     abilities: {
       strength: numeric(abilities.strength, 10, 0, 99),
       dexterity: numeric(abilities.dexterity, 10, 0, 99),
@@ -1693,6 +1699,7 @@ app.post("/api/campaigns/:campaignId/character", requireAuth, (request, response
   character.experience = 0;
   character.hitPoints = { current: 0, maximum: 0, temporary: 0 };
   character.resource = { name: character.resource.name, current: 0, maximum: 0 };
+  character.carryingCapacityKg = 30;
   const updatedAt = new Date().toISOString();
   try {
     database.prepare(
@@ -1898,6 +1905,14 @@ app.put("/api/campaigns/:campaignId/characters/:playerId/admin", requireAuth, (r
       },
       movementRange: readInt("movementRange", current.movementRange, 1, 20),
       visionRange: readInt("visionRange", current.visionRange, 1, 20),
+      carryingCapacityKg: (() => {
+        const value = body.carryingCapacityKg;
+        if (value === undefined) return current.carryingCapacityKg;
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 10000) {
+          throw new Error("A capacidade de carga precisa estar entre 0 e 10000 kg.");
+        }
+        return Math.round(value * 100) / 100;
+      })(),
     };
   } catch (error) {
     response.status(400).json({ error: error instanceof Error ? error.message : "Os valores enviados são inválidos." });
