@@ -70,7 +70,43 @@ function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: n
       };
     })
     : items;
-  return { ...input, grid: { enabled: true, size }, tokens: snapItems(input.tokens), objects: snapItems(input.objects) };
+  const segments = Array.isArray(input.segments)
+    ? input.segments.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const segment = item as Record<string, unknown>;
+      return {
+        ...segment,
+        ...(typeof segment.x1 === "number" && Number.isFinite(segment.x1) ? { x1: snapToGrid(segment.x1, mapWidth, size) } : {}),
+        ...(typeof segment.y1 === "number" && Number.isFinite(segment.y1) ? { y1: snapToGrid(segment.y1, mapHeight, size) } : {}),
+        ...(typeof segment.x2 === "number" && Number.isFinite(segment.x2) ? { x2: snapToGrid(segment.x2, mapWidth, size) } : {}),
+        ...(typeof segment.y2 === "number" && Number.isFinite(segment.y2) ? { y2: snapToGrid(segment.y2, mapHeight, size) } : {}),
+      };
+    })
+    : input.segments;
+  return { ...input, grid: { enabled: true, size }, tokens: snapItems(input.tokens), objects: snapItems(input.objects), segments };
+}
+
+
+type VttSegment = { id?: string; type?: string; x1?: number; y1?: number; x2?: number; y2?: number; open?: boolean };
+
+function segmentsIntersect(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): boolean {
+  const cross = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const onSegment = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    rx >= Math.min(px, qx) - 0.001 && rx <= Math.max(px, qx) + 0.001 &&
+    ry >= Math.min(py, qy) - 0.001 && ry <= Math.max(py, qy) + 0.001;
+  const o1 = cross(ax, ay, bx, by, cx, cy);
+  const o2 = cross(ax, ay, bx, by, dx, dy);
+  const o3 = cross(cx, cy, dx, dy, ax, ay);
+  const o4 = cross(cx, cy, dx, dy, bx, by);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+  return (Math.abs(o1) <= 0.001 && onSegment(ax, ay, bx, by, cx, cy)) ||
+    (Math.abs(o2) <= 0.001 && onSegment(ax, ay, bx, by, dx, dy)) ||
+    (Math.abs(o3) <= 0.001 && onSegment(cx, cy, dx, dy, ax, ay)) ||
+    (Math.abs(o4) <= 0.001 && onSegment(cx, cy, dx, dy, bx, by));
 }
 
 function campaignAccess(database: DatabaseSync, campaignId: string, account: Account) {
@@ -304,6 +340,22 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       response.status(403).json({ error: "Você não administra esta campanha." });
       return;
     }
+    const oldX = Number(token.x);
+    const oldY = Number(token.y);
+    const segments = Array.isArray(state.segments) ? state.segments as VttSegment[] : [];
+    if (account.role !== "master") {
+      const blocked = segments.some((segment) => {
+        if (typeof segment.x1 !== "number" || typeof segment.y1 !== "number" ||
+            typeof segment.x2 !== "number" || typeof segment.y2 !== "number") return false;
+        return segment.type === "wall" || segment.type === "window" || (segment.type === "door" && segment.open !== true)
+          ? segmentsIntersect(oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2)
+          : false;
+      });
+      if (blocked) {
+        response.status(409).json({ error: "Há uma parede, janela ou porta fechada bloqueando esse caminho." });
+        return;
+      }
+    }
     const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
     if (grid.enabled === true) {
       const size = gridSizeOf(state);
@@ -336,7 +388,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       return;
     }
     const type = request.body?.type;
-    if (!["door", "chest", "mechanism"].includes(type)) {
+    if (!["chest", "mechanism"].includes(type)) {
       response.status(400).json({ error: "Tipo de objeto inválido." });
       return;
     }
@@ -351,7 +403,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       type,
       name: typeof request.body?.name === "string" && request.body.name.trim()
         ? request.body.name.trim().slice(0, 48)
-        : type === "door" ? "Porta" : type === "chest" ? "Baú" : "Mecanismo",
+        : type === "chest" ? "Baú" : "Mecanismo",
       x: Math.round(map.width / 2),
       y: Math.round(map.height / 2) + (objects.length % 7) * 56,
       active: false,
@@ -414,6 +466,57 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       .run(JSON.stringify(state), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
     response.json({ ok: true, object });
+  });
+
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/segments/:segmentId/interact", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const segmentId = String(request.params.segmentId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign) {
+      response.status(404).json({ error: "Porta não encontrada." });
+      return;
+    }
+    const map = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?")
+      .get(mapId, campaignId) as VttMapRow | undefined;
+    if (!map || (account.role !== "master" && !map.is_published)) {
+      response.status(404).json({ error: "Porta não encontrada." });
+      return;
+    }
+    if (account.role === "master" && campaign.owner_user_id !== account.id) {
+      response.status(403).json({ error: "Você não administra esta campanha." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const segments = Array.isArray(state.segments) ? state.segments as VttSegment[] : [];
+    const segment = segments.find((item) => item.id === segmentId);
+    if (!segment || segment.type !== "door") {
+      response.status(404).json({ error: "Porta não encontrada." });
+      return;
+    }
+    if (account.role !== "master") {
+      const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+      const playerToken = tokens.find((token) => token.playerId === account.id);
+      if (!playerToken) {
+        response.status(403).json({ error: "Seu personagem ainda não está neste mapa." });
+        return;
+      }
+      const middleX = (Number(segment.x1) + Number(segment.x2)) / 2;
+      const middleY = (Number(segment.y1) + Number(segment.y2)) / 2;
+      const reach = (state.grid && typeof state.grid === "object" && (state.grid as Record<string, unknown>).enabled === true)
+        ? gridSizeOf(state) * 1.5 : 100;
+      if (Math.hypot(Number(playerToken.x) - middleX, Number(playerToken.y) - middleY) > reach) {
+        response.status(409).json({ error: "Aproxime seu personagem para abrir ou fechar esta porta." });
+        return;
+      }
+    }
+    segment.open = segment.open !== true;
+    database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(state), new Date().toISOString(), mapId);
+    emitMapUpdate(campaignId, mapId);
+    response.json({ ok: true, segment });
   });
 
   app.delete("/api/campaigns/:campaignId/vtt/maps/:mapId", requireAuth, (request, response) => {
