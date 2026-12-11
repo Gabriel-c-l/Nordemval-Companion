@@ -80,6 +80,20 @@ function mapSegments(map: VttMap): VttSegment[] {
   return Array.isArray(segments) ? segments as VttSegment[] : [];
 }
 
+function categoryLabelsVtt(category: string): string {
+  const labels: Record<string, string> = {
+    equipment: "Equipamento",
+    weapon: "Arma",
+    armor: "Armadura",
+    consumable: "Consumível",
+    treasure: "Tesouro",
+    quest: "Item de missão",
+    thrown: "Arremessável",
+    other: "Outro",
+  };
+  return labels[category] ?? "Outro";
+}
+
 function snapMapCoordinate(value: number, limit: number, size: number): number {
   const half = size / 2;
   const snapped = Math.round((value - half) / size) * size + half;
