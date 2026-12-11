@@ -3,7 +3,13 @@ import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
 
-type VttToken = { id: string; name: string; x: number; y: number; color: string; size?: number; playerId?: string; portraitImageId?: string | null };
+type VttToken = {
+  id: string; name: string; x: number; y: number; color: string; size?: number; playerId?: string; portraitImageId?: string | null;
+  entityType?: "character" | "enemy";
+  hitPoints?: { current: number; maximum: number; temporary?: number };
+  resource?: { name: string; current: number; maximum: number };
+  inventoryText?: string;
+};
 type VttCatalogItem = {
   id: string; name: string; description: string; category: string;
   inventoryImageAssetId: string | null; inventoryImageUrl: string | null;
@@ -340,7 +346,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [fogBrushSize, setFogBrushSize] = useState(150);
   const [gridSizeDraft, setGridSizeDraft] = useState(50);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
+  const [selectedCombatTokenId, setSelectedCombatTokenId] = useState<string | null>(null);
   const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
+  const [enemyNameDraft, setEnemyNameDraft] = useState("");
+  const [enemyHpDraft, setEnemyHpDraft] = useState("20");
+  const [enemyResourceNameDraft, setEnemyResourceNameDraft] = useState("Mana");
+  const [enemyResourceDraft, setEnemyResourceDraft] = useState("0");
+  const [enemyInventoryDraft, setEnemyInventoryDraft] = useState("");
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
   const [objectNameDraft, setObjectNameDraft] = useState("");
@@ -527,6 +539,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     ? Number(gridConfig?.tokenSize)
     : 42;
   const selectedToken = tokens.find((token) => token.id === selectedTokenId) ?? null;
+  const selectedCombatToken = tokens.find((token) => token.id === selectedCombatTokenId) ?? null;
+  const selectedCombatCharacter = selectedCombatToken?.playerId
+    ? characters.find((item) => item.playerId === selectedCombatToken.playerId) ?? null
+    : null;
   const selectedTokenSize = selectedToken?.size ?? defaultTokenSize;
   const selectedLever = objects.find((object) => object.id === selectedObjectId && object.type === "lever") ?? null;
   const selectedGroundItem = groundItems.find((item) => item.id === selectedGroundItemId) ?? null;
