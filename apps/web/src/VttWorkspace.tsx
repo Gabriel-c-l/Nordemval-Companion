@@ -1365,6 +1365,64 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
+  async function addEnemyToken() {
+    if (!selectedMap || !isBuilding || enemyNameDraft.trim().length < 2) return;
+    const maximumHp = Math.max(1, Math.min(99999, Math.trunc(Number(enemyHpDraft) || 1)));
+    const maximumResource = Math.max(0, Math.min(99999, Math.trunc(Number(enemyResourceDraft) || 0)));
+    const enemy: VttToken = {
+      id: crypto.randomUUID(),
+      entityType: "enemy",
+      name: enemyNameDraft.trim().slice(0, 60),
+      x: selectedMap.width / 2,
+      y: selectedMap.height / 2,
+      color: "#8f625b",
+      size: defaultTokenSize,
+      hitPoints: { current: maximumHp, maximum: maximumHp, temporary: 0 },
+      resource: { name: enemyResourceNameDraft.trim().slice(0, 40) || "Mana", current: maximumResource, maximum: maximumResource },
+      inventoryText: enemyInventoryDraft.trim().slice(0, 1500),
+    };
+    setBusy(true);
+    setError("");
+    try {
+      const currentTokens = Array.isArray(latestMapState.current.tokens) ? latestMapState.current.tokens as VttToken[] : tokens;
+      const nextState = { ...latestMapState.current, tokens: [...currentTokens, enemy] };
+      latestMapState.current = nextState;
+      await persistMap(selectedMap, { state: nextState });
+      setSelectedCombatTokenId(enemy.id);
+      setEnemyHpDraft(String(maximumHp));
+      setEnemyResourceDraft(String(maximumResource));
+      setBuildFolder(null);
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível criar o inimigo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEnemyTokenStatus() {
+    if (!selectedMap || !isMaster || !selectedCombatToken || selectedCombatToken.entityType !== "enemy") return;
+    const maximumHp = Math.max(1, Math.min(99999, Math.trunc(Number(enemyHpDraft) || 1)));
+    const maximumResource = Math.max(0, Math.min(99999, Math.trunc(Number(enemyResourceDraft) || 0)));
+    const nextTokens = tokens.map((token) => token.id === selectedCombatToken.id ? {
+      ...token,
+      hitPoints: { current: Math.min(selectedCombatToken.hitPoints?.current ?? maximumHp, maximumHp), maximum: maximumHp, temporary: selectedCombatToken.hitPoints?.temporary ?? 0 },
+      resource: { name: selectedCombatToken.resource?.name || enemyResourceNameDraft, current: Math.min(selectedCombatToken.resource?.current ?? maximumResource, maximumResource), maximum: maximumResource },
+      inventoryText: enemyInventoryDraft.trim().slice(0, 1500),
+    } : token);
+    const nextState = { ...latestMapState.current, tokens: nextTokens };
+    latestMapState.current = nextState;
+    setBusy(true);
+    try {
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar o inimigo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function addCharacterToken() {
     if (!selectedMap || !isMaster || !selectedCharacterId) return;
     setBusy(true);
@@ -1725,6 +1783,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                             </select></label>
                             <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || !selectedCatalogItemId} onClick={() => void placeCatalogItemOnMap()}>+ Colocar no mapa</button>
                             {catalogItems.length === 0 && <span className="vtt-folder-empty-hint">Cadastre itens em Inventário & Economia para colocá-los aqui.</span>}
+                            <div className="vtt-enemy-create">
+                              <strong>Adicionar inimigo</strong>
+                              <input value={enemyNameDraft} maxLength={60} onChange={(event) => setEnemyNameDraft(event.target.value)} placeholder="Nome do inimigo" />
+                              <label>Vida<input type="number" min="1" max="99999" value={enemyHpDraft} onChange={(event) => setEnemyHpDraft(event.target.value)} /></label>
+                              <label>{enemyResourceNameDraft || "Recurso"}<input type="number" min="0" max="99999" value={enemyResourceDraft} onChange={(event) => setEnemyResourceDraft(event.target.value)} /></label>
+                              <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || enemyNameDraft.trim().length < 2} onClick={() => void addEnemyToken()}>+ Criar inimigo</button>
+                            </div>
                           </div>
                         </>
                       )}
@@ -2175,7 +2240,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         type="button"
                         key={token.id}
                         data-vtt-token
-                        className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
+                        className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (isMaster && selectedCombatTokenId === token.id ? " combat-selected" : "") + (token.entityType === "enemy" ? " enemy-token" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
                         style={{ left: token.x, top: token.y, background: token.color, width: visualSize, height: visualSize, borderWidth: Math.max(1, visualSize / 21) }}
                         title={token.name}
                         onPointerDown={(event) => startTokenDrag(event, token)}
@@ -2189,6 +2254,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                             setSelectedObjectId(null);
                             setSelectedSegmentId(null);
                             setSelectedSecretDoorId(null);
+                            setSelectedCombatTokenId(null);
+                          } else if (isMaster && workspaceMode === "play") {
+                            setSelectedCombatTokenId(token.id);
+                            setEnemyHpDraft(String(token.hitPoints?.maximum ?? token.hitPoints?.current ?? 20));
+                            setEnemyResourceDraft(String(token.resource?.maximum ?? token.resource?.current ?? 0));
+                            setEnemyResourceNameDraft(token.resource?.name ?? "Mana");
+                            setEnemyInventoryDraft(token.inventoryText ?? "");
                           }
                         }}
                       >{token.portraitImageId ? <img src={"/api/campaigns/" + campaignId + "/images/" + token.portraitImageId} alt="" /> : <span>{token.name.slice(0, 1).toUpperCase()}</span>}<small>{token.name}</small></button>
