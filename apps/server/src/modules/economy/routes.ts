@@ -38,6 +38,141 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     campaignImageExists,
   } = dependencies;
 
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS campaign_item_catalog (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'other',
+      inventory_image_asset_id TEXT,
+      map_image_asset_id TEXT,
+      created_by_user_id TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS campaign_item_catalog_campaign_idx
+      ON campaign_item_catalog(campaign_id, name COLLATE NOCASE);
+  `);
+
+  const itemCategories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "thrown", "other"];
+
+  function getCatalogItems(campaignId: string): Array<Record<string, unknown>> {
+    const rows = database.prepare(
+      "SELECT id, name, description, category, inventory_image_asset_id, map_image_asset_id, created_at, updated_at " +
+      "FROM campaign_item_catalog WHERE campaign_id = ? ORDER BY name COLLATE NOCASE",
+    ).all(campaignId) as Array<{
+      id: string; name: string; description: string; category: string;
+      inventory_image_asset_id: string | null; map_image_asset_id: string | null;
+      created_at: string; updated_at: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id, name: row.name, description: row.description, category: row.category,
+      inventoryImageAssetId: row.inventory_image_asset_id,
+      inventoryImageUrl: campaignImageUrl(campaignId, row.inventory_image_asset_id),
+      mapImageAssetId: row.map_image_asset_id,
+      mapImageUrl: campaignImageUrl(campaignId, row.map_image_asset_id),
+      createdAt: row.created_at, updatedAt: row.updated_at,
+    }));
+  }
+
+  function parseCatalogInput(body: Record<string, unknown>, campaignId: string) {
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
+    const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
+    const category = typeof body.category === "string" && itemCategories.includes(body.category) ? body.category : "other";
+    const inventoryImageAssetId = typeof body.inventoryImageAssetId === "string" && body.inventoryImageAssetId ? body.inventoryImageAssetId : null;
+    const mapImageAssetId = typeof body.mapImageAssetId === "string" && body.mapImageAssetId ? body.mapImageAssetId : null;
+    const invalidImages =
+      (body.inventoryImageAssetId != null && typeof body.inventoryImageAssetId !== "string") ||
+      (body.mapImageAssetId != null && typeof body.mapImageAssetId !== "string") ||
+      (inventoryImageAssetId && !campaignImageExists(campaignId, inventoryImageAssetId)) ||
+      (mapImageAssetId && !campaignImageExists(campaignId, mapImageAssetId));
+    return { name, description, category, inventoryImageAssetId, mapImageAssetId, invalidImages };
+  }
+
+  app.get("/api/campaigns/:campaignId/economy/items", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Catálogo não encontrado." });
+      return;
+    }
+    response.json({ items: getCatalogItems(campaign.id) });
+  });
+
+  app.post("/api/campaigns/:campaignId/economy/items", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+    const item = parseCatalogInput(body, campaign.id);
+    if (item.name.length < 2 || item.invalidImages) {
+      response.status(400).json({ error: "Informe um nome válido e escolha imagens pertencentes a esta campanha." });
+      return;
+    }
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    database.prepare(
+      "INSERT INTO campaign_item_catalog (id, campaign_id, name, description, category, inventory_image_asset_id, map_image_asset_id, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, campaign.id, item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, account.id, now, now);
+    response.status(201).json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === id) });
+  });
+
+  app.patch("/api/campaigns/:campaignId/economy/items/:itemId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const itemId = String(request.params.itemId);
+    if (!database.prepare("SELECT 1 FROM campaign_item_catalog WHERE id = ? AND campaign_id = ?").get(itemId, campaign.id)) {
+      response.status(404).json({ error: "Item não encontrado no catálogo." });
+      return;
+    }
+    const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
+    const item = parseCatalogInput(body, campaign.id);
+    if (item.name.length < 2 || item.invalidImages) {
+      response.status(400).json({ error: "Informe um nome válido e escolha imagens pertencentes a esta campanha." });
+      return;
+    }
+    const now = new Date().toISOString();
+    database.prepare(
+      "UPDATE campaign_item_catalog SET name = ?, description = ?, category = ?, inventory_image_asset_id = ?, map_image_asset_id = ?, updated_at = ? " +
+      "WHERE id = ? AND campaign_id = ?",
+    ).run(item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, now, itemId, campaign.id);
+    response.json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === itemId) });
+  });
+
+  app.delete("/api/campaigns/:campaignId/economy/items/:itemId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(String(request.params.campaignId)) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+    const itemId = String(request.params.itemId);
+    if (database.prepare("SELECT 1 FROM campaign_vtt_ground_items WHERE campaign_id = ? AND catalog_item_id = ? LIMIT 1")
+      .get(campaign.id, itemId)) {
+      response.status(409).json({ error: "Este item está colocado em um mapa. Remova as cópias do mapa antes de excluir o cadastro." });
+      return;
+    }
+    const result = database.prepare("DELETE FROM campaign_item_catalog WHERE id = ? AND campaign_id = ?").run(itemId, campaign.id);
+    if (!result.changes) {
+      response.status(404).json({ error: "Item não encontrado no catálogo." });
+      return;
+    }
+    response.json({ ok: true });
+  });
+
   function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
     const rows = database.prepare(
       "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, created_at FROM campaign_inventory_items " +
@@ -274,7 +409,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
     const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
-    const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
+    const categories = itemCategories;
     const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
     const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
     const quantity = body.quantity;
@@ -366,7 +501,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
     const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
-    const categories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "other"];
+    const categories = itemCategories;
     const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
     const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
     const storeId = typeof body.storeId === "string" && body.storeId ? body.storeId : null;
