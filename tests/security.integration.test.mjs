@@ -684,6 +684,143 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal("revealed" in playerDoor, false);
   });
 
+  await t.test("manages reusable item catalog, ground visibility and player pickup", async () => {
+    const mapId = "vtt-collision-map";
+    const mapPath = "/api/campaigns/" + campaignA + "/vtt/maps/" + mapId;
+    const catalogPath = "/api/campaigns/" + campaignA + "/economy/items";
+    const groundPath = mapPath + "/ground-items";
+
+    const playerCatalogDenied = await api.request(catalogPath, { cookie: playerOne.cookie });
+    assert.equal(playerCatalogDenied.response.status, 404, "players must not read the master's private item catalog");
+
+    const createdCatalogItem = await api.request(catalogPath, {
+      method: "POST",
+      cookie: master.cookie,
+      body: {
+        name: "Bomba de fumaça",
+        description: "Uma pequena esfera que libera uma nuvem espessa.",
+        category: "thrown",
+        inventoryImageAssetId: draftQuestAssetId,
+        mapImageAssetId: playerOrphanAssetId,
+      },
+    });
+    assert.equal(createdCatalogItem.response.status, 201, createdCatalogItem.text);
+    const catalogItemId = createdCatalogItem.data.item.id;
+    assert.equal(createdCatalogItem.data.item.category, "thrown");
+    assert.ok(createdCatalogItem.data.item.inventoryImageUrl);
+    assert.ok(createdCatalogItem.data.item.mapImageUrl);
+
+    const catalogList = await api.request(catalogPath, { cookie: master.cookie });
+    assert.equal(catalogList.response.status, 200);
+    assert.ok(catalogList.data.items.some((item) => item.id === catalogItemId));
+
+    const playerCannotPlaceItems = await api.request(groundPath, {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: { catalogItemId, x: 250, y: 250, size: 60, visibleToPlayers: true },
+    });
+    assert.equal(playerCannotPlaceItems.response.status, 404);
+
+    const placed = await api.request(groundPath, {
+      method: "POST",
+      cookie: master.cookie,
+      body: { catalogItemId, x: 250, y: 250, size: 60, quantity: 2, visibleToPlayers: false },
+    });
+    assert.equal(placed.response.status, 201, placed.text);
+    const groundItemId = placed.data.item.id;
+    assert.equal(placed.data.item.visibleToPlayers, false);
+    assert.equal(placed.data.item.quantity, 2);
+
+    const hiddenPlayerItems = await api.request(groundPath, { cookie: playerOne.cookie });
+    assert.equal(hiddenPlayerItems.response.status, 200);
+    assert.equal(hiddenPlayerItems.data.items.some((item) => item.id === groundItemId), false);
+    const hiddenArtDenied = await api.request(
+      "/api/campaigns/" + campaignA + "/images/" + playerOrphanAssetId,
+      { cookie: playerTwo.cookie },
+    );
+    assert.equal(hiddenArtDenied.response.status, 404, "art belonging only to a hidden ground item must stay private");
+
+    const publishGroundItem = await api.request(groundPath + "/" + groundItemId, {
+      method: "PATCH",
+      cookie: master.cookie,
+      body: { visibleToPlayers: true, size: 72 },
+    });
+    assert.equal(publishGroundItem.response.status, 200, publishGroundItem.text);
+    assert.equal(publishGroundItem.data.item.visibleToPlayers, true);
+    assert.equal(publishGroundItem.data.item.size, 72);
+
+    const playerItems = await api.request(groundPath, { cookie: playerOne.cookie });
+    assert.equal(playerItems.response.status, 200);
+    const visibleItem = playerItems.data.items.find((item) => item.id === groundItemId);
+    assert.ok(visibleItem, "published ground items should be visible to players");
+    assert.equal(visibleItem.name, "Bomba de fumaça");
+    assert.ok(visibleItem.mapImageUrl);
+    assert.ok(visibleItem.imageUrl);
+
+    const mapArtAllowed = await api.request(
+      "/api/campaigns/" + campaignA + "/images/" + playerOrphanAssetId,
+      { cookie: playerTwo.cookie },
+    );
+    assert.equal(mapArtAllowed.response.status, 200, "visible ground item artwork should be accessible to players");
+
+    const cannotCollectFromFarAway = await api.request(groundPath + "/" + groundItemId + "/collect", {
+      method: "POST",
+      cookie: playerOne.cookie,
+    });
+    assert.equal(cannotCollectFromFarAway.response.status, 409, "players must be close to the ground item before collecting it");
+
+    const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    try {
+      const row = database.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+      const state = JSON.parse(row.state_json);
+      const token = state.tokens.find((item) => item.id === "vtt-player-one-token");
+      token.x = 240;
+      token.y = 250;
+      database.prepare("UPDATE campaign_vtt_maps SET state_json = ? WHERE id = ?").run(JSON.stringify(state), mapId);
+    } finally {
+      database.close();
+    }
+
+    const collected = await api.request(groundPath + "/" + groundItemId + "/collect", {
+      method: "POST",
+      cookie: playerOne.cookie,
+    });
+    assert.equal(collected.response.status, 200, collected.text);
+    assert.equal(collected.data.name, "Bomba de fumaça");
+    assert.equal(collected.data.quantity, 2);
+
+    const economy = await api.request("/api/campaigns/" + campaignA + "/economy", { cookie: playerOne.cookie });
+    assert.equal(economy.response.status, 200);
+    const inventoryCopy = economy.data.inventory.find((item) => item.id === collected.data.inventoryItemId);
+    assert.ok(inventoryCopy, "collected items must be added to the player's existing inventory");
+    assert.equal(inventoryCopy.category, "thrown");
+    assert.equal(inventoryCopy.quantity, 2);
+    assert.equal(inventoryCopy.imageAssetId, draftQuestAssetId);
+
+    const afterPickup = await api.request(groundPath, { cookie: playerOne.cookie });
+    assert.equal(afterPickup.response.status, 200);
+    assert.equal(afterPickup.data.items.some((item) => item.id === groundItemId), false,
+      "a collected item should disappear from the shared map");
+
+    const collectedArtAllowed = await api.request(
+      "/api/campaigns/" + campaignA + "/images/" + draftQuestAssetId,
+      { cookie: playerOne.cookie },
+    );
+    assert.equal(collectedArtAllowed.response.status, 200, "the collected item's inventory art should follow the player's inventory permissions");
+    const collectedArtDeniedToOtherPlayer = await api.request(
+      "/api/campaigns/" + campaignA + "/images/" + draftQuestAssetId,
+      { cookie: playerTwo.cookie },
+    );
+    assert.equal(collectedArtDeniedToOtherPlayer.response.status, 404);
+
+    const catalogDeleteWhilePlaced = await api.request(catalogPath + "/" + catalogItemId, {
+      method: "DELETE",
+      cookie: master.cookie,
+    });
+    assert.equal(catalogDeleteWhilePlaced.response.status, 409,
+      "a catalog definition cannot be deleted while a ground copy still references it");
+  });
+
   await t.test("enforces quest visibility and objective assignment", async () => {
     const masterQuests = await api.request("/api/campaigns/" + campaignA + "/quests", {
       cookie: master.cookie,
