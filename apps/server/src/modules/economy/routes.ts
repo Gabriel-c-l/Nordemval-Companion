@@ -39,6 +39,19 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
   } = dependencies;
 
   database.exec(`
+    CREATE TABLE IF NOT EXISTS campaign_character_effects (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      effect_type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      effect_value REAL NOT NULL DEFAULT 0,
+      expires_at TEXT NOT NULL,
+      source_item_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS campaign_character_effects_player_idx
+      ON campaign_character_effects(campaign_id, player_user_id, expires_at);
     CREATE TABLE IF NOT EXISTS campaign_item_catalog (
       id TEXT PRIMARY KEY,
       campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
@@ -55,15 +68,30 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       ON campaign_item_catalog(campaign_id, name COLLATE NOCASE);
   `);
 
+  function ensureColumn(table: string, column: string, definition: string) {
+    const columns = database.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>;
+    if (!columns.some((item) => item.name === column)) database.exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+  }
+  ensureColumn("campaign_item_catalog", "weight_kg", "REAL NOT NULL DEFAULT 0");
+  ensureColumn("campaign_item_catalog", "effect_type", "TEXT NOT NULL DEFAULT 'none'");
+  ensureColumn("campaign_item_catalog", "effect_value", "REAL NOT NULL DEFAULT 0");
+  ensureColumn("campaign_item_catalog", "effect_duration_seconds", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("campaign_inventory_items", "weight_kg", "REAL NOT NULL DEFAULT 0");
+  ensureColumn("campaign_inventory_items", "effect_type", "TEXT NOT NULL DEFAULT 'none'");
+  ensureColumn("campaign_inventory_items", "effect_value", "REAL NOT NULL DEFAULT 0");
+  ensureColumn("campaign_inventory_items", "effect_duration_seconds", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("campaign_shop_items", "weight_kg", "REAL NOT NULL DEFAULT 0");
+
   const itemCategories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "thrown", "other"];
 
   function getCatalogItems(campaignId: string): Array<Record<string, unknown>> {
     const rows = database.prepare(
-      "SELECT id, name, description, category, inventory_image_asset_id, map_image_asset_id, created_at, updated_at " +
+      "SELECT id, name, description, category, inventory_image_asset_id, map_image_asset_id, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at " +
       "FROM campaign_item_catalog WHERE campaign_id = ? ORDER BY name COLLATE NOCASE",
     ).all(campaignId) as Array<{
       id: string; name: string; description: string; category: string;
       inventory_image_asset_id: string | null; map_image_asset_id: string | null;
+      weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number;
       created_at: string; updated_at: string;
     }>;
     return rows.map((row) => ({
@@ -72,6 +100,10 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       inventoryImageUrl: campaignImageUrl(campaignId, row.inventory_image_asset_id),
       mapImageAssetId: row.map_image_asset_id,
       mapImageUrl: campaignImageUrl(campaignId, row.map_image_asset_id),
+      weightKg: row.weight_kg,
+      effectType: row.effect_type,
+      effectValue: row.effect_value,
+      effectDurationSeconds: row.effect_duration_seconds,
       createdAt: row.created_at, updatedAt: row.updated_at,
     }));
   }
@@ -82,12 +114,22 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const category = typeof body.category === "string" && itemCategories.includes(body.category) ? body.category : "other";
     const inventoryImageAssetId = typeof body.inventoryImageAssetId === "string" && body.inventoryImageAssetId ? body.inventoryImageAssetId : null;
     const mapImageAssetId = typeof body.mapImageAssetId === "string" && body.mapImageAssetId ? body.mapImageAssetId : null;
+    const weightKg = body.weightKg === undefined ? 0 : Number(body.weightKg);
+    const effectTypes = ["none", "heal", "strength", "speed", "celerity"];
+    const effectType = typeof body.effectType === "string" && effectTypes.includes(body.effectType) ? body.effectType : "none";
+    const effectValue = body.effectValue === undefined ? 0 : Number(body.effectValue);
+    const effectDurationSeconds = body.effectDurationSeconds === undefined ? 0 : Number(body.effectDurationSeconds);
+    const invalidEffect = !Number.isFinite(weightKg) || weightKg < 0 || weightKg > 10000 ||
+      !Number.isFinite(effectValue) || effectValue < 0 || effectValue > 9999 ||
+      !Number.isInteger(effectDurationSeconds) || effectDurationSeconds < 0 || effectDurationSeconds > 604800 ||
+      (category !== "consumable" && effectType !== "none") ||
+      (effectType !== "none" && (effectValue <= 0 || effectDurationSeconds < 1));
     const invalidImages =
       (body.inventoryImageAssetId != null && typeof body.inventoryImageAssetId !== "string") ||
       (body.mapImageAssetId != null && typeof body.mapImageAssetId !== "string") ||
       (inventoryImageAssetId && !campaignImageExists(campaignId, inventoryImageAssetId)) ||
       (mapImageAssetId && !campaignImageExists(campaignId, mapImageAssetId));
-    return { name, description, category, inventoryImageAssetId, mapImageAssetId, invalidImages };
+    return { name, description, category, inventoryImageAssetId, mapImageAssetId, weightKg, effectType, effectValue, effectDurationSeconds, invalidImages, invalidEffect };
   }
 
   app.get("/api/campaigns/:campaignId/economy/items", requireAuth, (request, response) => {
@@ -111,16 +153,16 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     }
     const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
     const item = parseCatalogInput(body, campaign.id);
-    if (item.name.length < 2 || item.invalidImages) {
-      response.status(400).json({ error: "Informe um nome válido e escolha imagens pertencentes a esta campanha." });
+    if (item.name.length < 2 || item.invalidImages || item.invalidEffect) {
+      response.status(400).json({ error: "Informe um nome válido, peso e configuração de efeito permitidos." });
       return;
     }
     const id = randomUUID();
     const now = new Date().toISOString();
     database.prepare(
-      "INSERT INTO campaign_item_catalog (id, campaign_id, name, description, category, inventory_image_asset_id, map_image_asset_id, created_by_user_id, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, campaign.id, item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, account.id, now, now);
+      "INSERT INTO campaign_item_catalog (id, campaign_id, name, description, category, inventory_image_asset_id, map_image_asset_id, weight_kg, effect_type, effect_value, effect_duration_seconds, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, campaign.id, item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, item.weightKg, item.effectType, item.effectValue, item.effectDurationSeconds, account.id, now, now);
     emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.status(201).json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === id) });
   });
@@ -140,15 +182,15 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     }
     const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
     const item = parseCatalogInput(body, campaign.id);
-    if (item.name.length < 2 || item.invalidImages) {
-      response.status(400).json({ error: "Informe um nome válido e escolha imagens pertencentes a esta campanha." });
+    if (item.name.length < 2 || item.invalidImages || item.invalidEffect) {
+      response.status(400).json({ error: "Informe um nome válido, peso e configuração de efeito permitidos." });
       return;
     }
     const now = new Date().toISOString();
     database.prepare(
-      "UPDATE campaign_item_catalog SET name = ?, description = ?, category = ?, inventory_image_asset_id = ?, map_image_asset_id = ?, updated_at = ? " +
+      "UPDATE campaign_item_catalog SET name = ?, description = ?, category = ?, inventory_image_asset_id = ?, map_image_asset_id = ?, weight_kg = ?, effect_type = ?, effect_value = ?, effect_duration_seconds = ?, updated_at = ? " +
       "WHERE id = ? AND campaign_id = ?",
-    ).run(item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, now, itemId, campaign.id);
+    ).run(item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, item.weightKg, item.effectType, item.effectValue, item.effectDurationSeconds, now, itemId, campaign.id);
     emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === itemId) });
   });
