@@ -287,14 +287,14 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
 
   function getShopItems(campaignId: string, includeDisabled: boolean): Array<Record<string, unknown>> {
     const rows = database.prepare(
-      "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
+      "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.weight_kg, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
       "WHERE i.campaign_id = ? " + (includeDisabled ? "" : "AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1) ") + "ORDER BY s.name COLLATE NOCASE, i.name COLLATE NOCASE",
     ).all(campaignId) as Array<{
-      id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; enabled: number; store_id: string | null; store_name: string | null; store_region: string | null; store_enabled: number | null; created_at: string;
+      id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; weight_kg: number; enabled: number; store_id: string | null; store_name: string | null; store_region: string | null; store_enabled: number | null; created_at: string;
     }>;
     return rows.map((row) => ({
       id: row.id, name: row.name, description: row.description, category: row.category,
-      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, enabled: row.enabled === 1, storeId: row.store_id, storeName: row.store_name, storeRegion: row.store_region, storeEnabled: row.store_enabled == null || row.store_enabled === 1, createdAt: row.created_at,
+      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, weightKg: row.weight_kg, enabled: row.enabled === 1, storeId: row.store_id, storeName: row.store_name, storeRegion: row.store_region, storeEnabled: row.store_enabled == null || row.store_enabled === 1, createdAt: row.created_at,
     }));
   }
   
@@ -368,6 +368,8 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
             playerName: player.player_name,
             balanceCp: wallet.balance_cp,
             inventory: getInventoryForPlayer(campaign.id, player.player_id),
+            carrying: getCarryingSummary(campaign.id, player.player_id),
+            activeEffects: getActiveCharacterEffects(campaign.id, player.player_id),
           };
         }),
         shopItems: getShopItems(campaign.id, true),
@@ -389,6 +391,8 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       currentPlayerId: account.id,
       wallet: { balanceCp: wallet.balance_cp },
       inventory: getInventoryForPlayer(campaign.id, account.id),
+      carrying: getCarryingSummary(campaign.id, account.id),
+      activeEffects: getActiveCharacterEffects(campaign.id, account.id),
       shopItems: getShopItems(campaign.id, false),
       stores: getCampaignStores(campaign.id).filter((store) => store.enabled === true),
       transactions: getEconomyTransactions(campaign.id, account.id),
