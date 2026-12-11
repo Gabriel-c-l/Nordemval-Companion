@@ -29,6 +29,18 @@ type ShopItem = {
   storeEnabled: boolean;
   createdAt: string;
 };
+type CatalogItem = {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  inventoryImageAssetId: string | null;
+  inventoryImageUrl: string | null;
+  mapImageAssetId: string | null;
+  mapImageUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
 type Transaction = {
   id: string;
   playerId: string;
@@ -51,6 +63,7 @@ type EconomyState = {
   inventory: InventoryItem[];
   players: PlayerEconomy[];
   shopItems: ShopItem[];
+  catalogItems: CatalogItem[];
   transactions: Transaction[];
   stores: Store[];
 };
@@ -73,6 +86,7 @@ const categoryOptions = [
   ["consumable", "Consumível"],
   ["treasure", "Tesouro"],
   ["quest", "Item de missão"],
+  ["thrown", "Arremessável"],
   ["other", "Outro"],
 ] as const;
 const categoryLabels = Object.fromEntries(categoryOptions) as Record<string, string>;
@@ -107,7 +121,7 @@ function formatDate(value: string): string {
 }
 
 function emptyState(): EconomyState {
-  return { currentPlayerId: "", wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], transactions: [], stores: [] };
+  return { currentPlayerId: "", wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], catalogItems: [], transactions: [], stores: [] };
 }
 
 export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
@@ -134,6 +148,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   const [storeRegion, setStoreRegion] = useState("");
   const [selectedStoreId, setSelectedStoreId] = useState("");
   const [selectedInventoryItemId, setSelectedInventoryItemId] = useState("");
+  const [catalogName, setCatalogName] = useState("");
+  const [catalogDescription, setCatalogDescription] = useState("");
+  const [catalogCategory, setCatalogCategory] = useState("other");
+  const [catalogInventoryImageId, setCatalogInventoryImageId] = useState<string | null>(null);
+  const [catalogMapImageId, setCatalogMapImageId] = useState<string | null>(null);
+  const [catalogEditingId, setCatalogEditingId] = useState<string | null>(null);
+  const [catalogSendQuantity, setCatalogSendQuantity] = useState("1");
 
   async function refresh() {
     const response = await request<Record<string, unknown>>("/api/campaigns/" + campaignId + "/economy");
@@ -144,6 +165,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         inventory: [],
         players: Array.isArray(response.players) ? response.players as PlayerEconomy[] : [],
         shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
+        catalogItems: Array.isArray(response.catalogItems) ? response.catalogItems as CatalogItem[] : [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
         stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
       });
@@ -154,6 +176,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         inventory: Array.isArray(response.inventory) ? response.inventory as InventoryItem[] : [],
         players: [],
         shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
+        catalogItems: [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
         stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
       });
@@ -173,6 +196,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             inventory: [],
             players: Array.isArray(response.players) ? response.players as PlayerEconomy[] : [],
             shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
+            catalogItems: Array.isArray(response.catalogItems) ? response.catalogItems as CatalogItem[] : [],
             transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
             stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
           });
@@ -183,6 +207,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
             inventory: Array.isArray(response.inventory) ? response.inventory as InventoryItem[] : [],
             players: [],
             shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
+            catalogItems: [],
             transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
             stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
           });
@@ -202,6 +227,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 wallet: { balanceCp: 0 }, inventory: [],
                 players: Array.isArray(response.players) ? response.players as PlayerEconomy[] : [],
                 shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
+                catalogItems: Array.isArray(response.catalogItems) ? response.catalogItems as CatalogItem[] : [],
                 transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
                 stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
               });
@@ -212,6 +238,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 inventory: Array.isArray(response.inventory) ? response.inventory as InventoryItem[] : [],
                 players: [],
                 shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
+                catalogItems: [],
                 transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
                 stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
               });
