@@ -138,7 +138,7 @@ function polygonPath(points: MapPoint[]): string {
   ).join(" ") + " Z";
 }
 
-function boundedPolygon(points: MapPoint[], maximumPoints = 400): MapPoint[] {
+function boundedPolygon(points: MapPoint[], maximumPoints = 200): MapPoint[] {
   if (points.length <= maximumPoints) return points;
   const sampled: MapPoint[] = [];
   for (let index = 0; index < maximumPoints; index++) {
@@ -279,6 +279,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [exploredPolygons, setExploredPolygons] = useState<ExplorationPolygon[]>([]);
   const [explorationReady, setExplorationReady] = useState(false);
   const [error, setError] = useState("");
+  const selectedMapIdRef = useRef<string | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
   const [dragging, setDragging] = useState<DragState>(null);
   const [pan, setPan] = useState<DragState>(null);
@@ -345,6 +346,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }, [campaignId, loadMaps, loadCharacters]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
+  selectedMapIdRef.current = selectedMapId;
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
   const objects = useMemo(() => selectedMap ? mapObjects(selectedMap) : [], [selectedMap]);
   const segments = useMemo(() => selectedMap ? mapSegments(selectedMap) : [], [selectedMap]);
@@ -403,7 +405,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         playerVisionPolygon.length < 3 || explorationSaving.current) return;
     const center = { x: playerToken.x, y: playerToken.y };
     const last = lastExplorationCenter.current;
-    const threshold = Math.max(20, (gridEnabled ? gridSize : 50) * 0.5);
+    const threshold = Math.max(30, (gridEnabled ? gridSize : 50) * visionRange * 0.5);
     if (last && Math.hypot(center.x - last.x, center.y - last.y) < threshold) return;
 
     lastExplorationCenter.current = center;
@@ -413,14 +415,18 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       "/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/exploration",
       { method: "POST", body: JSON.stringify({ polygons: [polygon] }) },
     ).then(() => {
-      setExploredPolygons((current) => [...current, polygon].slice(-1200));
+      if (selectedMapIdRef.current === selectedMap.id) {
+        setExploredPolygons((current) => [...current, polygon].slice(-320));
+      }
     }).catch((cause) => {
       lastExplorationCenter.current = null;
-      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a exploração do mapa.");
+      if (selectedMapIdRef.current === selectedMap.id) {
+        setError(cause instanceof Error ? cause.message : "Não foi possível salvar a exploração do mapa.");
+      }
     }).finally(() => {
       explorationSaving.current = false;
     });
-  }, [campaignId, isMaster, fogEnabled, selectedMap, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize]);
+  }, [campaignId, isMaster, fogEnabled, selectedMap, selectedMapId, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize, visionRange]);
 
   useEffect(() => {
     setViewport({ x: 28, y: 28, zoom: 0.45 });
@@ -1318,7 +1324,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster && drawMode === "fog-reveal" ? "Arraste para revelar a área aos jogadores" : isMaster && drawMode === "fog-hide" ? "Arraste para cobrir a área novamente" : isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : fogEnabled ? "Visão dinâmica ao redor do seu personagem" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
+                <span className="vtt-canvas-hint">{isMaster && drawMode === "fog-reveal" ? "Arraste para revelar a área aos jogadores" : isMaster && drawMode === "fog-hide" ? "Arraste para cobrir a área novamente" : isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : fogEnabled ? "Visão atual iluminada; áreas visitadas permanecem na memória" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {!isMaster ? "Deslocamento: " + movementRange + " casas · Visão: " + visionRange + " casas" : ""} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
               </div>
             </>
           ) : (
