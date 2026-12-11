@@ -5,7 +5,10 @@ import "./VttWorkspace.css";
 
 type VttToken = { id: string; name: string; x: number; y: number; color: string; playerId?: string; portraitImageId?: string | null };
 type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null } | null };
-type VttObject = { id: string; type: "door" | "chest" | "mechanism"; name: string; x: number; y: number; active: boolean };
+type VttObject = { id: string; type: "chest" | "mechanism"; name: string; x: number; y: number; active: boolean };
+type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean };
+type DrawMode = "select" | "wall" | "door" | "window" | "erase";
+type DraftSegment = { type: VttSegment["type"]; x1: number; y1: number; x2: number; y2: number };
 type VttMap = {
   id: string;
   campaignId: string;
@@ -47,7 +50,15 @@ function mapTokens(map: VttMap): VttToken[] {
 
 function mapObjects(map: VttMap): VttObject[] {
   const objects = map.state.objects;
-  return Array.isArray(objects) ? objects as VttObject[] : [];
+  return Array.isArray(objects) ? objects.filter((item) => {
+    const object = item as VttObject;
+    return object.type === "chest" || object.type === "mechanism";
+  }) as VttObject[] : [];
+}
+
+function mapSegments(map: VttMap): VttSegment[] {
+  const segments = map.state.segments;
+  return Array.isArray(segments) ? segments as VttSegment[] : [];
 }
 
 function snapMapCoordinate(value: number, limit: number, size: number): number {
@@ -64,7 +75,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [newMapName, setNewMapName] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [newObjectType, setNewObjectType] = useState<VttObject["type"]>("door");
+  const [newObjectType, setNewObjectType] = useState<VttObject["type"]>("chest");
+  const [drawMode, setDrawMode] = useState<DrawMode>("select");
+  const [draftSegment, setDraftSegment] = useState<DraftSegment | null>(null);
   const [error, setError] = useState("");
   const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
   const [dragging, setDragging] = useState<DragState>(null);
@@ -75,6 +88,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const draggedTokenId = useRef<string | null>(null);
   const draggedObjectId = useRef<string | null>(null);
   const objectDragMoved = useRef(false);
+  const drawingPointerId = useRef<number | null>(null);
 
   const loadMaps = useCallback(async () => {
     try {
@@ -118,6 +132,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
   const objects = useMemo(() => selectedMap ? mapObjects(selectedMap) : [], [selectedMap]);
+  const segments = useMemo(() => selectedMap ? mapSegments(selectedMap) : [], [selectedMap]);
   const gridConfig = selectedMap?.state.grid && typeof selectedMap.state.grid === "object"
     ? selectedMap.state.grid as { enabled?: boolean; size?: number }
     : null;
@@ -254,6 +269,81 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     } finally {
       setBusy(false);
     }
+  }
+
+  async function removeSegment(segmentId: string) {
+    if (!selectedMap || !isMaster) return;
+    const nextSegments = segments.filter((segment) => segment.id !== segmentId);
+    try {
+      await persistMap(selectedMap, { state: { ...selectedMap.state, segments: nextSegments } });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível apagar o segmento.");
+      void loadMaps();
+    }
+  }
+
+  async function interactWithSegment(segment: VttSegment) {
+    if (!selectedMap || segment.type !== "door") return;
+    setError("");
+    try {
+      await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/segments/" + segment.id + "/interact", { method: "POST" });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível abrir ou fechar a porta.");
+    }
+  }
+
+  function pointOnMap(clientX: number, clientY: number) {
+    if (!stageRef.current || !selectedMap) return { x: 0, y: 0 };
+    const rect = stageRef.current.getBoundingClientRect();
+    const x = Math.max(0, Math.min(selectedMap.width, (clientX - rect.left - viewport.x) / viewport.zoom));
+    const y = Math.max(0, Math.min(selectedMap.height, (clientY - rect.top - viewport.y) / viewport.zoom));
+    return {
+      x: gridEnabled ? snapMapCoordinate(x, selectedMap.width, gridSize) : x,
+      y: gridEnabled ? snapMapCoordinate(y, selectedMap.height, gridSize) : y,
+    };
+  }
+
+  function beginStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (isMaster && (drawMode === "wall" || drawMode === "door" || drawMode === "window")) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const point = pointOnMap(event.clientX, event.clientY);
+      drawingPointerId.current = event.pointerId;
+      setDraftSegment({ type: drawMode, x1: point.x, y1: point.y, x2: point.x, y2: point.y });
+      return;
+    }
+    if (drawMode !== "erase") startPan(event);
+  }
+
+  function moveStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (drawingPointerId.current === event.pointerId && draftSegment) {
+      const point = pointOnMap(event.clientX, event.clientY);
+      setDraftSegment({ ...draftSegment, x2: point.x, y2: point.y });
+      return;
+    }
+    movePan(event);
+  }
+
+  async function finishStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (drawingPointerId.current === event.pointerId && draftSegment && selectedMap) {
+      drawingPointerId.current = null;
+      setDraftSegment(null);
+      const length = Math.hypot(draftSegment.x2 - draftSegment.x1, draftSegment.y2 - draftSegment.y1);
+      if (length < (gridEnabled ? gridSize * 0.5 : 12)) return;
+      const segment: VttSegment = {
+        id: "segment-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+        ...draftSegment,
+        open: draftSegment.type === "door" ? false : undefined,
+      };
+      try {
+        await persistMap(selectedMap, { state: { ...selectedMap.state, segments: [...segments, segment] } });
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Não foi possível salvar a parede.");
+      }
+      return;
+    }
+    finishPan(event);
   }
 
   async function interactWithObject(object: VttObject) {
@@ -453,7 +543,6 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   {isMaster && (
                     <>
                       <select className="vtt-character-select" value={newObjectType} onChange={(event) => setNewObjectType(event.target.value as VttObject["type"])} aria-label="Tipo de objeto">
-                        <option value="door">Porta</option>
                         <option value="chest">Baú</option>
                         <option value="mechanism">Mecanismo</option>
                       </select>
@@ -472,10 +561,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
               <div
                 ref={stageRef}
                 className="vtt-map-stage vtt-editor-viewport"
-                onPointerDown={startPan}
-                onPointerMove={movePan}
-                onPointerUp={finishPan}
-                onPointerCancel={finishPan}
+                onPointerDown={beginStagePointer}
+                onPointerMove={moveStagePointer}
+                onPointerUp={finishStagePointer}
+                onPointerCancel={finishStagePointer}
                 onWheelCapture={zoomAt}
               >
                 <div className="vtt-world" style={{ width: selectedMap.width, height: selectedMap.height, transform: "translate(" + viewport.x + "px, " + viewport.y + "px) scale(" + viewport.zoom + ")" }}>
@@ -485,6 +574,40 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <div className="vtt-no-background"><span>✧</span><strong>{selectedMap.name}</strong><p>Importe uma imagem para começar a montar este cenário.</p></div>
                   )}
                   {gridEnabled && <div className="vtt-world-grid" style={{ backgroundSize: gridSize + "px " + gridSize + "px" }} aria-hidden="true" />}
+                  {segments.map((segment) => {
+                    const dx = segment.x2 - segment.x1;
+                    const dy = segment.y2 - segment.y1;
+                    const length = Math.hypot(dx, dy);
+                    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+                    return (
+                      <button
+                        type="button"
+                        key={segment.id}
+                        data-vtt-segment
+                        aria-label={segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
+                        title={segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
+                        className={"vtt-segment vtt-segment-" + segment.type + (segment.type === "door" && segment.open ? " open" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
+                        style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (isMaster && drawMode === "erase") void removeSegment(segment.id);
+                          else if (segment.type === "door" && drawMode === "select") void interactWithSegment(segment);
+                        }}
+                      />
+                    );
+                  })}
+                  {draftSegment && isMaster && (
+                    <div
+                      className={"vtt-segment vtt-segment-preview vtt-segment-" + draftSegment.type}
+                      style={{
+                        left: draftSegment.x1,
+                        top: draftSegment.y1,
+                        width: Math.max(8, Math.hypot(draftSegment.x2 - draftSegment.x1, draftSegment.y2 - draftSegment.y1)),
+                        transform: "rotate(" + (Math.atan2(draftSegment.y2 - draftSegment.y1, draftSegment.x2 - draftSegment.x1) * 180 / Math.PI) + "deg)",
+                      }}
+                    />
+                  )}
                   {objects.map((object) => (
                     <button
                       type="button"
