@@ -370,7 +370,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       if (isMaster) {
         await persistMap(selectedMap, { state: latestMapState.current });
       } else if (tokenId) {
-        const moved = tokens.find((token) => token.id === tokenId);
+        const latestTokens = Array.isArray(latestMapState.current.tokens) ? latestMapState.current.tokens as VttToken[] : tokens;
+        const moved = latestTokens.find((token) => token.id === tokenId);
         if (moved) await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/tokens/" + tokenId + "/move", { method: "POST", body: JSON.stringify({ x: moved.x, y: moved.y }) });
       }
     } catch (cause) {
