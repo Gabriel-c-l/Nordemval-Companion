@@ -82,7 +82,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
       if (payload.campaignId === campaignId) void loadMaps();
     };
     socket.on("campaign:vtt:update", handleUpdate);
-    return () => socket.off("campaign:vtt:update", handleUpdate);
+    return () => { socket.off("campaign:vtt:update", handleUpdate); };
   }, [campaignId, loadMaps]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
