@@ -56,6 +56,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   const [pan, setPan] = useState<DragState>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const latestMapState = useRef<Record<string, unknown>>({});
 
   const loadMaps = useCallback(async () => {
     try {
@@ -86,6 +87,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
+  latestMapState.current = selectedMap?.state ?? {};
 
   useEffect(() => {
     setViewport({ x: 28, y: 28, zoom: 0.45 });
@@ -204,11 +206,6 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     }
   }
 
-  function mapPoint(clientX: number, clientY: number) {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0 };
-    return { x: (clientX - rect.left - viewport.x) / viewport.zoom, y: (clientY - rect.top - viewport.y) / viewport.zoom };
-  }
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if ((event.target as HTMLElement).closest("[data-vtt-token]")) return;
@@ -240,15 +237,16 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     const updated = tokens.map((item) => item.id === token.id
       ? { ...item, x: Math.max(0, Math.min(selectedMap.width, dragging.originX + dx)), y: Math.max(0, Math.min(selectedMap.height, dragging.originY + dy)) }
       : item);
-    setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: { ...map.state, tokens: updated } } : map));
+    const nextState = { ...selectedMap.state, tokens: updated };
+    latestMapState.current = nextState;
+    setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: nextState } : map));
   }
 
   async function finishTokenDrag(event: PointerEvent<HTMLButtonElement>) {
     if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
     setDragging(null);
-    const currentMap = maps.find((map) => map.id === selectedMap.id) ?? selectedMap;
     try {
-      await persistMap(currentMap, { state: currentMap.state });
+      await persistMap(selectedMap, { state: latestMapState.current });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do token.");
       void loadMaps();
