@@ -209,11 +209,9 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         shopItems: Array.isArray(response.shopItems) ? response.shopItems as ShopItem[] : [],
         catalogItems: [],
         transactions: Array.isArray(response.transactions) ? response.transactions as Transaction[] : [],
+        stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
         carrying: response.carrying as CarryingSummary | null ?? null,
         activeEffects: Array.isArray(response.activeEffects) ? response.activeEffects as ActiveEffect[] : [],
-        stores: Array.isArray(response.stores) ? response.stores as Store[] : [],
-        carrying: null,
-        activeEffects: [],
       });
     }
   }
