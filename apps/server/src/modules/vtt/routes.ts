@@ -72,13 +72,12 @@ function pointToSegmentDistance(px: number, py: number, x1: number, y1: number, 
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: number, snapExisting = true): VttStateObject {
+function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: number): VttStateObject {
   const grid = input.grid && typeof input.grid === "object" ? input.grid as Record<string, unknown> : {};
   const enabled = grid.enabled === true;
   const size = gridSizeOf(input);
   const tokenSize = gridTokenSizeOf(input);
   if (!enabled) return { ...input, grid: { enabled: false, size, tokenSize } };
-  if (!snapExisting) return { ...input, grid: { enabled: true, size, tokenSize } };
 
   const snapItems = (items: unknown) => Array.isArray(items)
     ? items.map((item) => {
@@ -271,19 +270,11 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       : request.body.backgroundAssetId;
     const width = request.body?.width === undefined ? existing.width : Number(request.body.width);
     const height = request.body?.height === undefined ? existing.height : Number(request.body.height);
-    const previousState = JSON.parse(existing.state_json) as Record<string, unknown>;
     const rawState = request.body?.state === undefined
-      ? previousState
+      ? JSON.parse(existing.state_json) as Record<string, unknown>
       : request.body.state;
-    const previousGrid = previousState.grid && typeof previousState.grid === "object"
-      ? previousState.grid as Record<string, unknown> : {};
-    const nextGrid = rawState && typeof rawState === "object" && !Array.isArray(rawState) &&
-      (rawState as Record<string, unknown>).grid && typeof (rawState as Record<string, unknown>).grid === "object"
-      ? (rawState as Record<string, unknown>).grid as Record<string, unknown> : {};
-    const recalibratingEnabledGrid = previousGrid.enabled === true && nextGrid.enabled === true &&
-      gridSizeOf(previousState) !== gridSizeOf(rawState as Record<string, unknown>);
     const state = rawState && typeof rawState === "object" && !Array.isArray(rawState)
-      ? normalizeVttState(rawState as Record<string, unknown>, width, height, !recalibratingEnabledGrid)
+      ? normalizeVttState(rawState as Record<string, unknown>, width, height)
       : rawState;
 
     if (name.length < 2 || name.length > 80) {
