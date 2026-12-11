@@ -506,6 +506,221 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(cannotMoveOtherToken.response.status, 403);
   });
 
+  await t.test("enforces carrying capacity, coin weight, consumable effects and private enemy stats", async () => {
+    const mapId = "vtt-collision-map";
+    const mapPath = "/api/campaigns/" + campaignA + "/vtt/maps/" + mapId;
+    const movementPath = mapPath + "/tokens/vtt-player-one-token/move";
+    const now = new Date().toISOString();
+    const character = {
+      name: "Aventureiro Um",
+      portraitImageId: null,
+      species: "Humano",
+      className: "Guerreiro",
+      subclass: "",
+      background: "",
+      level: 1,
+      experience: 0,
+      hitPoints: { current: 10, maximum: 20, temporary: 0 },
+      resource: { name: "Mana", current: 5, maximum: 10 },
+      movementRange: 6,
+      visionRange: 4,
+      carryingCapacityKg: 5,
+      abilities: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      entries: [],
+    };
+    const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    try {
+      database.prepare(
+        "INSERT OR REPLACE INTO campaign_characters (campaign_id, player_user_id, data_json, updated_at, level_up_requested) VALUES (?, ?, ?, ?, 0)",
+      ).run(campaignA, playerOne.account.id, JSON.stringify(character), now);
+      database.prepare(
+        "INSERT OR REPLACE INTO campaign_wallets (campaign_id, player_user_id, balance_cp, updated_at) VALUES (?, ?, ?, ?)",
+      ).run(campaignA, playerOne.account.id, 5000, now);
+      const row = database.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+      const state = JSON.parse(row.state_json);
+      state.grid = { enabled: false, size: 50 };
+      state.segments = [];
+      const playerToken = state.tokens.find((token) => token.id === "vtt-player-one-token");
+      playerToken.x = 100;
+      playerToken.y = 100;
+      state.tokens.push({
+        id: "vtt-test-enemy",
+        entityType: "enemy",
+        name: "Goblin de teste",
+        x: 300,
+        y: 300,
+        color: "#8f625b",
+        hitPoints: { current: 3, maximum: 12, temporary: 0 },
+        resource: { name: "Mana", current: 2, maximum: 4 },
+        inventoryText: "Adaga enferrujada",
+      });
+      database.prepare("UPDATE campaign_vtt_maps SET state_json = ? WHERE id = ?").run(JSON.stringify(state), mapId);
+    } finally {
+      database.close();
+    }
+
+    const setCapacity = await api.request("/api/campaigns/" + campaignA + "/characters/" + playerOne.account.id + "/admin", {
+      method: "PUT",
+      cookie: master.cookie,
+      body: { carryingCapacityKg: 1, movementRange: 6 },
+    });
+    assert.equal(setCapacity.response.status, 200, setCapacity.text);
+    assert.equal(setCapacity.data.character.carryingCapacityKg, 1);
+
+    const playerCannotChangeCapacity = await api.request("/api/campaigns/" + campaignA + "/character", {
+      method: "PUT",
+      cookie: playerOne.cookie,
+      body: {
+        name: "Aventureiro Um",
+        carryingCapacityKg: 999,
+        abilities: character.abilities,
+        entries: [],
+      },
+    });
+    assert.equal(playerCannotChangeCapacity.response.status, 200, playerCannotChangeCapacity.text);
+    assert.equal(playerCannotChangeCapacity.data.character.carryingCapacityKg, 1,
+      "the master-managed carrying capacity must not be overwritten by the player");
+
+    const heavyItem = await api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory", {
+      method: "POST",
+      cookie: master.cookie,
+      body: { name: "Armadura pesada", category: "armor", quantity: 2, weightKg: 0.3 },
+    });
+    assert.equal(heavyItem.response.status, 201, heavyItem.text);
+    const economy = await api.request("/api/campaigns/" + campaignA + "/economy", { cookie: playerOne.cookie });
+    assert.equal(economy.response.status, 200);
+    assert.equal(economy.data.carrying.inventoryWeightKg, 0.6);
+    assert.equal(economy.data.carrying.coinWeightKg, 0.5);
+    assert.equal(economy.data.carrying.totalWeightKg, 1.1);
+    assert.equal(economy.data.carrying.overloaded, true);
+
+    const exceedsOneThirdMovement = await api.request(movementPath, {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: { x: 201, y: 100 },
+    });
+    assert.equal(exceedsOneThirdMovement.response.status, 409,
+      "a six-cell movement should be reduced to two cells when overloaded");
+    const withinOneThirdMovement = await api.request(movementPath, {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: { x: 200, y: 100 },
+    });
+    assert.equal(withinOneThirdMovement.response.status, 200, withinOneThirdMovement.text);
+
+    const grantPotion = async (body) => api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory", {
+      method: "POST",
+      cookie: master.cookie,
+      body,
+    });
+    const healPotion = await grantPotion({
+      name: "Poção de cura",
+      description: "Recupera vida.",
+      category: "consumable",
+      quantity: 1,
+      weightKg: 0.05,
+      effectType: "heal",
+      effectValue: 5,
+      effectDurationSeconds: 600,
+    });
+    assert.equal(healPotion.response.status, 201, healPotion.text);
+    const speedPotion = await grantPotion({
+      name: "Poção de velocidade",
+      category: "consumable",
+      quantity: 1,
+      weightKg: 0.05,
+      effectType: "speed",
+      effectValue: 3,
+      effectDurationSeconds: 600,
+    });
+    assert.equal(speedPotion.response.status, 201, speedPotion.text);
+    const celerityPotion = await grantPotion({
+      name: "Poção de celeridade",
+      category: "consumable",
+      quantity: 1,
+      weightKg: 0.05,
+      effectType: "celerity",
+      effectValue: 50,
+      effectDurationSeconds: 600,
+    });
+    assert.equal(celerityPotion.response.status, 201, celerityPotion.text);
+    const strengthPotion = await grantPotion({
+      name: "Poção de força",
+      category: "consumable",
+      quantity: 1,
+      weightKg: 0.05,
+      effectType: "strength",
+      effectValue: 3,
+      effectDurationSeconds: 600,
+    });
+    assert.equal(strengthPotion.response.status, 201, strengthPotion.text);
+
+    const playerInventory = await api.request("/api/campaigns/" + campaignA + "/economy", { cookie: playerOne.cookie });
+    const potionIds = playerInventory.data.inventory.filter((item) => item.category === "consumable").map((item) => item.id);
+    assert.equal(potionIds.length, 4);
+    const otherPlayerCannotUse = await api.request(
+      "/api/campaigns/" + campaignA + "/economy/players/" + playerTwo.account.id + "/inventory/not-owned/use",
+      { method: "POST", cookie: playerOne.cookie },
+    );
+    assert.equal(otherPlayerCannotUse.response.status, 403);
+
+    const usedHeal = await api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory/" + potionIds[0] + "/use", {
+      method: "POST",
+      cookie: playerOne.cookie,
+    });
+    assert.equal(usedHeal.response.status, 200, usedHeal.text);
+    const characterAfterHeal = await api.request("/api/campaigns/" + campaignA + "/characters", { cookie: playerOne.cookie });
+    assert.equal(characterAfterHeal.response.status, 200);
+    assert.equal(characterAfterHeal.data.character.hitPoints.current, 15);
+
+    for (const itemId of potionIds.slice(1)) {
+      const used = await api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory/" + itemId + "/use", {
+        method: "POST",
+        cookie: playerOne.cookie,
+      });
+      assert.equal(used.response.status, 200, used.text);
+    }
+    const enrichedEconomy = await api.request("/api/campaigns/" + campaignA + "/economy", { cookie: playerOne.cookie });
+    assert.equal(enrichedEconomy.response.status, 200);
+    assert.ok(enrichedEconomy.data.activeEffects.some((effect) => effect.effectType === "healing"));
+    assert.ok(enrichedEconomy.data.activeEffects.some((effect) => effect.effectType === "speed" && effect.value === 3));
+    assert.ok(enrichedEconomy.data.activeEffects.some((effect) => effect.effectType === "celerity" && effect.value === 50));
+    assert.ok(enrichedEconomy.data.activeEffects.some((effect) => effect.effectType === "strength" && effect.value === 3));
+
+    const databaseAfterPotions = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    try {
+      const row = databaseAfterPotions.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+      const state = JSON.parse(row.state_json);
+      const token = state.tokens.find((item) => item.id === "vtt-player-one-token");
+      token.x = 100;
+      token.y = 100;
+      databaseAfterPotions.prepare("UPDATE campaign_vtt_maps SET state_json = ? WHERE id = ?").run(JSON.stringify(state), mapId);
+    } finally {
+      databaseAfterPotions.close();
+    }
+    const buffedMovement = await api.request(movementPath, {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: { x: 300, y: 100 },
+    });
+    assert.equal(buffedMovement.response.status, 200, buffedMovement.text,
+      "speed and celerity increase movement before the overloaded one-third penalty");
+    const buffedMovementTooFar = await api.request(movementPath, {
+      method: "POST",
+      cookie: playerOne.cookie,
+      body: { x: 301, y: 100 },
+    });
+    assert.equal(buffedMovementTooFar.response.status, 409);
+
+    const playerMap = await api.request("/api/campaigns/" + campaignA + "/vtt/maps", { cookie: playerOne.cookie });
+    assert.equal(playerMap.response.status, 200);
+    const enemy = playerMap.data.maps.find((item) => item.id === mapId).state.tokens.find((token) => token.id === "vtt-test-enemy");
+    assert.ok(enemy, "players should still see enemies on the map");
+    assert.equal("hitPoints" in enemy, false, "enemy hit points must stay hidden from players");
+    assert.equal("resource" in enemy, false, "enemy mana/resources must stay hidden from players");
+    assert.equal("inventoryText" in enemy, false, "enemy inventory must stay hidden from players");
+  });
+
   await t.test("persists fog of war so players receive the same revealed areas", async () => {
     const mapId = "vtt-collision-map";
     const mapsPath = "/api/campaigns/" + campaignA + "/vtt/maps";
