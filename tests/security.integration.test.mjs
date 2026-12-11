@@ -493,19 +493,22 @@ test("security integration: campaign isolation, private data, files and sessions
         { id: "fog-test-hide", mode: "hide", radius: 30, points: [{ x: 100, y: 80 }] },
       ],
     };
+    const mapScale = { enabled: false, size: 72, tokenSize: 58 };
     const updated = await api.request(mapPath, {
       method: "PATCH",
       cookie: master.cookie,
-      body: { state: { ...map.state, fog } },
+      body: { state: { ...map.state, grid: mapScale, fog } },
     });
     assert.equal(updated.response.status, 200, updated.text);
     assert.deepEqual(updated.data.map.state.fog, fog);
+    assert.deepEqual(updated.data.map.state.grid, mapScale, "the map should persist its own grid and token dimensions");
 
     const playerMaps = await api.request(mapsPath, { cookie: playerOne.cookie });
     assert.equal(playerMaps.response.status, 200);
     const playerMap = playerMaps.data.maps.find((item) => item.id === mapId);
     assert.ok(playerMap, "published map should be visible to players");
     assert.deepEqual(playerMap.state.fog, fog, "players should receive persisted reveal and hide strokes");
+    assert.deepEqual(playerMap.state.grid, mapScale, "players should receive the map's calibrated grid and token sizes");
   });
 
   await t.test("enforces quest visibility and objective assignment", async () => {
