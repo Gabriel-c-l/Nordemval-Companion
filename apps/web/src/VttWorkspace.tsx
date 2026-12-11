@@ -297,6 +297,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const fogDraftRef = useRef<FogStroke | null>(null);
   const lastFogPoint = useRef<{ x: number; y: number } | null>(null);
   const lastExplorationCenter = useRef<MapPoint | null>(null);
+  const lastExplorationVisionKey = useRef<string | null>(null);
   const explorationSaving = useRef(false);
 
   const loadMaps = useCallback(async () => {
@@ -367,14 +368,19 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
   const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
+  const visionBlockers = useMemo(() => segments.filter((segment) =>
+    segment.type === "wall" || (segment.type === "door" && segment.open !== true),
+  ), [segments]);
+  const visionConfigurationKey = useMemo(() => JSON.stringify({
+    range: visionRange,
+    unit: gridEnabled ? gridSize : 50,
+    blockers: visionBlockers.map((segment) => [segment.id, segment.x1, segment.y1, segment.x2, segment.y2, segment.open]),
+  }), [visionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPolygon = useMemo(() => {
     if (isMaster || !fogEnabled || !playerToken) return [];
     const radius = (gridEnabled ? gridSize : 50) * visionRange;
-    const visionBlockers = segments.filter((segment) =>
-      segment.type === "wall" || (segment.type === "door" && segment.open !== true),
-    );
     return visibilityPolygonPoints({ x: playerToken.x, y: playerToken.y }, radius, visionBlockers);
-  }, [isMaster, fogEnabled, playerToken, visionRange, gridEnabled, gridSize, segments]);
+  }, [isMaster, fogEnabled, playerToken, visionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPath = useMemo(() => polygonPath(playerVisionPolygon), [playerVisionPolygon]);
   latestMapState.current = selectedMap?.state ?? {};
 
@@ -382,6 +388,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setExploredPolygons([]);
     setExplorationReady(false);
     lastExplorationCenter.current = null;
+    lastExplorationVisionKey.current = null;
     explorationSaving.current = false;
     if (isMaster || !selectedMapId) {
       setExplorationReady(true);
@@ -403,6 +410,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   useEffect(() => {
     if (isMaster || !fogEnabled || !selectedMap || !playerToken || !explorationReady ||
         playerVisionPolygon.length < 3 || explorationSaving.current) return;
+    if (lastExplorationVisionKey.current !== visionConfigurationKey) {
+      lastExplorationVisionKey.current = visionConfigurationKey;
+      lastExplorationCenter.current = null;
+    }
     const center = { x: playerToken.x, y: playerToken.y };
     const last = lastExplorationCenter.current;
     const threshold = Math.max(30, (gridEnabled ? gridSize : 50) * visionRange * 0.5);
@@ -426,7 +437,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }).finally(() => {
       explorationSaving.current = false;
     });
-  }, [campaignId, isMaster, fogEnabled, selectedMap, selectedMapId, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize, visionRange]);
+  }, [campaignId, isMaster, fogEnabled, selectedMap, selectedMapId, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize, visionRange, visionConfigurationKey]);
 
   useEffect(() => {
     setViewport({ x: 28, y: 28, zoom: 0.45 });
