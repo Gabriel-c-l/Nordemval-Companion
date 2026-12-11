@@ -507,6 +507,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setSelectedObjectId(null);
     setSelectedSegmentId(null);
     setSelectedSecretDoorId(null);
+    setSelectedGroundItemId(null);
+    setPickupItemId(null);
   }, [selectedMapId]);
 
   useEffect(() => {
@@ -638,6 +640,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setSelectedSegmentId(null);
     setSelectedSecretDoorId(null);
     setSelectedTokenId(null);
+    setSelectedGroundItemId(null);
+    setPickupItemId(null);
   }
 
   async function createMap(event: FormEvent<HTMLFormElement>) {
@@ -1533,6 +1537,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       </header>
 
       {error && <p className="vtt-error" role="alert">{error}</p>}
+      {notice && <p className="vtt-success" role="status">{notice}</p>}
 
       <div className="vtt-layout">
         <aside className="vtt-map-list">
@@ -1622,6 +1627,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                               <option value="chest">Baú</option><option value="mechanism">Mecanismo</option><option value="lever">Alavanca secreta</option>
                             </select></label>
                             <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy} onClick={() => void addInteractiveObject()}>+ Criar objeto</button>
+                            <label className="vtt-folder-select vtt-ground-catalog-select"><span>Item cadastrado</span><select className="vtt-character-select" value={selectedCatalogItemId} onChange={(event) => setSelectedCatalogItemId(event.target.value)}>
+                              <option value="">Escolher item do acervo…</option>
+                              {catalogItems.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                            </select></label>
+                            <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || !selectedCatalogItemId} onClick={() => void placeCatalogItemOnMap()}>+ Colocar no mapa</button>
+                            {catalogItems.length === 0 && <span className="vtt-folder-empty-hint">Cadastre itens em Inventário & Economia para colocá-los aqui.</span>}
                           </div>
                         </>
                       )}
@@ -1706,6 +1717,27 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                 </section>
               )}
 
+                {isBuilding && selectedGroundItem && (
+                  <div className="vtt-inspector vtt-ground-item-inspector" aria-label="Editar item no cenário">
+                    <div className="vtt-inspector-heading">
+                      <span className="vtt-inspector-kicker">ITEM NO CENÁRIO</span>
+                      <strong>{selectedGroundItem.name}</strong>
+                      <span>{categoryLabelsVtt(selectedGroundItem.category)} · arraste o item no mapa para mudar sua posição.</span>
+                    </div>
+                    <label className="vtt-ground-visibility">
+                      <input type="checkbox" checked={groundItemVisibleDraft} onChange={(event) => setGroundItemVisibleDraft(event.target.checked)} />
+                      Visível para os jogadores
+                    </label>
+                    <label className="vtt-scale-control vtt-ground-size-control">
+                      <span>Tamanho no mapa</span>
+                      <input type="range" min="20" max="220" step="1" value={groundItemSizeDraft} onChange={(event) => setGroundItemSizeDraft(Number(event.target.value))} />
+                      <output>{groundItemSizeDraft}px</output>
+                    </label>
+                    <button type="button" className="primary-button compact-button" disabled={busy || (groundItemSizeDraft === selectedGroundItem.size && groundItemVisibleDraft === selectedGroundItem.visibleToPlayers)} onClick={() => void saveSelectedGroundItem()}>Salvar item</button>
+                    <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteSelectedGroundItem()}>Remover do mapa</button>
+                    <button type="button" className="secondary-button compact-button" onClick={() => setSelectedGroundItemId(null)}>Fechar</button>
+                  </div>
+                )}
                 {isBuilding && selectedLever && (
                   <div className="vtt-secret-controls" aria-label="Configuração da alavanca">
                     <div className="vtt-token-size-heading">
@@ -1808,6 +1840,28 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     </button>
                   </div>
                 )}
+              {pickupItem && (
+                <div className="vtt-pickup-backdrop" role="presentation" onClick={() => setPickupItemId(null)}>
+                  <section className="vtt-pickup-dialog" role="dialog" aria-modal="true" aria-labelledby="vtt-pickup-title" onClick={(event) => event.stopPropagation()}>
+                    <button type="button" className="vtt-pickup-close" aria-label="Fechar detalhes" onClick={() => setPickupItemId(null)}>×</button>
+                    <div className="vtt-pickup-art">
+                      {pickupItem.imageUrl ? <img src={pickupItem.imageUrl} alt={pickupItem.name} /> : <span>{pickupItem.category === "weapon" ? "⚔" : pickupItem.category === "consumable" ? "⚗" : "✦"}</span>}
+                    </div>
+                    <div className="vtt-pickup-copy">
+                      <span className="vtt-pickup-kicker">ITEM ENCONTRADO · {categoryLabelsVtt(pickupItem.category).toUpperCase()}</span>
+                      <h3 id="vtt-pickup-title">{pickupItem.name}</h3>
+                      <p>{pickupItem.description || "Não há uma descrição registrada para este item."}</p>
+                      {pickupItem.quantity > 1 && <small>Quantidade disponível: ×{pickupItem.quantity}</small>}
+                      <div className="vtt-pickup-actions">
+                        {!isMaster && !isPreviewing
+                          ? <button type="button" className="primary-button" disabled={pickupBusy} onClick={() => void collectGroundItem()}>{pickupBusy ? "Guardando…" : "Colocar no inventário"}</button>
+                          : <span className="vtt-pickup-readonly">{isPreviewing ? "Prévia · coleta desativada" : "Mestre · item no cenário"}</span>}
+                        <button type="button" className="secondary-button" disabled={pickupBusy} onClick={() => setPickupItemId(null)}>Deixar aqui</button>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
               <div
                 ref={stageRef}
                 data-draw-mode={drawMode}
@@ -1886,6 +1940,39 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       }}
                     />
                   )}
+                  {groundItems.filter((item) => !playerPerspective || item.visibleToPlayers).map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      data-vtt-ground-item
+                      className={"vtt-ground-item" + (isBuilding ? " editable" : "") + (isBuilding && selectedGroundItemId === item.id ? " selected" : "") + (!item.visibleToPlayers && isMaster ? " hidden-from-players" : "")}
+                      style={{ left: item.x, top: item.y, width: item.size, height: item.size }}
+                      aria-label={item.name + (isBuilding && !item.visibleToPlayers ? " · oculto dos jogadores" : "")}
+                      title={item.name + (isBuilding && !item.visibleToPlayers ? " · oculto dos jogadores" : "")}
+                      onPointerDown={(event) => { if (isBuilding) startGroundItemDrag(event, item); }}
+                      onPointerMove={(event) => { if (isBuilding) moveGroundItem(event, item); }}
+                      onPointerUp={(event) => { if (isBuilding && draggedGroundItemId.current) void finishGroundItemDrag(event); }}
+                      onPointerCancel={(event) => { if (isBuilding && draggedGroundItemId.current) void finishGroundItemDrag(event); }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (objectDragMoved.current) { objectDragMoved.current = false; return; }
+                        if (isBuilding) {
+                          setSelectedGroundItemId(item.id);
+                          setSelectedObjectId(null);
+                          setSelectedSegmentId(null);
+                          setSelectedTokenId(null);
+                        } else {
+                          setPickupItemId(item.id);
+                        }
+                      }}
+                    >
+                      {item.mapImageUrl || item.imageUrl
+                        ? <img src={item.mapImageUrl || item.imageUrl || ""} alt="" draggable={false} />
+                        : <span>{item.category === "weapon" ? "⚔" : item.category === "consumable" ? "⚗" : item.category === "armor" ? "⛨" : "✦"}</span>}
+                      {isBuilding && !item.visibleToPlayers && <i aria-hidden="true">Oculto</i>}
+                      <small>{item.name}</small>
+                    </button>
+                  ))}
                   {fogEnabled && (
                     <svg
                       className="vtt-fog-layer"
