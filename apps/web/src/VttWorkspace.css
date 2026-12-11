@@ -108,3 +108,4 @@
 .vtt-scale-control input{width:clamp(90px,12vw,170px);accent-color:#c5a568;cursor:pointer}
 .vtt-scale-control output{min-width:48px;color:#d8c39a;font-variant-numeric:tabular-nums}
 @media(max-width:850px){.vtt-scale-controls{align-items:stretch}.vtt-scale-control{width:100%;justify-content:space-between}.vtt-scale-control input{flex:1;max-width:none}}
+.vtt-scale-hint{width:100%;color:var(--text-muted,#aaa092);font-size:.68rem;line-height:1.4}
