@@ -13,6 +13,7 @@ type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: 
 type FogState = { enabled: boolean; strokes: FogStroke[] };
 type DrawMode = "select" | "wall" | "door" | "window" | "erase" | "fog-reveal" | "fog-hide";
 type DraftSegment = { type: VttSegment["type"]; x1: number; y1: number; x2: number; y2: number };
+type VttGridConfig = { enabled?: boolean; size?: number; tokenSize?: number };
 type VttMap = {
   id: string;
   campaignId: string;
@@ -149,6 +150,10 @@ function boundedPolygon(points: MapPoint[], maximumPoints = 200): MapPoint[] {
 
 const VTT_TOKEN_COLLISION_RADIUS = 25;
 
+function tokenCollisionRadius(tokenSize: number): number {
+  return Math.max(12, tokenSize / 2 + 4);
+}
+
 function pointToSegmentDistance(px: number, py: number, segment: VttSegment): number {
   const dx = segment.x2 - segment.x1;
   const dy = segment.y2 - segment.y1;
@@ -202,6 +207,7 @@ function canMoveTokenAlongStep(
   from: { x: number; y: number },
   to: { x: number; y: number },
   segments: VttSegment[],
+  collisionRadius = VTT_TOKEN_COLLISION_RADIUS,
 ): boolean {
   for (const segment of segments) {
     const solid = segment.type === "wall" || segment.type === "window" ||
@@ -209,7 +215,7 @@ function canMoveTokenAlongStep(
     if (!solid) continue;
 
     const pathDistance = segmentToSegmentDistance(from.x, from.y, to.x, to.y, segment);
-    if (pathDistance >= VTT_TOKEN_COLLISION_RADIUS - 0.25) continue;
+    if (pathDistance >= collisionRadius - 0.25) continue;
 
     const startDistance = pointToSegmentDistance(from.x, from.y, segment);
     const endDistance = pointToSegmentDistance(to.x, to.y, segment);
@@ -217,7 +223,7 @@ function canMoveTokenAlongStep(
       from.x, from.y, to.x, to.y, segment.x1, segment.y1, segment.x2, segment.y2,
     );
     // A token overlapped by a newly drawn wall may leave that overlap, but cannot cross it.
-    const escapingExistingOverlap = startDistance < VTT_TOKEN_COLLISION_RADIUS &&
+    const escapingExistingOverlap = startDistance < collisionRadius &&
       endDistance > startDistance + 0.1 && !crossesToTheOtherSide;
     if (!escapingExistingOverlap) return false;
   }
@@ -229,6 +235,7 @@ function moveTokenWithCollision(
   target: { x: number; y: number },
   segments: VttSegment[],
   allowSliding: boolean,
+  collisionRadius = VTT_TOKEN_COLLISION_RADIUS,
 ): { x: number; y: number } {
   const dx = target.x - start.x;
   const dy = target.y - start.y;
@@ -240,7 +247,7 @@ function moveTokenWithCollision(
   for (let step = 1; step <= steps; step++) {
     const progress = step / steps;
     const desired = { x: start.x + dx * progress, y: start.y + dy * progress };
-    if (canMoveTokenAlongStep(current, desired, segments)) {
+    if (canMoveTokenAlongStep(current, desired, segments, collisionRadius)) {
       current = desired;
       continue;
     }
@@ -250,7 +257,7 @@ function moveTokenWithCollision(
     const candidates = [
       { x: desired.x, y: current.y },
       { x: current.x, y: desired.y },
-    ].filter((candidate) => canMoveTokenAlongStep(current, candidate, segments));
+    ].filter((candidate) => canMoveTokenAlongStep(current, candidate, segments, collisionRadius));
     if (candidates.length === 0) break;
     candidates.sort((a, b) =>
       Math.hypot(target.x - a.x, target.y - a.y) - Math.hypot(target.x - b.x, target.y - b.y),
@@ -276,6 +283,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [fogDraft, setFogDraft] = useState<FogStroke | null>(null);
   const [fogCursor, setFogCursor] = useState<{ x: number; y: number } | null>(null);
   const [fogBrushSize, setFogBrushSize] = useState(150);
+  const [gridSizeDraft, setGridSizeDraft] = useState(50);
+  const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
   const [exploredPolygons, setExploredPolygons] = useState<ExplorationPolygon[]>([]);
   const [explorationReady, setExplorationReady] = useState(false);
   const [error, setError] = useState("");
@@ -358,14 +367,18 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const fogStrokes = Array.isArray(fogConfig?.strokes) ? fogConfig.strokes : [];
   const fogPreviewStrokes = fogDraft ? [...fogStrokes, fogDraft] : fogStrokes;
   const gridConfig = selectedMap?.state.grid && typeof selectedMap.state.grid === "object"
-    ? selectedMap.state.grid as { enabled?: boolean; size?: number }
+    ? selectedMap.state.grid as VttGridConfig
     : null;
   const gridEnabled = gridConfig?.enabled === true;
   const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
     ? Number(gridConfig?.size)
     : 50;
+  const tokenSize = Number.isInteger(gridConfig?.tokenSize) && Number(gridConfig?.tokenSize) >= 20 && Number(gridConfig?.tokenSize) <= 100
+    ? Number(gridConfig?.tokenSize)
+    : 42;
   const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
   const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
+  const playerCollisionRadius = tokenCollisionRadius(tokenSize);
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
   const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
   const visionBlockers = useMemo(() => segments.filter((segment) =>
@@ -378,11 +391,16 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }), [visionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPolygon = useMemo(() => {
     if (isMaster || !fogEnabled || !playerToken) return [];
-    const radius = (gridEnabled ? gridSize : 50) * visionRange;
+    const radius = gridSize * visionRange;
     return visibilityPolygonPoints({ x: playerToken.x, y: playerToken.y }, radius, visionBlockers);
   }, [isMaster, fogEnabled, playerToken, visionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPath = useMemo(() => polygonPath(playerVisionPolygon), [playerVisionPolygon]);
   latestMapState.current = selectedMap?.state ?? {};
+
+  useEffect(() => {
+    setGridSizeDraft(gridSize);
+    setTokenSizeDraft(tokenSize);
+  }, [selectedMapId, gridSize, tokenSize]);
 
   useEffect(() => {
     setExploredPolygons([]);
@@ -538,12 +556,30 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
 
+  async function saveMapScale() {
+    if (!selectedMap || !isMaster) return;
+    setBusy(true);
+    setError("");
+    try {
+      const nextState = {
+        ...selectedMap.state,
+        grid: { enabled: gridEnabled, size: gridSizeDraft, tokenSize: tokenSizeDraft },
+      };
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a escala do mapa.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleGrid() {
     if (!selectedMap || !isMaster) return;
     setBusy(true);
     setError("");
     try {
-      await persistMap(selectedMap, { state: { ...selectedMap.state, grid: { enabled: !gridEnabled, size: gridSize } } });
+      await persistMap(selectedMap, { state: { ...selectedMap.state, grid: { enabled: !gridEnabled, size: gridSizeDraft, tokenSize: tokenSizeDraft } } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível atualizar a grade.");
     } finally {
@@ -900,7 +936,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     let rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
     let rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
     if (!isMaster) {
-      const movementUnit = gridEnabled ? gridSize : 50;
+      const movementUnit = gridSize;
       const maximumDistance = movementRange * movementUnit;
       const offsetX = rawX - dragging.originX;
       const offsetY = rawY - dragging.originY;
@@ -939,7 +975,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const currentPosition = { x: currentToken.x, y: currentToken.y };
     const resolvedPosition = isMaster
       ? target
-      : moveTokenWithCollision(currentPosition, target, segments, !gridEnabled);
+      : moveTokenWithCollision(currentPosition, target, segments, !gridEnabled, playerCollisionRadius);
     const snappedResolvedPosition = gridEnabled
       ? {
           x: snapMapCoordinate(resolvedPosition.x, selectedMap.width, gridSize),
@@ -949,7 +985,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const nextPosition = isMaster
       ? target
       : gridEnabled
-        ? (canMoveTokenAlongStep(currentPosition, snappedResolvedPosition, segments)
+        ? (canMoveTokenAlongStep(currentPosition, snappedResolvedPosition, segments, playerCollisionRadius)
             ? snappedResolvedPosition
             : currentPosition)
         : resolvedPosition;
@@ -1320,7 +1356,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       key={token.id}
                       data-vtt-token
                       className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
-                      style={{ left: token.x, top: token.y, background: token.color }}
+                      style={{ left: token.x, top: token.y, background: token.color, width: tokenSize, height: tokenSize, borderWidth: Math.max(1, tokenSize / 21) }}
                       title={token.name}
                       onPointerDown={(event) => startTokenDrag(event, token)}
                       onPointerMove={(event) => moveToken(event, token)}
