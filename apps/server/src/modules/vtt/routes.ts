@@ -797,15 +797,38 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         "SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
       ).get(campaignId, account.id) as { data_json: string } | undefined;
       let movementRange = 6;
+      let carryingCapacityKg = 30;
       if (characterRow) {
         try {
           const character = JSON.parse(characterRow.data_json) as Record<string, unknown>;
           const value = Number(character.movementRange);
           if (Number.isFinite(value)) movementRange = Math.max(1, Math.min(20, Math.trunc(value)));
+          const capacity = Number(character.carryingCapacityKg);
+          if (Number.isFinite(capacity)) carryingCapacityKg = Math.max(0, Math.min(10000, capacity));
         } catch {
           movementRange = 6;
+          carryingCapacityKg = 30;
         }
       }
+      const nowIso = new Date().toISOString();
+      const buffs = database.prepare(
+        "SELECT effect_type, effect_value FROM campaign_character_effects WHERE campaign_id = ? AND player_user_id = ? AND expires_at > ?",
+      ).all(campaignId, account.id) as Array<{ effect_type: string; effect_value: number }>;
+      const speedBonus = buffs.filter((effect) => effect.effect_type === "speed")
+        .reduce((total, effect) => total + Math.max(0, effect.effect_value), 0);
+      const celerityMultiplier = buffs.filter((effect) => effect.effect_type === "celerity")
+        .reduce((total, effect) => total * (1 + Math.max(0, effect.effect_value) / 100), 1);
+      const load = database.prepare(
+        "SELECT COALESCE(SUM(weight_kg * quantity), 0) AS inventory_weight FROM campaign_inventory_items WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaignId, account.id) as { inventory_weight: number };
+      const wallet = database.prepare(
+        "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaignId, account.id) as { balance_cp: number } | undefined;
+      const coinWeightKg = Math.max(0, (wallet?.balance_cp ?? 0) / 100 * 0.01);
+      const totalWeightKg = Math.max(0, Number(load.inventory_weight) || 0) + coinWeightKg;
+      const overloaded = totalWeightKg > carryingCapacityKg;
+      const effectiveMovement = Math.max(1, Math.floor((movementRange + speedBonus) * celerityMultiplier));
+      movementRange = overloaded ? Math.max(1, Math.floor(effectiveMovement / 3)) : effectiveMovement;
       const movementUnit = gridSizeOf(state);
       const requestedDistance = Math.hypot(x - oldX, y - oldY);
       if (requestedDistance > movementRange * movementUnit + 0.5) {
