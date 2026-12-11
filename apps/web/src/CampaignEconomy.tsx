@@ -535,7 +535,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 {data.players.map((player) => (
                   <article className="economy-player-card" key={player.playerId}>
                     <div className="economy-player-heading"><strong>{player.playerName}</strong><span>{formatCoins(player.balanceCp)}</span></div>
-                    <p>{player.inventory.length} item(ns) no inventário</p>
+                    <p>{player.inventory.length} item(ns) · carga {formatWeight(player.carrying?.totalWeightKg ?? 0)} / {formatWeight(player.carrying?.capacityKg ?? 30)}{player.carrying?.overloaded ? " · SOBRECARREGADO" : ""}</p>
                     <div className="economy-mini-inventory">
                       {player.inventory.length === 0 ? <span>Nenhum item</span> : player.inventory.map((item) => (
                         <span className="economy-mini-item" key={item.id} id={"source-inventory-" + item.id}>
@@ -608,8 +608,24 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 <label>Tipo de item<select value={catalogCategory} onChange={(event) => setCatalogCategory(event.target.value)}>
                   {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
                 </select></label>
-                <label className="economy-catalog-description">Descrição<textarea rows={3} value={catalogDescription} onChange={(event) => setCatalogDescription(event.target.value)} maxLength={1000} placeholder="Propriedades, efeitos, origem, peso ou observações…" /></label>
+                <label>Peso unitário (kg)<input type="number" min="0" max="10000" step="0.01" value={catalogWeightKg} onChange={(event) => setCatalogWeightKg(event.target.value)} /></label>
+                <label className="economy-catalog-description">Descrição<textarea rows={3} value={catalogDescription} onChange={(event) => setCatalogDescription(event.target.value)} maxLength={1000} placeholder="Propriedades, origem ou observações…" /></label>
               </div>
+              {catalogCategory === "consumable" && (
+                <div className="economy-catalog-effect">
+                  <div><strong>Efeito da poção</strong><span>Defina o que acontece quando o jogador usa este consumível.</span></div>
+                  <label>Tipo de efeito<select value={catalogEffectType} onChange={(event) => setCatalogEffectType(event.target.value)}>
+                    {effectOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select></label>
+                  {catalogEffectType !== "none" && (
+                    <>
+                      <label>Potência do efeito<input type="number" min="0.1" max="9999" step="0.5" value={catalogEffectValue} onChange={(event) => setCatalogEffectValue(event.target.value)} /></label>
+                      {catalogEffectType !== "heal" && <label>Duração (minutos)<input type="number" min="1" max="10080" step="1" value={catalogEffectDurationMinutes} onChange={(event) => setCatalogEffectDurationMinutes(event.target.value)} /></label>}
+                      <p className="help-text">{catalogEffectType === "heal" ? "Recupera esta quantidade de vida imediatamente. Um brilho verde aparece no token por alguns segundos." : catalogEffectType === "strength" ? "Adiciona este valor temporário ao atributo de força." : catalogEffectType === "speed" ? "Adiciona esta quantidade de casas ao deslocamento por movimento." : "Aumenta o deslocamento pelo percentual definido. Ex.: 50 significa +50%."}</p>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="economy-catalog-art-grid">
                 <div>
                   <CampaignImageField campaignId={campaignId} imageId={catalogInventoryImageId} onChange={setCatalogInventoryImageId} label="Arte do item · inventário" />
@@ -645,7 +661,8 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                   </div>
                   <div className="economy-catalog-card-copy">
                     <strong>{item.name}</strong>
-                    <span>{categoryLabels[item.category] || "Outro"}</span>
+                    <span>{categoryLabels[item.category] || "Outro"} · {formatWeight(item.weightKg || 0)}</span>
+                    {item.category === "consumable" && item.effectType !== "none" && <span className="economy-catalog-effect-tag">{effectLabels[item.effectType] || "Efeito"} · {item.effectValue}{item.effectType === "speed" ? " casas" : item.effectType === "celerity" ? "%" : ""} · {item.effectType === "heal" ? "instantâneo" : Math.round(item.effectDurationSeconds / 60) + " min"}</span>}
                     <p>{item.description || "Sem descrição."}</p>
                   </div>
                   <div className="economy-catalog-card-actions">
@@ -704,6 +721,19 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
 
           <section className="economy-section">
             <div className="character-section-heading"><div><h3>Sua mochila</h3><p>Arraste equipamentos até um espaço. No celular, selecione o espaço no próprio item.</p></div><span className="count-badge">{data.inventory.length}</span></div>
+            {data.carrying && (
+              <div className={data.carrying.overloaded ? "economy-carry-load overloaded" : "economy-carry-load"}>
+                <div><strong>{formatWeight(data.carrying.totalWeightKg)} / {formatWeight(data.carrying.capacityKg)}</strong><span>{data.carrying.overloaded ? "Carga excedida · movimento reduzido para 1/3" : "Capacidade de carga disponível"}</span></div>
+                <div className="economy-carry-track"><span style={{ width: Math.min(100, data.carrying.capacityKg > 0 ? data.carrying.totalWeightKg / data.carrying.capacityKg * 100 : 100) + "%" }} /></div>
+                <small>Itens: {formatWeight(data.carrying.inventoryWeightKg)} · Moedas: {formatWeight(data.carrying.coinWeightKg)} (10 g por PO equivalente)</small>
+              </div>
+            )}
+            {data.activeEffects.length > 0 && (
+              <div className="economy-active-effects">
+                <strong>Efeitos ativos</strong>
+                {data.activeEffects.map((effect) => <span key={effect.id}>{effect.name} · {effect.effectType === "speed" ? "+" + effect.value + " casas" : effect.effectType === "celerity" ? "+" + effect.value + "% movimento" : effect.effectType === "strength" ? "+" + effect.value + " força" : effect.name} · {Math.max(1, Math.ceil(effect.remainingSeconds / 60))} min</span>)}
+              </div>
+            )}
             {data.inventory.length === 0 ? <div className="empty-state compact-empty"><strong>Seu inventário está vazio</strong><p>O Mestre pode enviar itens ou você pode comprar na loja da campanha.</p></div> :
               <div className="economy-backpack-layout">
                 <div className="economy-backpack"><div className="backpack-heading"><span>✦</span><strong>Conteúdo da mochila</strong><small>{data.inventory.length} volumes</small></div><div className="economy-inventory-list">
@@ -711,7 +741,8 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                     const wearable = ["equipment", "weapon", "armor"].includes(item.category);
                     return <article className={selectedInventoryItemId === item.id ? "economy-inventory-card selected" : "economy-inventory-card"} key={item.id} id={"source-inventory-" + item.id} draggable={wearable} onDragStart={(event) => { event.dataTransfer.setData("text/plain", item.id); event.dataTransfer.effectAllowed = "move"; }} onClick={() => setSelectedInventoryItemId(item.id)}>
                       {item.imageAssetId ? <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} /> : <span className="backpack-item-glyph">{item.category === "weapon" ? "⚔" : item.category === "armor" ? "⬡" : item.category === "consumable" ? "⚗" : "✦"}</span>}
-                      <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · ×{item.quantity}{item.equipmentSlot ? " · Equipado" : ""}</span></div>
+                      <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · ×{item.quantity}{item.equipmentSlot ? " · Equipado" : ""} · {formatWeight(item.weightKg || 0)} cada</span></div>
+                      {item.category === "consumable" && <button type="button" className="economy-use-item-button" onClick={(event) => { event.stopPropagation(); useConsumable(item); }} disabled={busy || item.effectType === "none"}>Usar</button>}
                       {wearable && <select aria-label={"Equipar " + item.name} value={item.equipmentSlot ?? ""} onClick={(event) => event.stopPropagation()} onChange={(event) => equipItem(item, event.target.value || null)}><option value="">Mochila</option>{equipmentSlots.map(([slot, label]) => <option value={slot} key={slot}>{label}</option>)}</select>}
                     </article>;
                   })}
