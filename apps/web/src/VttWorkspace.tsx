@@ -3,7 +3,7 @@ import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
 
-type VttToken = { id: string; name: string; x: number; y: number; color: string; playerId?: string; portraitImageId?: string | null };
+type VttToken = { id: string; name: string; x: number; y: number; color: string; size?: number; playerId?: string; portraitImageId?: string | null };
 type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null; movementRange?: number; visionRange?: number } | null };
 type MapPoint = { x: number; y: number };
 type ExplorationPolygon = MapPoint[];
@@ -284,6 +284,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [fogCursor, setFogCursor] = useState<{ x: number; y: number } | null>(null);
   const [fogBrushSize, setFogBrushSize] = useState(150);
   const [gridSizeDraft, setGridSizeDraft] = useState(50);
+  const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
   const [exploredPolygons, setExploredPolygons] = useState<ExplorationPolygon[]>([]);
   const [explorationReady, setExplorationReady] = useState(false);
@@ -373,12 +374,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
     ? Number(gridConfig?.size)
     : 50;
-  const tokenSize = Number.isInteger(gridConfig?.tokenSize) && Number(gridConfig?.tokenSize) >= 20 && Number(gridConfig?.tokenSize) <= 200
+  const defaultTokenSize = Number.isInteger(gridConfig?.tokenSize) && Number(gridConfig?.tokenSize) >= 20 && Number(gridConfig?.tokenSize) <= 200
     ? Number(gridConfig?.tokenSize)
     : 42;
+  const selectedToken = tokens.find((token) => token.id === selectedTokenId) ?? null;
+  const selectedTokenSize = selectedToken?.size ?? defaultTokenSize;
   const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
   const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
-  const playerCollisionRadius = tokenCollisionRadius(tokenSize);
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
   const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
   const visionBlockers = useMemo(() => segments.filter((segment) =>
@@ -399,8 +401,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   useEffect(() => {
     setGridSizeDraft(gridSize);
-    setTokenSizeDraft(tokenSize);
-  }, [selectedMapId, gridSize, tokenSize]);
+    setSelectedTokenId(null);
+  }, [selectedMapId, gridSize]);
+
+  useEffect(() => {
+    setTokenSizeDraft(selectedTokenSize);
+  }, [selectedMapId, selectedTokenId, selectedTokenSize]);
 
   useEffect(() => {
     setExploredPolygons([]);
@@ -563,7 +569,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     try {
       const nextState = {
         ...selectedMap.state,
-        grid: { enabled: gridEnabled, size: gridSizeDraft, tokenSize: tokenSizeDraft },
+        grid: { enabled: gridEnabled, size: gridSizeDraft, tokenSize: defaultTokenSize },
       };
       await persistMap(selectedMap, { state: nextState });
     } catch (cause) {
@@ -574,12 +580,34 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
+  async function saveSelectedTokenSize() {
+    if (!selectedMap || !isMaster || !selectedToken) return;
+    setBusy(true);
+    setError("");
+    try {
+      const currentTokens = Array.isArray(latestMapState.current.tokens)
+        ? latestMapState.current.tokens as VttToken[]
+        : tokens;
+      const nextTokens = currentTokens.map((token) =>
+        token.id === selectedToken.id ? { ...token, size: Math.max(20, Math.min(200, Math.round(tokenSizeDraft))) } : token,
+      );
+      const nextState = { ...latestMapState.current, tokens: nextTokens };
+      latestMapState.current = nextState;
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar o tamanho do token.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleGrid() {
     if (!selectedMap || !isMaster) return;
     setBusy(true);
     setError("");
     try {
-      await persistMap(selectedMap, { state: { ...selectedMap.state, grid: { enabled: !gridEnabled, size: gridSizeDraft, tokenSize: tokenSizeDraft } } });
+      await persistMap(selectedMap, { state: { ...selectedMap.state, grid: { enabled: !gridEnabled, size: gridSizeDraft, tokenSize: defaultTokenSize } } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível atualizar a grade.");
     } finally {
@@ -975,7 +1003,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const currentPosition = { x: currentToken.x, y: currentToken.y };
     const resolvedPosition = isMaster
       ? target
-      : moveTokenWithCollision(currentPosition, target, segments, !gridEnabled, playerCollisionRadius);
+      : moveTokenWithCollision(currentPosition, target, segments, !gridEnabled, tokenCollisionRadius(currentToken.size ?? defaultTokenSize));
     const snappedResolvedPosition = gridEnabled
       ? {
           x: snapMapCoordinate(resolvedPosition.x, selectedMap.width, gridSize),
@@ -985,7 +1013,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const nextPosition = isMaster
       ? target
       : gridEnabled
-        ? (canMoveTokenAlongStep(currentPosition, snappedResolvedPosition, segments, playerCollisionRadius)
+        ? (canMoveTokenAlongStep(currentPosition, snappedResolvedPosition, segments, tokenCollisionRadius(currentToken.size ?? defaultTokenSize))
             ? snappedResolvedPosition
             : currentPosition)
         : resolvedPosition;
@@ -1203,8 +1231,26 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       />
                       <output>{gridSizeDraft}px</output>
                     </label>
+                    <button
+                      type="button"
+                      className="secondary-button compact-button"
+                      disabled={busy || gridSizeDraft === gridSize}
+                      onClick={() => void saveMapScale()}
+                    >
+                      Aplicar grade
+                    </button>
+                    <span className="vtt-scale-hint">A grade é configurada por mapa. Para mudar o tamanho, selecione um token no cenário.</span>
+                  </div>
+                )}
+              </div>
+                {isMaster && selectedToken && (
+                  <div className="vtt-token-size-controls" aria-label="Tamanho individual do token selecionado">
+                    <div className="vtt-token-size-heading">
+                      <strong>{selectedToken.name}</strong>
+                      <span>Personalizar tamanho deste token</span>
+                    </div>
                     <label className="vtt-scale-control">
-                      <span>Tamanho do token</span>
+                      <span>Diâmetro do token</span>
                       <input
                         type="range"
                         min="20"
@@ -1218,15 +1264,20 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <button
                       type="button"
                       className="secondary-button compact-button"
-                      disabled={busy || (gridSizeDraft === gridSize && tokenSizeDraft === tokenSize)}
-                      onClick={() => void saveMapScale()}
+                      disabled={busy || tokenSizeDraft === selectedTokenSize}
+                      onClick={() => void saveSelectedTokenSize()}
                     >
-                      Aplicar escala
+                      Aplicar ao token
                     </button>
-                    <span className="vtt-scale-hint">Ajuste a grade e os tokens para combinar com a escala desta imagem. A configuração fica salva neste mapa.</span>
+                    <button
+                      type="button"
+                      className="secondary-button compact-button"
+                      onClick={() => setSelectedTokenId(null)}
+                    >
+                      Fechar
+                    </button>
                   </div>
                 )}
-              </div>
               <div
                 ref={stageRef}
                 data-draw-mode={drawMode}
@@ -1387,21 +1438,29 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <small>{object.name} · {object.active ? (object.type === "mechanism" ? "Ativado" : "Aberto") : (object.type === "mechanism" ? "Desativado" : "Fechado")}</small>
                     </button>
                   ))}
-                  {tokens.map((token) => (
-                    <button
-                      type="button"
-                      key={token.id}
-                      data-vtt-token
-                      className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
-                      style={{ left: token.x, top: token.y, background: token.color, width: tokenSize, height: tokenSize, borderWidth: Math.max(1, tokenSize / 21) }}
-                      title={token.name}
-                      onPointerDown={(event) => startTokenDrag(event, token)}
-                      onPointerMove={(event) => moveToken(event, token)}
-                      onPointerUp={(event) => void finishTokenDrag(event)}
-                      onPointerCancel={(event) => void finishTokenDrag(event)}
-                      onClick={(event) => event.stopPropagation()}
-                    >{token.portraitImageId ? <img src={"/api/campaigns/" + campaignId + "/images/" + token.portraitImageId} alt="" /> : <span>{token.name.slice(0, 1).toUpperCase()}</span>}<small>{token.name}</small></button>
-                  ))}
+                  {tokens.map((token) => {
+                    const visualSize = Number.isInteger(token.size) && Number(token.size) >= 20 && Number(token.size) <= 200
+                      ? Number(token.size)
+                      : defaultTokenSize;
+                    return (
+                      <button
+                        type="button"
+                        key={token.id}
+                        data-vtt-token
+                        className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
+                        style={{ left: token.x, top: token.y, background: token.color, width: visualSize, height: visualSize, borderWidth: Math.max(1, visualSize / 21) }}
+                        title={token.name}
+                        onPointerDown={(event) => startTokenDrag(event, token)}
+                        onPointerMove={(event) => moveToken(event, token)}
+                        onPointerUp={(event) => void finishTokenDrag(event)}
+                        onPointerCancel={(event) => void finishTokenDrag(event)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (isMaster) setSelectedTokenId(token.id);
+                        }}
+                      >{token.portraitImageId ? <img src={"/api/campaigns/" + campaignId + "/images/" + token.portraitImageId} alt="" /> : <span>{token.name.slice(0, 1).toUpperCase()}</span>}<small>{token.name}</small></button>
+                    );
+                  })}
                 </div>
                 <div className="vtt-zoom-controls">
                   <button type="button" aria-label="Aumentar zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.min(2.5, value.zoom * 1.2) }))}>+</button>
