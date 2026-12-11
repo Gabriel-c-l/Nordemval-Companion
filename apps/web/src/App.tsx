@@ -5,6 +5,7 @@ import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 const CampaignEconomy = lazy(() => import("./CampaignEconomy").then((module) => ({ default: module.CampaignEconomy })));
 const CampaignLibrary = lazy(() => import("./CampaignLibrary").then((module) => ({ default: module.CampaignLibrary })));
+const VttWorkspace = lazy(() => import("./VttWorkspace").then((module) => ({ default: module.VttWorkspace })));
 const CharacterJournal = lazy(() => import("./CharacterJournal").then((module) => ({ default: module.CharacterJournal })));
 const Quests = lazy(() => import("./Quests").then((module) => ({ default: module.Quests })));
 const InvestigationBoard = lazy(() => import("./InvestigationBoard").then((module) => ({ default: module.InvestigationBoard })));
@@ -1013,6 +1014,7 @@ export default function App() {
         <div className="house-room-hub-heading"><span>✧ VOCÊ ESTÁ EM CASA ✧</span><h2>Onde vamos explorar?</h2><p>Escolha uma porta. Cada sala guarda uma parte desta campanha.</p></div>
         <div className="house-room-grid">
           <button type="button" className="house-room-card room-library" onClick={() => navigateSection("library")}><span className="room-object">▤</span><strong>A Grande Biblioteca</strong><small>Livros, mapas e registros</small></button>
+          <button type="button" className="house-room-card room-vtt" onClick={() => navigateSection("vtt")}><span className="room-object">⌖</span><strong>Mesa de Cartografia</strong><small>Mapas e cenários da campanha</small></button>
           <button type="button" className="house-room-card room-investigation" onClick={() => navigateSection("investigation")}><span className="room-object">⌕</span><strong>Gabinete dos Mistérios</strong><small>Pistas e ligações</small></button>
           <button type="button" className="house-room-card room-character" onClick={() => navigateSection("character")}><span className="room-object">♙</span><strong>Espelho do Herói</strong><small>Identidade e atributos</small></button>
           <button type="button" className="house-room-card room-economy" onClick={() => navigateSection("economy")}><span className="room-object">◈</span><strong>Sala do Espelho</strong><small>Mochila, equipamentos e lojas</small></button>
@@ -1410,6 +1412,12 @@ export default function App() {
             )}
           </section>
         )
+      )}
+
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "vtt" && (
+        <Suspense fallback={<section className="panel"><p>Carregando mesa virtual…</p></section>}>
+          <VttWorkspace campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+        </Suspense>
       )}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "library" && (
