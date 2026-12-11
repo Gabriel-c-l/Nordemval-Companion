@@ -1360,63 +1360,55 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                 </>
               )}
               <div className="vtt-stage-toolbar">
-                <div><h2>{selectedMap.name}</h2><span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado" : "Não publicado"}</span></div>
+                <div className="vtt-stage-title">
+                  <div className="vtt-stage-title-mark">✧</div>
+                  <div>
+                    <h2>{selectedMap.name}</h2>
+                    <span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado para a campanha" : "Rascunho privado"}</span>
+                  </div>
+                </div>
                 <div className="vtt-stage-actions">
-                  {isMaster && (
+                  {isBuilding && (
                     <>
                       <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => fileRef.current?.click()}>Importar mapa</button>
-                      <select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)} aria-label="Personagem para adicionar ao mapa">
-                        <option value="">Selecionar ficha…</option>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => fileRef.current?.click()}>Importar imagem</button>
+                      <select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)} aria-label="Ficha do personagem">
+                        <option value="">Adicionar personagem…</option>
                         {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
                       </select>
-                      <button type="button" className="secondary-button compact-button" disabled={busy || !selectedCharacterId} onClick={() => void addCharacterToken()}>Adicionar personagem</button>
-                    </>
-                  )}
-                  {isMaster ? (
-                    <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void toggleGrid()}>{gridEnabled ? "Desativar grade" : "Ativar grade"}</button>
-                  ) : gridEnabled ? <span className="vtt-grid-status">Grade ativa · {gridSize}px</span> : null}
-                  {isMaster && (
-                    <>
+                      <button type="button" className="secondary-button compact-button" disabled={busy || !selectedCharacterId} onClick={() => void addCharacterToken()}>Adicionar token</button>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void toggleGrid()}>{gridEnabled ? "Grade ligada" : "Ligar grade"}</button>
                       <select className="vtt-character-select" value={newObjectType} onChange={(event) => setNewObjectType(event.target.value as VttObject["type"])} aria-label="Tipo de objeto">
                         <option value="chest">Baú</option>
                         <option value="mechanism">Mecanismo</option>
                         <option value="lever">Alavanca secreta</option>
                       </select>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void addInteractiveObject()}>Adicionar objeto</button>
+                      <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void addInteractiveObject()}>+ Adicionar objeto</button>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void togglePublished(selectedMap)}>{selectedMap.published ? "Retirar publicação" : "Publicar mapa"}</button>
                     </>
                   )}
-                  <button type="button" className="secondary-button compact-button" onClick={() => setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / selectedMap.width, 480 / selectedMap.height) })}>Enquadrar</button>
-                  {isMaster && (
-                    <>
-                      <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void togglePublished(selectedMap)}>{selectedMap.published ? "Retirar dos jogadores" : "Publicar mapa"}</button>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>Excluir</button>
-                    </>
+                  {isPreviewing && (
+                    <label className="vtt-preview-character">
+                      <span>Visualizar como</span>
+                      <select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)}>
+                        <option value="">Escolher personagem…</option>
+                        {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
+                      </select>
+                    </label>
                   )}
+                  {!isBuilding && !isPreviewing && gridEnabled && <span className="vtt-grid-status">Grade · {gridSize}px</span>}
+                  <button type="button" className="secondary-button compact-button" onClick={() => setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / selectedMap.width, 480 / selectedMap.height) })}>Enquadrar mapa</button>
+                  {isBuilding && <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>Excluir mapa</button>}
                 </div>
-                {isMaster && (
-                  <div className="vtt-scale-controls" aria-label="Ajustes de escala do mapa">
+                {isBuilding && (
+                  <div className="vtt-scale-controls" aria-label="Ajustes da grade">
                     <label className="vtt-scale-control">
-                      <span>Tamanho do quadrado</span>
-                      <input
-                        type="range"
-                        min="20"
-                        max="200"
-                        step="1"
-                        value={gridSizeDraft}
-                        onChange={(event) => setGridSizeDraft(Number(event.target.value))}
-                      />
+                      <span>Tamanho da célula</span>
+                      <input type="range" min="20" max="200" step="1" value={gridSizeDraft} onChange={(event) => setGridSizeDraft(Number(event.target.value))} />
                       <output>{gridSizeDraft}px</output>
                     </label>
-                    <button
-                      type="button"
-                      className="secondary-button compact-button"
-                      disabled={busy || gridSizeDraft === gridSize}
-                      onClick={() => void saveMapScale()}
-                    >
-                      Aplicar grade
-                    </button>
-                    <span className="vtt-scale-hint">A grade alinha apenas os tokens. Paredes, portas, janelas e objetos mantêm suas posições no mapa.</span>
+                    <button type="button" className="secondary-button compact-button" disabled={busy || gridSizeDraft === gridSize} onClick={() => void saveMapScale()}>Aplicar tamanho</button>
+                    <span className="vtt-scale-hint">A grade afeta somente o movimento dos tokens; paredes, portas e objetos mantêm a posição exata.</span>
                   </div>
                 )}
               </div>
