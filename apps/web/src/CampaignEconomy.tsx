@@ -307,6 +307,75 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setGrantImageId(null);
   }
 
+  function saveCatalogItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (catalogName.trim().length < 2) {
+      setMessage("O item precisa ter um nome com pelo menos dois caracteres.");
+      return;
+    }
+    const body = {
+      name: catalogName,
+      description: catalogDescription,
+      category: catalogCategory,
+      inventoryImageAssetId: catalogInventoryImageId,
+      mapImageAssetId: catalogMapImageId,
+    };
+    const url = "/api/campaigns/" + campaignId + "/economy/items" + (catalogEditingId ? "/" + catalogEditingId : "");
+    void perform(() => request(url, {
+      method: catalogEditingId ? "PATCH" : "POST",
+      body: JSON.stringify(body),
+    }), catalogEditingId ? "Cadastro do item atualizado." : "Item cadastrado na campanha.");
+    setCatalogName("");
+    setCatalogDescription("");
+    setCatalogCategory("other");
+    setCatalogInventoryImageId(null);
+    setCatalogMapImageId(null);
+    setCatalogEditingId(null);
+  }
+
+  function editCatalogItem(item: CatalogItem) {
+    setCatalogEditingId(item.id);
+    setCatalogName(item.name);
+    setCatalogDescription(item.description);
+    setCatalogCategory(item.category);
+    setCatalogInventoryImageId(item.inventoryImageAssetId);
+    setCatalogMapImageId(item.mapImageAssetId);
+    document.getElementById("campaign-item-catalog-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function cancelCatalogEdit() {
+    setCatalogEditingId(null);
+    setCatalogName("");
+    setCatalogDescription("");
+    setCatalogCategory("other");
+    setCatalogInventoryImageId(null);
+    setCatalogMapImageId(null);
+  }
+
+  function deleteCatalogItem(item: CatalogItem) {
+    if (!window.confirm("Excluir o cadastro de " + item.name + "?")) return;
+    void perform(() => request("/api/campaigns/" + campaignId + "/economy/items/" + item.id, { method: "DELETE" }),
+      "Item removido do catálogo.");
+  }
+
+  function sendCatalogItemToPlayer(item: CatalogItem) {
+    const quantity = Number(catalogSendQuantity);
+    if (!selectedPlayerId || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+      setMessage("Selecione um jogador e informe uma quantidade válida.");
+      return;
+    }
+    void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + selectedPlayerId + "/inventory", {
+      method: "POST",
+      body: JSON.stringify({
+        name: item.name,
+        description: item.description,
+        category: item.category,
+        quantity,
+        imageAssetId: item.inventoryImageAssetId,
+      }),
+    }), item.name + " enviado para o inventário do jogador.");
+  }
+
   function createShopItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const priceGp = Number(shopPriceGp);
@@ -449,6 +518,74 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 </div>
               </div>
             )}
+          </section>
+
+          <section className="economy-section economy-item-catalog-section">
+            <div className="character-section-heading">
+              <div>
+                <h3>Acervo de itens da campanha</h3>
+                <p>Cadastre cada item uma vez. Depois você pode enviá-lo a um jogador ou colocá-lo fisicamente em qualquer mapa do VTT.</p>
+              </div>
+              <span className="count-badge">{data.catalogItems.length}</span>
+            </div>
+            <form id="campaign-item-catalog-form" className="economy-catalog-form" onSubmit={saveCatalogItem}>
+              <div className="economy-catalog-form-title">
+                <strong>{catalogEditingId ? "Editar item cadastrado" : "Novo item"}</strong>
+                {catalogEditingId && <button type="button" className="secondary-button compact-button" onClick={cancelCatalogEdit}>Cancelar edição</button>}
+              </div>
+              <div className="economy-catalog-fields">
+                <label>Nome do item<input value={catalogName} onChange={(event) => setCatalogName(event.target.value)} maxLength={100} placeholder="Ex.: Poção de cura menor" required /></label>
+                <label>Tipo de item<select value={catalogCategory} onChange={(event) => setCatalogCategory(event.target.value)}>
+                  {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+                </select></label>
+                <label className="economy-catalog-description">Descrição<textarea rows={3} value={catalogDescription} onChange={(event) => setCatalogDescription(event.target.value)} maxLength={1000} placeholder="Propriedades, efeitos, origem, peso ou observações…" /></label>
+              </div>
+              <div className="economy-catalog-art-grid">
+                <div>
+                  <CampaignImageField campaignId={campaignId} imageId={catalogInventoryImageId} onChange={setCatalogInventoryImageId} label="Arte do item · inventário" />
+                  <p className="help-text">Imagem detalhada que aparece na ficha e na mochila do personagem.</p>
+                </div>
+                <div>
+                  <CampaignImageField campaignId={campaignId} imageId={catalogMapImageId} onChange={setCatalogMapImageId} label="Ícone no mapa · PNG recortado" />
+                  <p className="help-text">Imagem usada quando o item estiver no chão do cenário. PNG transparente é recomendado.</p>
+                </div>
+              </div>
+              <div className="economy-catalog-submit">
+                <button className="primary-button" type="submit" disabled={busy || catalogName.trim().length < 2}>{catalogEditingId ? "Salvar alterações" : "Cadastrar item"}</button>
+                {catalogEditingId && <span className="help-text">As alterações também serão aplicadas às próximas colocações deste item.</span>}
+              </div>
+            </form>
+
+            <div className="economy-catalog-distribution">
+              <label>Enviar item para<select value={selectedPlayerId} onChange={(event) => setSelectedPlayerId(event.target.value)} disabled={data.players.length === 0}>
+                {data.players.length === 0 ? <option value="">Nenhum jogador</option> : data.players.map((player) => <option key={player.playerId} value={player.playerId}>{player.playerName}</option>)}
+              </select></label>
+              <label>Quantidade<input type="number" min="1" max="9999" value={catalogSendQuantity} onChange={(event) => setCatalogSendQuantity(event.target.value)} /></label>
+              <span className="help-text">Use o botão de envio em cada item para entregar uma cópia ao jogador selecionado.</span>
+            </div>
+
+            <div className="economy-catalog-list">
+              {data.catalogItems.length === 0 ? (
+                <div className="empty-state compact-empty"><strong>Nenhum item cadastrado</strong><p>Cadastre poções, armas, tesouros, itens de missão e outros objetos para reutilizá-los nos mapas.</p></div>
+              ) : data.catalogItems.map((item) => (
+                <article className="economy-catalog-card" key={item.id}>
+                  <div className="economy-catalog-card-art">
+                    {item.inventoryImageAssetId ? <img src={campaignImageUrl(campaignId, item.inventoryImageAssetId) ?? undefined} alt="" /> : <span>✧</span>}
+                    <span className="economy-catalog-map-art">{item.mapImageAssetId ? "PNG de mapa ✓" : "Sem PNG de mapa"}</span>
+                  </div>
+                  <div className="economy-catalog-card-copy">
+                    <strong>{item.name}</strong>
+                    <span>{categoryLabels[item.category] || "Outro"}</span>
+                    <p>{item.description || "Sem descrição."}</p>
+                  </div>
+                  <div className="economy-catalog-card-actions">
+                    <button className="primary-button compact-button" type="button" disabled={busy || !selectedPlayerId} onClick={() => sendCatalogItemToPlayer(item)}>Enviar ao jogador</button>
+                    <button className="secondary-button compact-button" type="button" disabled={busy} onClick={() => editCatalogItem(item)}>Editar</button>
+                    <button className="danger-button" type="button" disabled={busy} onClick={() => deleteCatalogItem(item)}>Excluir</button>
+                  </div>
+                </article>
+              ))}
+            </div>
           </section>
 
           <section className="economy-section">
