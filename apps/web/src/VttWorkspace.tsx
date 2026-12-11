@@ -745,11 +745,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setBusy(true);
     setError("");
     try {
-      const result = await request<{ map: VttMap }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/objects", {
+      const result = await request<{ map: VttMap; object: VttObject }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/objects", {
         method: "POST",
         body: JSON.stringify({ type: newObjectType }),
       });
       setMaps((current) => current.map((map) => map.id === selectedMap.id ? result.map : map));
+      setSelectedObjectId(result.object.id);
+      setSelectedSegmentId(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível adicionar o objeto.");
     } finally {
@@ -795,60 +797,30 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   function eraseAtPoint(point: { x: number; y: number }, radius: number) {
     const state = latestMapState.current;
     const currentSegments = Array.isArray(state.segments) ? state.segments as VttSegment[] : segments;
-    const nextSegments: VttSegment[] = [];
-    let changed = false;
-
-    for (const segment of currentSegments) {
-      const dx = segment.x2 - segment.x1;
-      const dy = segment.y2 - segment.y1;
-      const lengthSquared = dx * dx + dy * dy;
-      const length = Math.sqrt(lengthSquared);
-      if (length < 1) {
-        nextSegments.push(segment);
-        continue;
+    const currentObjects = Array.isArray(state.objects) ? state.objects as VttObject[] : objects;
+    const removedSegmentIds = new Set<string>();
+    const nextSegments = currentSegments.filter((segment) => {
+      if (pointToSegmentDistance(point.x, point.y, segment) <= radius) {
+        removedSegmentIds.add(segment.id);
+        return false;
       }
-
-      const t = Math.max(0, Math.min(1, ((point.x - segment.x1) * dx + (point.y - segment.y1) * dy) / lengthSquared));
-      const nearestX = segment.x1 + t * dx;
-      const nearestY = segment.y1 + t * dy;
-      const distance = Math.hypot(point.x - nearestX, point.y - nearestY);
-      if (distance > radius) {
-        nextSegments.push(segment);
-        continue;
-      }
-
-      const halfCut = Math.sqrt(Math.max(0, radius * radius - distance * distance)) / length;
-      const startT = Math.max(0, t - halfCut);
-      const endT = Math.min(1, t + halfCut);
-      const leftLength = startT * length;
-      const rightLength = (1 - endT) * length;
-      changed = true;
-
-      if (leftLength >= 6) {
-        nextSegments.push({
-          ...segment,
-          x2: segment.x1 + dx * startT,
-          y2: segment.y1 + dy * startT,
-        });
-      }
-      if (rightLength >= 6) {
-        nextSegments.push({
-          ...segment,
-          id: leftLength >= 6
-            ? "segment-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8)
-            : segment.id,
-          x1: segment.x1 + dx * endT,
-          y1: segment.y1 + dy * endT,
-        });
-      }
-    }
-
-    if (changed) {
-      const nextState = { ...state, segments: nextSegments };
-      latestMapState.current = nextState;
-      eraserChanged.current = true;
-      setMaps((current) => current.map((map) => map.id === selectedMap?.id ? { ...map, state: nextState } : map));
-    }
+      return true;
+    });
+    const nextObjects = currentObjects.filter((object) => Math.hypot(point.x - object.x, point.y - object.y) > radius + 18);
+    const objectsChanged = nextObjects.length !== currentObjects.length;
+    const segmentsChanged = removedSegmentIds.size > 0;
+    if (!objectsChanged && !segmentsChanged) return;
+    const cleanedObjects = nextObjects.map((object) =>
+      object.linkedSegmentId && removedSegmentIds.has(object.linkedSegmentId)
+        ? { ...object, linkedSegmentId: null }
+        : object,
+    );
+    const nextState = { ...state, segments: nextSegments, objects: cleanedObjects };
+    latestMapState.current = nextState;
+    eraserChanged.current = true;
+    setMaps((current) => current.map((map) => map.id === selectedMap?.id ? { ...map, state: nextState } : map));
+    if (selectedSegmentId && removedSegmentIds.has(selectedSegmentId)) setSelectedSegmentId(null);
+    if (!cleanedObjects.some((object) => object.id === selectedObjectId)) setSelectedObjectId(null);
   }
 
   function eraseAlongPath(from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -863,6 +835,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   async function interactWithSegment(segment: VttSegment) {
     if (!selectedMap || segment.type !== "door") return;
+    if (isMaster && workspaceMode === "build") {
+      setSelectedSegmentId(segment.id);
+      setSelectedSecretDoorId(segment.secret === true ? segment.id : null);
+      setSelectedObjectId(null);
+      setSelectedTokenId(null);
+      return;
+    }
+    if (isMaster && workspaceMode === "preview") return;
     if (isMaster && segment.secret === true) {
       setSelectedSecretDoorId(segment.id);
       setSelectedObjectId(null);
@@ -888,7 +868,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function beginStagePointer(event: PointerEvent<HTMLDivElement>) {
-    if (isMaster && (drawMode === "fog-reveal" || drawMode === "fog-hide") && fogEnabled) {
+    if (isBuilding && (drawMode === "fog-reveal" || drawMode === "fog-hide") && fogEnabled) {
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -906,7 +886,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       setFogCursor(point);
       return;
     }
-    if (isMaster && drawMode === "erase") {
+    if (isBuilding && drawMode === "erase") {
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -918,7 +898,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       eraseAtPoint(point, gridEnabled ? Math.max(12, gridSize * 0.32) : 16);
       return;
     }
-    if (isMaster && (drawMode === "wall" || drawMode === "door" || drawMode === "window")) {
+    if (isBuilding && (drawMode === "wall" || drawMode === "door" || drawMode === "window")) {
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -931,7 +911,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function moveStagePointer(event: PointerEvent<HTMLDivElement>) {
-    if (isMaster && (drawMode === "fog-reveal" || drawMode === "fog-hide")) {
+    if (isBuilding && (drawMode === "fog-reveal" || drawMode === "fog-hide")) {
       const point = pointOnMap(event.clientX, event.clientY, false);
       setFogCursor(point);
       if (fogPointerId.current === event.pointerId && lastFogPoint.current) {
@@ -948,7 +928,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       }
       return;
     }
-    if (isMaster && drawMode === "erase") {
+    if (isBuilding && drawMode === "erase") {
       const point = pointOnMap(event.clientX, event.clientY, false);
       setEraserCursor(point);
       if (eraserPointerId.current === event.pointerId && lastEraserPoint.current) {
@@ -963,7 +943,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       lastEraserPoint.current = point;
       return;
     }
-    if (drawingPointerId.current === event.pointerId && draftSegment) {
+    if (isBuilding && drawingPointerId.current === event.pointerId && draftSegment) {
       const point = pointOnMap(event.clientX, event.clientY, false);
       setDraftSegment({ ...draftSegment, x2: point.x, y2: point.y });
       return;
@@ -972,7 +952,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   async function finishStagePointer(event: PointerEvent<HTMLDivElement>) {
-    if (fogPointerId.current === event.pointerId && selectedMap) {
+    if (isBuilding && fogPointerId.current === event.pointerId && selectedMap) {
       fogPointerId.current = null;
       lastFogPoint.current = null;
       setFogCursor(null);
@@ -998,7 +978,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       }
       return;
     }
-    if (eraserPointerId.current === event.pointerId && selectedMap) {
+    if (isBuilding && eraserPointerId.current === event.pointerId && selectedMap) {
       eraserPointerId.current = null;
       lastEraserPoint.current = null;
       setEraserCursor(null);
@@ -1013,7 +993,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       }
       return;
     }
-    if (drawingPointerId.current === event.pointerId && draftSegment && selectedMap) {
+    if (isBuilding && drawingPointerId.current === event.pointerId && draftSegment && selectedMap) {
       drawingPointerId.current = null;
       setDraftSegment(null);
       const length = Math.hypot(draftSegment.x2 - draftSegment.x1, draftSegment.y2 - draftSegment.y1);
@@ -1032,6 +1012,61 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       return;
     }
     finishPan(event);
+  }
+
+  async function saveSelectedObjectSettings() {
+    if (!selectedMap || !isBuilding || !selectedObject) return;
+    const name = objectNameDraft.trim();
+    if (!name) {
+      setError("O objeto precisa ter um nome.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const currentObjects = Array.isArray(latestMapState.current.objects) ? latestMapState.current.objects as VttObject[] : objects;
+      const nextObjects = currentObjects.map((object) => object.id === selectedObject.id ? { ...object, name: name.slice(0, 48) } : object);
+      const nextState = { ...latestMapState.current, objects: nextObjects };
+      latestMapState.current = nextState;
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível editar o objeto.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSelectedElement() {
+    if (!selectedMap || !isBuilding || (!selectedObject && !selectedSegment)) return;
+    const description = selectedObject?.name ?? (selectedSegment?.type === "door" ? "porta" : selectedSegment?.type === "window" ? "janela" : "parede");
+    if (!window.confirm('Excluir "' + description + '" do cenário?')) return;
+    setBusy(true);
+    setError("");
+    try {
+      const currentObjects = Array.isArray(latestMapState.current.objects) ? latestMapState.current.objects as VttObject[] : objects;
+      const currentSegments = Array.isArray(latestMapState.current.segments) ? latestMapState.current.segments as VttSegment[] : segments;
+      const removedSegmentIds = new Set<string>();
+      const nextObjects = selectedObject ? currentObjects.filter((object) => object.id !== selectedObject.id) : currentObjects;
+      const nextSegments = selectedSegment ? currentSegments.filter((segment) => {
+        if (segment.id === selectedSegment.id) { removedSegmentIds.add(segment.id); return false; }
+        return true;
+      }) : currentSegments;
+      const cleanedObjects = nextObjects.map((object) =>
+        object.linkedSegmentId && removedSegmentIds.has(object.linkedSegmentId) ? { ...object, linkedSegmentId: null } : object,
+      );
+      const nextState = { ...latestMapState.current, objects: cleanedObjects, segments: nextSegments };
+      latestMapState.current = nextState;
+      await persistMap(selectedMap, { state: nextState });
+      setSelectedObjectId(null);
+      setSelectedSegmentId(null);
+      setSelectedSecretDoorId(null);
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível excluir o elemento.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function interactWithObject(object: VttObject) {
@@ -1079,7 +1114,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function startTokenDrag(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
-    if (!selectedMap || (!isMaster && token.playerId !== currentUserId) || (isMaster && drawMode !== "select")) return;
+    if (!selectedMap || (!isMaster && token.playerId !== currentUserId) || (isMaster && workspaceMode === "preview")) return;
     draggedObjectId.current = null;
     draggedTokenId.current = token.id;
     event.preventDefault();
@@ -1157,7 +1192,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function startObjectDrag(event: PointerEvent<HTMLButtonElement>, object: VttObject) {
-    if (!isMaster || !selectedMap || drawMode !== "select") return;
+    if (!isBuilding || !selectedMap || drawMode !== "select") return;
     draggedTokenId.current = null;
     draggedObjectId.current = object.id;
     objectDragMoved.current = false;
