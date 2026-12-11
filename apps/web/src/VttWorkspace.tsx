@@ -4,7 +4,9 @@ import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
 
 type VttToken = { id: string; name: string; x: number; y: number; color: string; playerId?: string; portraitImageId?: string | null };
-type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null } | null };
+type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null; movementRange?: number; visionRange?: number } | null };
+type MapPoint = { x: number; y: number };
+type ExplorationPolygon = MapPoint[];
 type VttObject = { id: string; type: "chest" | "mechanism"; name: string; x: number; y: number; active: boolean };
 type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean };
 type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: Array<{ x: number; y: number }> };
@@ -92,11 +94,11 @@ function raySegmentDistance(
   return distance;
 }
 
-function visibilityPolygonPath(
-  origin: { x: number; y: number },
+function visibilityPolygonPoints(
+  origin: MapPoint,
   radius: number,
   blockers: VttSegment[],
-): string {
+): MapPoint[] {
   const angles = new Set<number>();
   const rayCount = 240;
   for (let index = 0; index < rayCount; index++) {
@@ -125,10 +127,23 @@ function visibilityPolygonPath(
     };
   });
 
+  return points;
+}
+
+function polygonPath(points: MapPoint[]): string {
   if (points.length === 0) return "";
   return points.map((point, index) =>
     (index === 0 ? "M " : "L ") + point.x.toFixed(2) + " " + point.y.toFixed(2),
   ).join(" ") + " Z";
+}
+
+function boundedPolygon(points: MapPoint[], maximumPoints = 400): MapPoint[] {
+  if (points.length <= maximumPoints) return points;
+  const sampled: MapPoint[] = [];
+  for (let index = 0; index < maximumPoints; index++) {
+    sampled.push(points[Math.floor(index * points.length / maximumPoints)]);
+  }
+  return sampled;
 }
 
 const VTT_TOKEN_COLLISION_RADIUS = 25;
@@ -260,6 +275,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [fogDraft, setFogDraft] = useState<FogStroke | null>(null);
   const [fogCursor, setFogCursor] = useState<{ x: number; y: number } | null>(null);
   const [fogBrushSize, setFogBrushSize] = useState(150);
+  const [exploredPolygons, setExploredPolygons] = useState<ExplorationPolygon[]>([]);
+  const [explorationReady, setExplorationReady] = useState(false);
   const [error, setError] = useState("");
   const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
   const [dragging, setDragging] = useState<DragState>(null);
@@ -277,6 +294,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const fogPointerId = useRef<number | null>(null);
   const fogDraftRef = useRef<FogStroke | null>(null);
   const lastFogPoint = useRef<{ x: number; y: number } | null>(null);
+  const lastExplorationCenter = useRef<MapPoint | null>(null);
+  const explorationSaving = useRef(false);
 
   const loadMaps = useCallback(async () => {
     try {
@@ -331,20 +350,22 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     ? selectedMap.state.grid as { enabled?: boolean; size?: number }
     : null;
   const gridEnabled = gridConfig?.enabled === true;
-  const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
-    ? Number(gridConfig?.size)
+  const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig.size) >= 20 && Number(gridConfig.size) <= 200
+    ? Number(gridConfig.size)
     : 50;
-  const playerVisionPath = useMemo(() => {
-    if (isMaster || !fogEnabled) return "";
-    const playerToken = tokens.find((token) => token.playerId === currentUserId);
-    if (!playerToken) return "";
-    // Four grid cells by default, or 220 map units when the map has no grid.
-    const radius = gridEnabled ? gridSize * 4 : 220;
+  const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
+  const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
+  const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
+  const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
+  const playerVisionPolygon = useMemo(() => {
+    if (isMaster || !fogEnabled || !playerToken) return [];
+    const radius = (gridEnabled ? gridSize : 50) * visionRange;
     const visionBlockers = segments.filter((segment) =>
       segment.type === "wall" || (segment.type === "door" && segment.open !== true),
     );
-    return visibilityPolygonPath({ x: playerToken.x, y: playerToken.y }, radius, visionBlockers);
-  }, [isMaster, fogEnabled, tokens, currentUserId, gridEnabled, gridSize, segments]);
+    return visibilityPolygonPoints({ x: playerToken.x, y: playerToken.y }, radius, visionBlockers);
+  }, [isMaster, fogEnabled, playerToken, visionRange, gridEnabled, gridSize, segments]);
+  const playerVisionPath = useMemo(() => polygonPath(playerVisionPolygon), [playerVisionPolygon]);
   latestMapState.current = selectedMap?.state ?? {};
 
   useEffect(() => {
