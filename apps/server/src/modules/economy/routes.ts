@@ -162,11 +162,15 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       return;
     }
     const itemId = String(request.params.itemId);
-    if (database.prepare("SELECT 1 FROM campaign_vtt_ground_items WHERE campaign_id = ? AND catalog_item_id = ? LIMIT 1")
-      .get(campaign.id, itemId)) {
-      response.status(409).json({ error: "Este item está colocado em um mapa. Remova as cópias do mapa antes de excluir o cadastro." });
+    if (database.prepare(
+      "SELECT 1 FROM campaign_vtt_ground_items WHERE campaign_id = ? AND catalog_item_id = ? AND collected_by_player_id IS NULL LIMIT 1",
+    ).get(campaign.id, itemId)) {
+      response.status(409).json({ error: "Este item ainda está colocado em um mapa. Remova as cópias disponíveis antes de excluir o cadastro." });
       return;
     }
+    database.prepare(
+      "DELETE FROM campaign_vtt_ground_items WHERE campaign_id = ? AND catalog_item_id = ? AND collected_by_player_id IS NOT NULL",
+    ).run(campaign.id, itemId);
     const result = database.prepare("DELETE FROM campaign_item_catalog WHERE id = ? AND campaign_id = ?").run(itemId, campaign.id);
     if (!result.changes) {
       response.status(404).json({ error: "Item não encontrado no catálogo." });
