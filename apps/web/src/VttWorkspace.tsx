@@ -5,6 +5,7 @@ import "./VttWorkspace.css";
 
 type VttToken = { id: string; name: string; x: number; y: number; color: string; playerId?: string; portraitImageId?: string | null };
 type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null } | null };
+type VttObject = { id: string; type: "door" | "chest" | "mechanism"; name: string; x: number; y: number; active: boolean };
 type VttMap = {
   id: string;
   campaignId: string;
@@ -44,6 +45,17 @@ function mapTokens(map: VttMap): VttToken[] {
   return Array.isArray(tokens) ? tokens as VttToken[] : [];
 }
 
+function mapObjects(map: VttMap): VttObject[] {
+  const objects = map.state.objects;
+  return Array.isArray(objects) ? objects as VttObject[] : [];
+}
+
+function snapMapCoordinate(value: number, limit: number, size: number): number {
+  const half = size / 2;
+  const snapped = Math.round((value - half) / size) * size + half;
+  return Math.max(Math.min(half, limit / 2), Math.min(Math.max(half, limit - half), snapped));
+}
+
 export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
   const [characters, setCharacters] = useState<VttCharacter[]>([]);
@@ -52,7 +64,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [newMapName, setNewMapName] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [showGrid, setShowGrid] = useState(false);
+  const [newObjectType, setNewObjectType] = useState<VttObject["type"]>("door");
   const [error, setError] = useState("");
   const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
   const [dragging, setDragging] = useState<DragState>(null);
@@ -61,6 +73,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const fileRef = useRef<HTMLInputElement>(null);
   const latestMapState = useRef<Record<string, unknown>>({});
   const draggedTokenId = useRef<string | null>(null);
+  const draggedObjectId = useRef<string | null>(null);
+  const objectDragMoved = useRef(false);
 
   const loadMaps = useCallback(async () => {
     try {
@@ -103,6 +117,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
+  const objects = useMemo(() => selectedMap ? mapObjects(selectedMap) : [], [selectedMap]);
+  const gridConfig = selectedMap?.state.grid && typeof selectedMap.state.grid === "object"
+    ? selectedMap.state.grid as { enabled?: boolean; size?: number }
+    : null;
+  const gridEnabled = gridConfig?.enabled === true;
+  const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
+    ? Number(gridConfig?.size)
+    : 50;
   latestMapState.current = selectedMap?.state ?? {};
 
   useEffect(() => {
@@ -204,6 +226,47 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
 
+  async function toggleGrid() {
+    if (!selectedMap || !isMaster) return;
+    setBusy(true);
+    setError("");
+    try {
+      await persistMap(selectedMap, { state: { ...selectedMap.state, grid: { enabled: !gridEnabled, size: gridSize } } });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível atualizar a grade.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addInteractiveObject() {
+    if (!selectedMap || !isMaster) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ map: VttMap }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/objects", {
+        method: "POST",
+        body: JSON.stringify({ type: newObjectType }),
+      });
+      setMaps((current) => current.map((map) => map.id === selectedMap.id ? result.map : map));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível adicionar o objeto.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function interactWithObject(object: VttObject) {
+    if (!selectedMap) return;
+    setError("");
+    try {
+      await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/objects/" + object.id + "/interact", { method: "POST" });
+      await loadMaps();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível interagir com o objeto.");
+    }
+  }
+
   async function addCharacterToken() {
     if (!selectedMap || !isMaster || !selectedCharacterId) return;
     setBusy(true);
@@ -222,7 +285,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest("[data-vtt-token], .vtt-zoom-controls")) return;
+    if ((event.target as HTMLElement).closest("[data-vtt-token], [data-vtt-object], .vtt-zoom-controls")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     setPan({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: viewport.x, originY: viewport.y });
   }
@@ -249,12 +312,50 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
     const dx = (event.clientX - dragging.startX) / viewport.zoom;
     const dy = (event.clientY - dragging.startY) / viewport.zoom;
-    const updated = tokens.map((item) => item.id === token.id
-      ? { ...item, x: Math.max(0, Math.min(selectedMap.width, dragging.originX + dx)), y: Math.max(0, Math.min(selectedMap.height, dragging.originY + dy)) }
-      : item);
+    const rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
+    const rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
+    const nextX = gridEnabled ? snapMapCoordinate(rawX, selectedMap.width, gridSize) : rawX;
+    const nextY = gridEnabled ? snapMapCoordinate(rawY, selectedMap.height, gridSize) : rawY;
+    const updated = tokens.map((item) => item.id === token.id ? { ...item, x: nextX, y: nextY } : item);
     const nextState = { ...selectedMap.state, tokens: updated };
     latestMapState.current = nextState;
     setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: nextState } : map));
+  }
+
+  function startObjectDrag(event: PointerEvent<HTMLButtonElement>, object: VttObject) {
+    if (!isMaster || !selectedMap) return;
+    draggedObjectId.current = object.id;
+    objectDragMoved.current = false;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: object.x, originY: object.y });
+  }
+
+  function moveObject(event: PointerEvent<HTMLButtonElement>, object: VttObject) {
+    if (!isMaster || !dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
+    const dx = (event.clientX - dragging.startX) / viewport.zoom;
+    const dy = (event.clientY - dragging.startY) / viewport.zoom;
+    if (Math.abs(dx) + Math.abs(dy) > 3) objectDragMoved.current = true;
+    const rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
+    const rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
+    const nextX = gridEnabled ? snapMapCoordinate(rawX, selectedMap.width, gridSize) : rawX;
+    const nextY = gridEnabled ? snapMapCoordinate(rawY, selectedMap.height, gridSize) : rawY;
+    const updated = objects.map((item) => item.id === object.id ? { ...item, x: nextX, y: nextY } : item);
+    const nextState = { ...selectedMap.state, objects: updated };
+    latestMapState.current = nextState;
+    setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: nextState } : map));
+  }
+
+  async function finishObjectDrag(event: PointerEvent<HTMLButtonElement>) {
+    if (!draggedObjectId.current || !dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
+    setDragging(null);
+    draggedObjectId.current = null;
+    try {
+      await persistMap(selectedMap, { state: latestMapState.current });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do objeto.");
+      void loadMaps();
+    }
   }
 
   async function finishTokenDrag(event: PointerEvent<HTMLButtonElement>) {
@@ -342,7 +443,19 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <button type="button" className="secondary-button compact-button" disabled={busy || !selectedCharacterId} onClick={() => void addCharacterToken()}>Adicionar personagem</button>
                     </>
                   )}
-                  <button type="button" className="secondary-button compact-button" onClick={() => setShowGrid((value) => !value)}>{showGrid ? "Ocultar grade" : "Mostrar grade"}</button>
+                  {isMaster ? (
+                    <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void toggleGrid()}>{gridEnabled ? "Desativar grade" : "Ativar grade"}</button>
+                  ) : gridEnabled ? <span className="vtt-grid-status">Grade ativa · {gridSize}px</span> : null}
+                  {isMaster && (
+                    <>
+                      <select className="vtt-character-select" value={newObjectType} onChange={(event) => setNewObjectType(event.target.value as VttObject["type"])} aria-label="Tipo de objeto">
+                        <option value="door">Porta</option>
+                        <option value="chest">Baú</option>
+                        <option value="mechanism">Mecanismo</option>
+                      </select>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void addInteractiveObject()}>Adicionar objeto</button>
+                    </>
+                  )}
                   <button type="button" className="secondary-button compact-button" onClick={() => setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / selectedMap.width, 480 / selectedMap.height) })}>Enquadrar</button>
                   {isMaster && (
                     <>
@@ -354,7 +467,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
               </div>
               <div
                 ref={stageRef}
-                className={"vtt-map-stage vtt-editor-viewport" + (showGrid ? " with-grid" : "")}
+                className={"vtt-map-stage vtt-editor-viewport" + (gridEnabled ? " with-grid" : "")}
                 onPointerDown={startPan}
                 onPointerMove={movePan}
                 onPointerUp={finishPan}
@@ -367,7 +480,28 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   ) : (
                     <div className="vtt-no-background"><span>✧</span><strong>{selectedMap.name}</strong><p>Importe uma imagem para começar a montar este cenário.</p></div>
                   )}
-                  {showGrid && <div className="vtt-world-grid" aria-hidden="true" />}
+                  {gridEnabled && <div className="vtt-world-grid" style={{ backgroundSize: gridSize + "px " + gridSize + "px" }} aria-hidden="true" />}
+                  {objects.map((object) => (
+                    <button
+                      type="button"
+                      key={object.id}
+                      data-vtt-object
+                      className={"vtt-object vtt-object-" + object.type + (isMaster ? " editable" : "")}
+                      style={{ left: object.x, top: object.y }}
+                      title={object.name + " · " + (object.active ? "Ativo/aberto" : "Inativo/fechado")}
+                      onPointerDown={(event) => startObjectDrag(event, object)}
+                      onPointerMove={(event) => moveObject(event, object)}
+                      onPointerUp={(event) => { if (draggedObjectId.current) void finishObjectDrag(event); }}
+                      onPointerCancel={(event) => { if (draggedObjectId.current) void finishObjectDrag(event); }}
+                      onClick={() => {
+                        if (objectDragMoved.current) { objectDragMoved.current = false; return; }
+                        void interactWithObject(object);
+                      }}
+                    >
+                      <span>{object.type === "door" ? "🚪" : object.type === "chest" ? "📦" : "⚙️"}</span>
+                      <small>{object.name} · {object.active ? (object.type === "mechanism" ? "Ativado" : "Aberto") : (object.type === "mechanism" ? "Desativado" : "Fechado")}</small>
+                    </button>
+                  ))}
                   {tokens.map((token) => (
                     <button
                       type="button"
