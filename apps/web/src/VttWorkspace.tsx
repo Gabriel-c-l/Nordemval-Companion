@@ -1189,6 +1189,42 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     </>
                   )}
                 </div>
+                {isMaster && (
+                  <div className="vtt-scale-controls" aria-label="Ajustes de escala do mapa">
+                    <label className="vtt-scale-control">
+                      <span>Tamanho da casa</span>
+                      <input
+                        type="range"
+                        min="20"
+                        max="200"
+                        step="1"
+                        value={gridSizeDraft}
+                        onChange={(event) => setGridSizeDraft(Number(event.target.value))}
+                      />
+                      <output>{gridSizeDraft}px</output>
+                    </label>
+                    <label className="vtt-scale-control">
+                      <span>Tamanho do token</span>
+                      <input
+                        type="range"
+                        min="20"
+                        max="100"
+                        step="1"
+                        value={tokenSizeDraft}
+                        onChange={(event) => setTokenSizeDraft(Number(event.target.value))}
+                      />
+                      <output>{tokenSizeDraft}px</output>
+                    </label>
+                    <button
+                      type="button"
+                      className="secondary-button compact-button"
+                      disabled={busy || (gridSizeDraft === gridSize && tokenSizeDraft === tokenSize)}
+                      onClick={() => void saveMapScale()}
+                    >
+                      Aplicar escala
+                    </button>
+                  </div>
+                )}
               </div>
               <div
                 ref={stageRef}
