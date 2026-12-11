@@ -841,7 +841,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       const requestedDistance = Math.hypot(x - oldX, y - oldY);
       console.log("VTT_MOVE_DEBUG", JSON.stringify({ oldX, oldY, x, y, movementRange, movementUnit, requestedDistance, speedBonus, celerityMultiplier, totalWeightKg, carryingCapacityKg, grid: state.grid }));
       if (requestedDistance > movementRange * movementUnit + 0.5) {
-        response.status(409).json({ error: "Esse movimento ultrapassa o deslocamento disponível na sua ficha. [debug distance=" + requestedDistance + ", max=" + movementRange * movementUnit + ", movement=" + movementRange + ", unit=" + movementUnit + "]" });
+        response.status(409).json({ error: "Esse movimento ultrapassa o deslocamento disponível na sua ficha. [debug distance=" + requestedDistance + ", max=" + movementRange * movementUnit + ", movement=" + movementRange + ", unit=" + movementUnit + ", speed=" + speedBonus + ", celerity=" + celerityMultiplier + ", buffs=" + JSON.stringify(buffs) + "]" });
         return;
       }
     }
