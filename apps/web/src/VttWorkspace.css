@@ -83,3 +83,6 @@
 
 .vtt-drawing-tools button{min-width:78px}
 .vtt-segment:focus-visible{outline:2px solid #f3d08d;outline-offset:3px}
+
+.vtt-editor-viewport[data-draw-mode="erase"]{cursor:none}
+.vtt-eraser-cursor{position:absolute;z-index:8;border:1px solid rgba(244,205,143,.95);border-radius:50%;background:rgba(226,177,103,.18);box-shadow:0 0 0 1px rgba(20,16,12,.75),0 0 12px rgba(0,0,0,.45);transform:translate(-50%,-50%);pointer-events:none}
