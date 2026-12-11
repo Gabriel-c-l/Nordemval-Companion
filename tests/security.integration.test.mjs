@@ -419,6 +419,19 @@ test("security integration: campaign isolation, private data, files and sessions
         database.close();
       }
     };
+    const setTokenPosition = async (x, y) => {
+      const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+      try {
+        const row = database.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+        const state = JSON.parse(row.state_json);
+        const token = state.tokens.find((item) => item.id === "vtt-player-one-token");
+        token.x = x;
+        token.y = y;
+        database.prepare("UPDATE campaign_vtt_maps SET state_json = ? WHERE id = ?").run(JSON.stringify(state), mapId);
+      } finally {
+        database.close();
+      }
+    };
     const wall = { id: "vtt-test-wall", type: "wall", x1: 150, y1: 0, x2: 150, y2: 200 };
     const windowSegment = { id: "vtt-test-window", type: "window", x1: 150, y1: 0, x2: 150, y2: 200 };
     const closedDoor = { id: "vtt-test-door", type: "door", x1: 150, y1: 0, x2: 150, y2: 200, open: false };
@@ -428,6 +441,17 @@ test("security integration: campaign isolation, private data, files and sessions
       method: "POST", cookie: playerOne.cookie, body: { x: 200, y: 100 },
     });
     assert.equal(blockedByWall.response.status, 409, blockedByWall.text);
+
+    const blockedLongTeleport = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 350, y: 100 },
+    });
+    assert.equal(blockedLongTeleport.response.status, 409, blockedLongTeleport.text);
+
+    await setTokenPosition(145, 100);
+    const canMoveOutOfWallOverlap = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 120, y: 100 },
+    });
+    assert.equal(canMoveOutOfWallOverlap.response.status, 200, canMoveOutOfWallOverlap.text);
 
     await setSegments([windowSegment]);
     const blockedByWindow = await api.request(movePath, {
