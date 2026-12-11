@@ -121,6 +121,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       "INSERT INTO campaign_item_catalog (id, campaign_id, name, description, category, inventory_image_asset_id, map_image_asset_id, created_by_user_id, created_at, updated_at) " +
       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(id, campaign.id, item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, account.id, now, now);
+    emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.status(201).json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === id) });
   });
 
@@ -148,6 +149,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       "UPDATE campaign_item_catalog SET name = ?, description = ?, category = ?, inventory_image_asset_id = ?, map_image_asset_id = ?, updated_at = ? " +
       "WHERE id = ? AND campaign_id = ?",
     ).run(item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, now, itemId, campaign.id);
+    emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === itemId) });
   });
 
@@ -170,6 +172,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       response.status(404).json({ error: "Item não encontrado no catálogo." });
       return;
     }
+    emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.json({ ok: true });
   });
 
