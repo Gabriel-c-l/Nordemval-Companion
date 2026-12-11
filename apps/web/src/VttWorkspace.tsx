@@ -81,9 +81,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   const loadCharacters = useCallback(async () => {
     try {
-      const result = await request<{ characters: VttCharacter[] }>("/api/campaigns/" + campaignId + "/characters");
-      setCharacters(result.characters.filter((item) => item.character));
-      setSelectedCharacterId((current) => current || result.characters.find((item) => item.character)?.playerId || "");
+      const result = await request<{ characters?: VttCharacter[]; playerId?: string; character?: VttCharacter["character"] }>("/api/campaigns/" + campaignId + "/characters");
+      const available = result.characters ?? (result.playerId && result.character ? [{ playerId: result.playerId, playerName: result.character.name, character: result.character }] : []);
+      setCharacters(available.filter((item) => item.character));
+      setSelectedCharacterId((current) => current || available.find((item) => item.character)?.playerId || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível carregar as fichas.");
     }
@@ -197,25 +198,6 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       await loadMaps();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível excluir o mapa.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function addToken() {
-    if (!selectedMap || !isMaster) return;
-    const nextToken: VttToken = {
-      id: "token-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
-      name: "Personagem " + (tokens.length + 1),
-      x: selectedMap.width / 2,
-      y: selectedMap.height / 2,
-      color: ["#b58a55", "#7896a3", "#9b806f", "#8c9a72"][tokens.length % 4],
-    };
-    setBusy(true);
-    try {
-      await persistMap(selectedMap, { state: { ...selectedMap.state, tokens: [...tokens, nextToken] } });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível adicionar o token.");
     } finally {
       setBusy(false);
     }
