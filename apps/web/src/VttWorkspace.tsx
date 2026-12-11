@@ -7,7 +7,9 @@ type VttToken = { id: string; name: string; x: number; y: number; color: string;
 type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null } | null };
 type VttObject = { id: string; type: "chest" | "mechanism"; name: string; x: number; y: number; active: boolean };
 type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean };
-type DrawMode = "select" | "wall" | "door" | "window" | "erase";
+type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: Array<{ x: number; y: number }> };
+type FogState = { enabled: boolean; strokes: FogStroke[] };
+type DrawMode = "select" | "wall" | "door" | "window" | "erase" | "fog-reveal" | "fog-hide";
 type DraftSegment = { type: VttSegment["type"]; x1: number; y1: number; x2: number; y2: number };
 type VttMap = {
   id: string;
@@ -197,6 +199,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [drawMode, setDrawMode] = useState<DrawMode>("select");
   const [draftSegment, setDraftSegment] = useState<DraftSegment | null>(null);
   const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null);
+  const [fogDraft, setFogDraft] = useState<FogStroke | null>(null);
+  const [fogCursor, setFogCursor] = useState<{ x: number; y: number } | null>(null);
+  const [fogBrushSize, setFogBrushSize] = useState(150);
   const [error, setError] = useState("");
   const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
   const [dragging, setDragging] = useState<DragState>(null);
@@ -211,6 +216,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const eraserPointerId = useRef<number | null>(null);
   const lastEraserPoint = useRef<{ x: number; y: number } | null>(null);
   const eraserChanged = useRef(false);
+  const fogPointerId = useRef<number | null>(null);
+  const fogDraftRef = useRef<FogStroke | null>(null);
+  const lastFogPoint = useRef<{ x: number; y: number } | null>(null);
 
   const loadMaps = useCallback(async () => {
     try {
@@ -255,6 +263,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
   const objects = useMemo(() => selectedMap ? mapObjects(selectedMap) : [], [selectedMap]);
   const segments = useMemo(() => selectedMap ? mapSegments(selectedMap) : [], [selectedMap]);
+  const fogConfig = selectedMap?.state.fog && typeof selectedMap.state.fog === "object"
+    ? selectedMap.state.fog as Partial<FogState>
+    : null;
+  const fogEnabled = fogConfig?.enabled === true;
+  const fogStrokes = Array.isArray(fogConfig?.strokes) ? fogConfig.strokes : [];
+  const fogPreviewStrokes = fogDraft ? [...fogStrokes, fogDraft] : fogStrokes;
   const gridConfig = selectedMap?.state.grid && typeof selectedMap.state.grid === "object"
     ? selectedMap.state.grid as { enabled?: boolean; size?: number }
     : null;
@@ -393,6 +407,41 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
+
+  async function saveFogState(nextFog: FogState) {
+    if (!selectedMap || !isMaster) return;
+    const nextState = { ...selectedMap.state, fog: nextFog };
+    latestMapState.current = nextState;
+    setBusy(true);
+    setError("");
+    try {
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a névoa de guerra.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleFog() {
+    if (!selectedMap || !isMaster) return;
+    const enabled = !fogEnabled;
+    setDrawMode(enabled ? "fog-reveal" : "select");
+    void saveFogState({ enabled, strokes: fogStrokes });
+  }
+
+  function undoFogStroke() {
+    if (!fogEnabled || fogStrokes.length === 0) return;
+    void saveFogState({ enabled: true, strokes: fogStrokes.slice(0, -1) });
+  }
+
+  function revealWholeMap() {
+    if (!fogEnabled) return;
+    setDrawMode("select");
+    void saveFogState({ enabled: false, strokes: fogStrokes });
+  }
+
   function eraseAtPoint(point: { x: number; y: number }, radius: number) {
     const state = latestMapState.current;
     const currentSegments = Array.isArray(state.segments) ? state.segments as VttSegment[] : segments;
@@ -484,6 +533,24 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function beginStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (isMaster && (drawMode === "fog-reveal" || drawMode === "fog-hide") && fogEnabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const point = pointOnMap(event.clientX, event.clientY, false);
+      const stroke: FogStroke = {
+        id: "fog-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+        mode: drawMode === "fog-reveal" ? "reveal" : "hide",
+        radius: fogBrushSize / 2,
+        points: [point],
+      };
+      fogPointerId.current = event.pointerId;
+      fogDraftRef.current = stroke;
+      lastFogPoint.current = point;
+      setFogDraft(stroke);
+      setFogCursor(point);
+      return;
+    }
     if (isMaster && drawMode === "erase") {
       event.preventDefault();
       event.stopPropagation();
@@ -509,6 +576,23 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function moveStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (isMaster && (drawMode === "fog-reveal" || drawMode === "fog-hide")) {
+      const point = pointOnMap(event.clientX, event.clientY, false);
+      setFogCursor(point);
+      if (fogPointerId.current === event.pointerId && lastFogPoint.current) {
+        const distance = Math.hypot(point.x - lastFogPoint.current.x, point.y - lastFogPoint.current.y);
+        if (distance >= 2) {
+          const current = fogDraftRef.current;
+          if (current) {
+            const next = { ...current, points: [...current.points, point] };
+            fogDraftRef.current = next;
+            setFogDraft(next);
+          }
+          lastFogPoint.current = point;
+        }
+      }
+      return;
+    }
     if (isMaster && drawMode === "erase") {
       const point = pointOnMap(event.clientX, event.clientY, false);
       setEraserCursor(point);
@@ -533,6 +617,32 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   async function finishStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (fogPointerId.current === event.pointerId && selectedMap) {
+      fogPointerId.current = null;
+      lastFogPoint.current = null;
+      setFogCursor(null);
+      const stroke = fogDraftRef.current;
+      fogDraftRef.current = null;
+      setFogDraft(null);
+      if (stroke) {
+        const currentFog = latestMapState.current.fog && typeof latestMapState.current.fog === "object"
+          ? latestMapState.current.fog as FogState
+          : { enabled: true, strokes: [] };
+        const nextFog: FogState = {
+          enabled: true,
+          strokes: [...(Array.isArray(currentFog.strokes) ? currentFog.strokes : []), stroke],
+        };
+        const nextState = { ...latestMapState.current, fog: nextFog };
+        latestMapState.current = nextState;
+        try {
+          await persistMap(selectedMap, { state: nextState });
+        } catch (cause) {
+          await loadMaps();
+          setError(cause instanceof Error ? cause.message : "Não foi possível salvar a área revelada.");
+        }
+      }
+      return;
+    }
     if (eraserPointerId.current === event.pointerId && selectedMap) {
       eraserPointerId.current = null;
       lastEraserPoint.current = null;
@@ -780,6 +890,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
           {selectedMap ? (
             <>
               {isMaster && (
+                <>
                 <div className="vtt-drawing-tools" role="toolbar" aria-label="Ferramentas de desenho do mapa">
                   <span className="vtt-tools-label">DESENHAR</span>
                   {([
@@ -803,6 +914,20 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   ))}
                   {draftSegment && <button type="button" className="secondary-button compact-button" onClick={() => { drawingPointerId.current = null; setDraftSegment(null); }}>Cancelar desenho</button>}
                 </div>
+                <div className="vtt-drawing-tools vtt-fog-tools" role="toolbar" aria-label="Ferramentas de névoa de guerra">
+                  <span className="vtt-tools-label">NÉVOA DE GUERRA</span>
+                  <button type="button" className={"secondary-button compact-button" + (fogEnabled ? " selected-tool" : "")} disabled={busy} onClick={toggleFog}>{fogEnabled ? "Névoa ativada" : "Ativar névoa"}</button>
+                  {fogEnabled && (
+                    <>
+                      <button type="button" className={"secondary-button compact-button" + (drawMode === "fog-reveal" ? " selected-tool" : "")} aria-pressed={drawMode === "fog-reveal"} onClick={() => setDrawMode("fog-reveal")}>Revelar área</button>
+                      <button type="button" className={"secondary-button compact-button" + (drawMode === "fog-hide" ? " selected-tool" : "")} aria-pressed={drawMode === "fog-hide"} onClick={() => setDrawMode("fog-hide")}>Esconder área</button>
+                      <label className="vtt-fog-brush">Pincel <input type="range" min="40" max="300" step="10" value={fogBrushSize} onChange={(event) => setFogBrushSize(Number(event.target.value))} /> <span>{fogBrushSize}px</span></label>
+                      <button type="button" className="secondary-button compact-button" disabled={busy || fogStrokes.length === 0} onClick={undoFogStroke}>Desfazer</button>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={revealWholeMap}>Revelar tudo</button>
+                    </>
+                  )}
+                </div>
+                </>
               )}
               <div className="vtt-stage-toolbar">
                 <div><h2>{selectedMap.name}</h2><span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado" : "Não publicado"}</span></div>
@@ -847,7 +972,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                 onPointerMove={moveStagePointer}
                 onPointerUp={finishStagePointer}
                 onPointerCancel={finishStagePointer}
-                onPointerLeave={() => { if (!eraserPointerId.current) setEraserCursor(null); }}
+                onPointerLeave={() => {
+                  if (!eraserPointerId.current) setEraserCursor(null);
+                  if (fogPointerId.current === null) setFogCursor(null);
+                }}
                 onWheelCapture={zoomAt}
               >
                 <div className="vtt-world" style={{ width: selectedMap.width, height: selectedMap.height, transform: "translate(" + viewport.x + "px, " + viewport.y + "px) scale(" + viewport.zoom + ")" }}>
@@ -903,6 +1031,48 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       }}
                     />
                   )}
+                  {fogEnabled && (
+                    <svg
+                      className="vtt-fog-layer"
+                      width={selectedMap.width}
+                      height={selectedMap.height}
+                      viewBox={"0 0 " + selectedMap.width + " " + selectedMap.height}
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <mask id={"vtt-fog-mask-" + selectedMap.id} x="0" y="0" width={selectedMap.width} height={selectedMap.height} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
+                          <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="white" />
+                          {fogPreviewStrokes.map((stroke) => (
+                            stroke.points.length === 1 ? (
+                              <circle key={stroke.id} cx={stroke.points[0].x} cy={stroke.points[0].y} r={stroke.radius} fill={stroke.mode === "reveal" ? "black" : "white"} />
+                            ) : (
+                              <polyline
+                                key={stroke.id}
+                                points={stroke.points.map((point) => point.x + "," + point.y).join(" ")}
+                                fill="none"
+                                stroke={stroke.mode === "reveal" ? "black" : "white"}
+                                strokeWidth={stroke.radius * 2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            )
+                          ))}
+                        </mask>
+                      </defs>
+                      <rect
+                        x="0"
+                        y="0"
+                        width={selectedMap.width}
+                        height={selectedMap.height}
+                        fill="#080b0a"
+                        opacity={isMaster ? 0.34 : 0.985}
+                        mask={"url(#vtt-fog-mask-" + selectedMap.id + ")"}
+                      />
+                      {isMaster && (fogCursor || drawMode === "fog-reveal" || drawMode === "fog-hide") && fogCursor && (
+                        <circle className="vtt-fog-cursor" cx={fogCursor.x} cy={fogCursor.y} r={fogBrushSize / 2} />
+                      )}
+                    </svg>
+                  )}
                   {objects.map((object) => (
                     <button
                       type="button"
@@ -946,7 +1116,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar"  : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
+                <span className="vtt-canvas-hint">{isMaster && drawMode === "fog-reveal" ? "Arraste para revelar a área aos jogadores" : isMaster && drawMode === "fog-hide" ? "Arraste para cobrir a área novamente" : isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
               </div>
             </>
           ) : (
