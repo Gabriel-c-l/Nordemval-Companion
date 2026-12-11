@@ -704,6 +704,25 @@ test("security integration: campaign isolation, private data, files and sessions
     } finally {
       databaseAfterPotions.close();
     }
+    const debugDatabase = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+    let movementDebug;
+    try {
+      const characterRow = debugDatabase.prepare("SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?").get(campaignA, playerOne.account.id);
+      const mapRow = debugDatabase.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+      const walletRow = debugDatabase.prepare("SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?").get(campaignA, playerOne.account.id);
+      const loadRow = debugDatabase.prepare("SELECT COALESCE(SUM(weight_kg * quantity), 0) AS weight FROM campaign_inventory_items WHERE campaign_id = ? AND player_user_id = ?").get(campaignA, playerOne.account.id);
+      const effectRows = debugDatabase.prepare("SELECT effect_type, effect_value, expires_at FROM campaign_character_effects WHERE campaign_id = ? AND player_user_id = ?").all(campaignA, playerOne.account.id);
+      movementDebug = {
+        character: JSON.parse(characterRow.data_json),
+        token: JSON.parse(mapRow.state_json).tokens.find((token) => token.id === "vtt-player-one-token"),
+        wallet: walletRow,
+        inventoryWeight: loadRow.weight,
+        effects: effectRows,
+      };
+    } finally {
+      debugDatabase.close();
+    }
+    console.log("CARRY_MOVEMENT_DEBUG " + JSON.stringify(movementDebug));
     const buffedMovement = await api.request(movementPath, {
       method: "POST",
       cookie: playerOne.cookie,
