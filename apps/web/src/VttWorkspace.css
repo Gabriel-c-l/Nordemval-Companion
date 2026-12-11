@@ -337,3 +337,6 @@
 .vtt-create-map-folder input::placeholder{color:#807a6f}
 .vtt-create-map-folder input:focus{outline:1px solid rgba(197,165,104,.6);border-color:#b99a62}
 @media(max-width:720px){.vtt-create-map-folder{width:100%}.vtt-create-map-folder input{flex:1;min-width:0}}
+
+.vtt-workspace:fullscreen .vtt-create-map-folder,.vtt-workspace.is-fullscreen .vtt-create-map-folder{display:flex;min-width:240px;padding:0;border:0;background:transparent}
+.vtt-workspace:fullscreen .vtt-create-map-folder input,.vtt-workspace.is-fullscreen .vtt-create-map-folder input{min-width:130px;padding:.4rem .55rem}
