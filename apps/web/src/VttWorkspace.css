@@ -98,3 +98,13 @@
 .vtt-fog-cursor{fill:rgba(207,179,125,.12);stroke:#e4c68d;stroke-width:2;stroke-dasharray:7 5;vector-effect:non-scaling-stroke}
 .vtt-token{z-index:5}
 .vtt-editor-viewport[data-draw-mode="fog-reveal"],.vtt-editor-viewport[data-draw-mode="fog-hide"]{cursor:crosshair}
+
+
+/* Per-map calibration controls */
+.vtt-stage-toolbar{flex-wrap:wrap}
+.vtt-scale-controls{display:flex;align-items:center;gap:.85rem;flex-wrap:wrap;width:100%;padding:.65rem .75rem;border:1px solid rgba(210,190,150,.18);background:rgba(20,17,14,.34)}
+.vtt-scale-control{display:flex;align-items:center;gap:.55rem;min-width:190px;color:var(--text-muted,#aaa092);font-size:.72rem}
+.vtt-scale-control span{min-width:104px;color:var(--text-primary,#eee8dc)}
+.vtt-scale-control input{width:clamp(90px,12vw,170px);accent-color:#c5a568;cursor:pointer}
+.vtt-scale-control output{min-width:48px;color:#d8c39a;font-variant-numeric:tabular-nums}
+@media(max-width:850px){.vtt-scale-controls{align-items:stretch}.vtt-scale-control{width:100%;justify-content:space-between}.vtt-scale-control input{flex:1;max-width:none}}
