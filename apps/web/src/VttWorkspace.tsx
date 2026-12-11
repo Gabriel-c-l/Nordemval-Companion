@@ -678,7 +678,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         ? latestMapState.current.objects as VttObject[]
         : objects;
       const nextObjects = currentObjects.map((object) => object.id === selectedLever.id
-        ? { ...object, hidden: true, revealed: leverRevealedDraft, linkedSegmentId: leverDoorDraft || null }
+        ? { ...object, name: objectNameDraft.trim().slice(0, 48) || object.name, hidden: true, revealed: leverRevealedDraft, linkedSegmentId: leverDoorDraft || null }
         : object);
       const nextState = { ...latestMapState.current, objects: nextObjects };
       latestMapState.current = nextState;
@@ -1271,14 +1271,25 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   return (
-    <main className="vtt-workspace">
+    <main ref={workspaceRef} className={"vtt-workspace" + (isFullscreen ? " is-fullscreen" : "") + (isBuilding ? " mode-building" : isPreviewing ? " mode-preview" : " mode-play")}>
       <header className="vtt-heading">
         <div>
           <p className="eyebrow">MESA VIRTUAL · {campaignName}</p>
           <h1>Mapas da campanha</h1>
           <p>Prepare os cenários e escolha quando eles serão revelados à companhia.</p>
         </div>
-        <span className="vtt-status">ESTADO PERSISTENTE</span>
+        <div className="vtt-heading-actions">
+          {isMaster ? (
+            <nav className="vtt-mode-switch" aria-label="Modo do mestre">
+              <button type="button" className={workspaceMode === "build" ? "active" : ""} aria-pressed={workspaceMode === "build"} onClick={() => changeWorkspaceMode("build")}><span>⌘</span><strong>Construção</strong><small>Editar cenário</small></button>
+              <button type="button" className={workspaceMode === "preview" ? "active" : ""} aria-pressed={workspaceMode === "preview"} onClick={() => changeWorkspaceMode("preview")}><span>◉</span><strong>Visualização</strong><small>Ver como jogador</small></button>
+              <button type="button" className={workspaceMode === "play" ? "active" : ""} aria-pressed={workspaceMode === "play"} onClick={() => changeWorkspaceMode("play")}><span>⚄</span><strong>Jogo</strong><small>Controlar a sessão</small></button>
+            </nav>
+          ) : <span className="vtt-player-mode"><span>⚄</span> MODO DE JOGO</span>}
+          <button type="button" className="vtt-fullscreen-button" onClick={() => void toggleFullscreen()} title={isFullscreen ? "Sair da tela cheia" : "Abrir em tela cheia"}>
+            <span>{isFullscreen ? "⤢" : "⛶"}</span>{isFullscreen ? "Sair da tela cheia" : "Tela cheia"}
+          </button>
+        </div>
       </header>
 
       {error && <p className="vtt-error" role="alert">{error}</p>}
@@ -1307,10 +1318,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         <section className="vtt-stage-panel">
           {selectedMap ? (
             <>
-              {isMaster && (
+              {isBuilding && (
                 <>
-                <div className="vtt-drawing-tools" role="toolbar" aria-label="Ferramentas de desenho do mapa">
-                  <span className="vtt-tools-label">DESENHAR</span>
+                <div className="vtt-drawing-tools" role="toolbar" aria-label="Ferramentas de construção do cenário">
+                  <span className="vtt-tools-label">CONSTRUIR</span>
                   {([
                     ["select", "Selecionar"],
                     ["wall", "Parede"],
@@ -1409,7 +1420,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   </div>
                 )}
               </div>
-                {isMaster && selectedLever && (
+                {isBuilding && selectedLever && (
                   <div className="vtt-secret-controls" aria-label="Configuração da alavanca">
                     <div className="vtt-token-size-heading">
                       <strong>⚙ {selectedLever.name}</strong>
@@ -1431,7 +1442,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <button type="button" className="secondary-button compact-button" onClick={() => setSelectedObjectId(null)}>Fechar</button>
                   </div>
                 )}
-                {isMaster && selectedSecretDoor && (
+                {isBuilding && selectedSecretDoor && (
                   <div className="vtt-secret-controls" aria-label="Configuração da porta secreta">
                     <div className="vtt-token-size-heading">
                       <strong>Porta secreta</strong>
@@ -1444,7 +1455,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <button type="button" className="secondary-button compact-button" onClick={() => setSelectedSecretDoorId(null)}>Fechar</button>
                   </div>
                 )}
-                {isMaster && selectedToken && (
+                {isBuilding && selectedToken && (
                   <div className="vtt-token-size-controls" aria-label="Tamanho individual do token selecionado">
                     <div className="vtt-token-size-heading">
                       <strong>{selectedToken.name}</strong>
@@ -1500,8 +1511,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <div className="vtt-no-background"><span>✧</span><strong>{selectedMap.name}</strong><p>Importe uma imagem para começar a montar este cenário.</p></div>
                   )}
                   {gridEnabled && <div className="vtt-world-grid" style={{ backgroundSize: gridSize + "px " + gridSize + "px" }} aria-hidden="true" />}
-                  {segments.filter((segment) => isMaster || segment.type === "door" || segment.displayAsWall === true).map((segment) => {
-                    const displayType = segment.displayAsWall ? "wall" : segment.type;
+                  {segments.filter((segment) => playerPerspective
+                    ? segment.type === "door" || segment.displayAsWall === true || (segment.secret === true && segment.revealed !== true)
+                    : true).map((segment) => {
+                    const secretLooksLikeWall = playerPerspective && (segment.displayAsWall === true || segment.secret === true);
+                    const displayType = secretLooksLikeWall ? "wall" : segment.type;
                     const dx = segment.x2 - segment.x1;
                     const dy = segment.y2 - segment.y1;
                     const length = Math.hypot(dx, dy);
@@ -1513,19 +1527,26 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         data-vtt-segment
                         aria-label={segment.displayAsWall ? "Parede" : segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
                         title={segment.displayAsWall && !isMaster ? "Parede" : segment.secret ? "Porta secreta · clique para configurar" : segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
-                        className={"vtt-segment vtt-segment-" + displayType + (segment.type === "door" && segment.open && !segment.displayAsWall ? " open" : "") + (isMaster && segment.secret ? " secret" : "") + (isMaster && selectedSecretDoorId === segment.id ? " selected" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
+                        className={"vtt-segment vtt-segment-" + displayType + (segment.type === "door" && segment.open && !secretLooksLikeWall ? " open" : "") + (isBuilding && segment.secret ? " secret" : "") + (isBuilding && selectedSegmentId === segment.id ? " selected" : "") + (drawMode === "erase" && isBuilding ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
                         onPointerDown={(event) => {
-                          if (!isMaster || drawMode === "select") event.stopPropagation();
+                          if (isBuilding || playerPerspective) event.stopPropagation();
                         }}
                         onClick={(event) => {
                           event.stopPropagation();
-                          if (segment.type === "door" && drawMode === "select") void interactWithSegment(segment);
+                          if (isBuilding) {
+                            setSelectedSegmentId(segment.id);
+                            setSelectedSecretDoorId(segment.type === "door" && segment.secret === true ? segment.id : null);
+                            setSelectedObjectId(null);
+                            setSelectedTokenId(null);
+                          } else if (!isPreviewing && segment.type === "door") {
+                            void interactWithSegment(segment);
+                          }
                         }}
                       />
                     );
                   })}
-                  {eraserCursor && isMaster && drawMode === "erase" && (
+                  {eraserCursor && isBuilding && drawMode === "erase" && (
                     <div
                       className="vtt-eraser-cursor"
                       style={{
@@ -1536,7 +1557,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       }}
                     />
                   )}
-                  {draftSegment && isMaster && (
+                  {draftSegment && isBuilding && (
                     <div
                       className={"vtt-segment vtt-segment-preview vtt-segment-" + draftSegment.type}
                       style={{
@@ -1558,7 +1579,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <defs>
                         <mask id={"vtt-fog-mask-" + selectedMap.id} x="0" y="0" width={selectedMap.width} height={selectedMap.height} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
                           <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="white" />
-                          {!isMaster && exploredPolygons.map((polygon, index) => (
+                          {playerPerspective && !isPreviewing && exploredPolygons.map((polygon, index) => (
                             <path key={"explored-" + index} d={polygonPath(polygon)} fill="black" />
                           ))}
                           {playerVisionPath && <path d={playerVisionPath} fill="black" />}
@@ -1580,7 +1601,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         </mask>
                         <mask id={"vtt-memory-mask-" + selectedMap.id} x="0" y="0" width={selectedMap.width} height={selectedMap.height} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
                           <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="black" />
-                          {!isMaster && exploredPolygons.map((polygon, index) => (
+                          {playerPerspective && !isPreviewing && exploredPolygons.map((polygon, index) => (
                             <path key={"memory-" + index} d={polygonPath(polygon)} fill="white" />
                           ))}
                           {playerVisionPath && <path d={playerVisionPath} fill="black" />}
@@ -1601,7 +1622,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                           ))}
                         </mask>
                       </defs>
-                      {!isMaster && (
+                      {playerPerspective && !isPreviewing && (
                         <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="#080b0a" opacity="0.48" mask={"url(#vtt-memory-mask-" + selectedMap.id + ")"} />
                       )}
                       <rect
@@ -1610,34 +1631,37 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         width={selectedMap.width}
                         height={selectedMap.height}
                         fill="#080b0a"
-                        opacity={isMaster ? 0.34 : 0.985}
+                        opacity={playerPerspective ? 0.985 : 0.34}
                         mask={"url(#vtt-fog-mask-" + selectedMap.id + ")"}
                       />
-                      {isMaster && (fogCursor || drawMode === "fog-reveal" || drawMode === "fog-hide") && fogCursor && (
+                      {isBuilding && (fogCursor || drawMode === "fog-reveal" || drawMode === "fog-hide") && fogCursor && (
                         <circle className="vtt-fog-cursor" cx={fogCursor.x} cy={fogCursor.y} r={fogBrushSize / 2} />
                       )}
                     </svg>
                   )}
-                  {objects.map((object) => (
+                  {objects.filter((object) => !playerPerspective || object.hidden !== true || object.revealed === true).map((object) => (
                     <button
                       type="button"
                       key={object.id}
                       data-vtt-object
-                      className={"vtt-object vtt-object-" + object.type + (object.active ? " active" : "") + (isMaster ? " editable" : "")}
+                      className={"vtt-object vtt-object-" + object.type + (object.active ? " active" : "") + (isBuilding ? " editable" : "") + (isBuilding && selectedObjectId === object.id ? " selected" : "")}
                       style={{ left: object.x, top: object.y }}
                       title={object.name + " · " + (object.active ? "Ativo/aberto" : "Inativo/fechado")}
-                      onPointerDown={(event) => startObjectDrag(event, object)}
+                      onPointerDown={(event) => { if (isBuilding) startObjectDrag(event, object); }}
                       onPointerMove={(event) => moveObject(event, object)}
                       onPointerUp={(event) => { if (draggedObjectId.current) void finishObjectDrag(event); }}
                       onPointerCancel={(event) => { if (draggedObjectId.current) void finishObjectDrag(event); }}
                       onClick={() => {
                         if (drawMode !== "select") return;
                         if (objectDragMoved.current) { objectDragMoved.current = false; return; }
-                        if (isMaster && object.type === "lever") {
+                        if (isBuilding) {
                           setSelectedObjectId(object.id);
+                          setSelectedSegmentId(null);
                           setSelectedSecretDoorId(null);
+                          setSelectedTokenId(null);
                           return;
                         }
+                        if (isPreviewing) return;
                         void interactWithObject(object);
                       }}
                     >
