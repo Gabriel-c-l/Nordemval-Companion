@@ -189,6 +189,89 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     response.json({ map: mapToApi(row) });
   });
 
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/tokens", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || campaign.owner_user_id !== account.id || account.role !== "master") {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const playerId = typeof request.body?.playerId === "string" ? request.body.playerId : "";
+    const map = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?").get(mapId, campaignId) as VttMapRow | undefined;
+    const member = database.prepare(
+      "SELECT u.display_name, c.data_json FROM campaign_members m INNER JOIN users u ON u.id = m.user_id INNER JOIN campaign_characters c ON c.campaign_id = m.campaign_id AND c.player_user_id = m.user_id WHERE m.campaign_id = ? AND m.user_id = ? AND u.role = 'player'"
+    ).get(campaignId, playerId) as { display_name: string; data_json: string } | undefined;
+    if (!map || !member) {
+      response.status(404).json({ error: "Jogador ou ficha não encontrada nesta campanha." });
+      return;
+    }
+    const character = JSON.parse(member.data_json) as { name?: string; portraitImageId?: string | null };
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+    if (tokens.some((token) => token.playerId === playerId)) {
+      response.status(409).json({ error: "Este personagem já possui um token neste mapa." });
+      return;
+    }
+    const token = {
+      id: randomUUID(),
+      playerId,
+      name: typeof character.name === "string" && character.name.trim() ? character.name.trim() : member.display_name,
+      portraitImageId: typeof character.portraitImageId === "string" ? character.portraitImageId : null,
+      x: map.width / 2,
+      y: map.height / 2,
+      color: "#8d9c79",
+    };
+    const nextState = { ...state, tokens: [...tokens, token] };
+    database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextState), new Date().toISOString(), mapId);
+    emitMapUpdate(campaignId, mapId);
+    const updated = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(mapId) as VttMapRow;
+    response.status(201).json({ map: mapToApi(updated), token });
+  });
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/tokens/:tokenId/move", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const tokenId = String(request.params.tokenId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const map = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?").get(mapId, campaignId) as VttMapRow | undefined;
+    if (!map || !map.is_published) {
+      response.status(404).json({ error: "Mapa não encontrado ou não publicado." });
+      return;
+    }
+    const x = Number(request.body?.x);
+    const y = Number(request.body?.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      response.status(400).json({ error: "Posição do token inválida." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+    const token = tokens.find((item) => item.id === tokenId);
+    if (!token || (account.role !== "master" && token.playerId !== account.id)) {
+      response.status(403).json({ error: "Você só pode mover o token do seu personagem." });
+      return;
+    }
+    if (account.role === "master" && campaign.owner_user_id !== account.id) {
+      response.status(403).json({ error: "Você não administra esta campanha." });
+      return;
+    }
+    token.x = Math.max(0, Math.min(map.width, x));
+    token.y = Math.max(0, Math.min(map.height, y));
+    database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(state), new Date().toISOString(), mapId);
+    emitMapUpdate(campaignId, mapId);
+    response.json({ ok: true, token });
+  });
+
   app.delete("/api/campaigns/:campaignId/vtt/maps/:mapId", requireAuth, (request, response) => {
     const account = getAccount(request);
     const campaignId = String(request.params.campaignId);
