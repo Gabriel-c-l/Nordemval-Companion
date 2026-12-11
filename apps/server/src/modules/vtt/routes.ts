@@ -402,7 +402,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     } catch {
       stored = [];
     }
-    const combined = [...stored, ...nextPolygons].slice(-1200);
+    const combined = [...stored, ...nextPolygons].slice(-320);
     const serialized = JSON.stringify(combined);
     if (serialized.length > 1_800_000) {
       response.status(413).json({ error: "O histórico de exploração deste mapa atingiu o limite de armazenamento." });
