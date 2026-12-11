@@ -47,6 +47,12 @@ function gridSizeOf(state: VttStateObject): number {
   return Number.isInteger(size) && size >= 20 && size <= 200 ? size : 50;
 }
 
+function gridTokenSizeOf(state: VttStateObject): number {
+  const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
+  const size = Number(grid.tokenSize);
+  return Number.isInteger(size) && size >= 20 && size <= 100 ? size : 42;
+}
+
 function snapToGrid(value: number, limit: number, size: number): number {
   const half = size / 2;
   const snapped = Math.round((value - half) / size) * size + half;
@@ -66,11 +72,13 @@ function pointToSegmentDistance(px: number, py: number, x1: number, y1: number, 
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: number): VttStateObject {
+function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: number, snapExisting = true): VttStateObject {
   const grid = input.grid && typeof input.grid === "object" ? input.grid as Record<string, unknown> : {};
   const enabled = grid.enabled === true;
   const size = gridSizeOf(input);
-  if (!enabled) return { ...input, grid: { enabled: false, size } };
+  const tokenSize = gridTokenSizeOf(input);
+  if (!enabled) return { ...input, grid: { enabled: false, size, tokenSize } };
+  if (!snapExisting) return { ...input, grid: { enabled: true, size, tokenSize } };
 
   const snapItems = (items: unknown) => Array.isArray(items)
     ? items.map((item) => {
@@ -96,7 +104,7 @@ function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: n
       };
     })
     : input.segments;
-  return { ...input, grid: { enabled: true, size }, tokens: snapItems(input.tokens), objects: snapItems(input.objects), segments };
+  return { ...input, grid: { enabled: true, size, tokenSize }, tokens: snapItems(input.tokens), objects: snapItems(input.objects), segments };
 }
 
 
@@ -263,11 +271,19 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       : request.body.backgroundAssetId;
     const width = request.body?.width === undefined ? existing.width : Number(request.body.width);
     const height = request.body?.height === undefined ? existing.height : Number(request.body.height);
+    const previousState = JSON.parse(existing.state_json) as Record<string, unknown>;
     const rawState = request.body?.state === undefined
-      ? JSON.parse(existing.state_json) as Record<string, unknown>
+      ? previousState
       : request.body.state;
+    const previousGrid = previousState.grid && typeof previousState.grid === "object"
+      ? previousState.grid as Record<string, unknown> : {};
+    const nextGrid = rawState && typeof rawState === "object" && !Array.isArray(rawState) &&
+      (rawState as Record<string, unknown>).grid && typeof (rawState as Record<string, unknown>).grid === "object"
+      ? (rawState as Record<string, unknown>).grid as Record<string, unknown> : {};
+    const recalibratingEnabledGrid = previousGrid.enabled === true && nextGrid.enabled === true &&
+      gridSizeOf(previousState) !== gridSizeOf(rawState as Record<string, unknown>);
     const state = rawState && typeof rawState === "object" && !Array.isArray(rawState)
-      ? normalizeVttState(rawState as Record<string, unknown>, width, height)
+      ? normalizeVttState(rawState as Record<string, unknown>, width, height, !recalibratingEnabledGrid)
       : rawState;
 
     if (name.length < 2 || name.length > 80) {
@@ -510,7 +526,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
           movementRange = 6;
         }
       }
-      const movementUnit = gridConfig.enabled === true ? gridSizeOf(state) : 50;
+      const movementUnit = gridSizeOf(state);
       const requestedDistance = Math.hypot(x - oldX, y - oldY);
       if (requestedDistance > movementRange * movementUnit + 0.5) {
         response.status(409).json({ error: "Esse movimento ultrapassa o deslocamento disponível na sua ficha." });
@@ -532,7 +548,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         const endDistance = pointToSegmentDistance(x, y, segment.x1, segment.y1, segment.x2, segment.y2);
         // Check the entire swept path, not only the destination. This prevents a long drag
         // from teleporting through a barrier and ending far away on the other side.
-        const collisionRadius = 25;
+        const collisionRadius = Math.max(12, gridTokenSizeOf(state) / 2 + 4);
         const crossesToTheOtherSide = segmentSidesChange(
           oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2,
         );
