@@ -571,11 +571,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const celerityMultiplier = activeMovementEffects
     .filter((effect) => effect.effectType === "celerity")
     .reduce((total, effect) => total * (1 + Math.max(0, effect.value) / 100), 1);
-  const activeBaseMovement = Math.max(1, Math.min(20, (currentCharacter?.movementRange ?? 6) + movementSpeedBonus));
-  const activeMovement = Math.max(1, Math.floor(activeBaseMovement * celerityMultiplier));
-  const movementRange = activeCharacterData?.carrying?.overloaded
-    ? Math.max(1, Math.floor(activeMovement / 3))
-    : activeMovement;
+  const baseMovement = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
+  const movementAfterLoad = activeCharacterData?.carrying?.overloaded
+    ? Math.max(1, Math.floor(baseMovement / 3))
+    : baseMovement;
+  const movementRange = Math.max(1, Math.floor((movementAfterLoad + movementSpeedBonus) * celerityMultiplier));
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
   const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
   const previewCharacter = characters.find((item) => item.playerId === selectedCharacterId)?.character ?? null;
