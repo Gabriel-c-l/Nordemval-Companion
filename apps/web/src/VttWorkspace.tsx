@@ -843,11 +843,6 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       return;
     }
     if (isMaster && workspaceMode === "preview") return;
-    if (isMaster && segment.secret === true) {
-      setSelectedSecretDoorId(segment.id);
-      setSelectedObjectId(null);
-      return;
-    }
     setError("");
     try {
       await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/segments/" + segment.id + "/interact", { method: "POST" });
@@ -1416,8 +1411,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <div className="vtt-secret-controls" aria-label="Configuração da alavanca">
                     <div className="vtt-token-size-heading">
                       <strong>⚙ {selectedLever.name}</strong>
-                      <span>Alavanca · escolha quando os jogadores podem encontrá-la e qual porta ela controla.</span>
+                      <span>Alavanca · edite o nome, a descoberta e a porta que ela controla.</span>
                     </div>
+                    <label className="vtt-inspector-field">
+                      <span>Nome do objeto</span>
+                      <input value={objectNameDraft} maxLength={48} onChange={(event) => setObjectNameDraft(event.target.value)} />
+                    </label>
                     <label className="vtt-secret-visibility">
                       <input type="checkbox" checked={leverRevealedDraft} onChange={(event) => setLeverRevealedDraft(event.target.checked)} />
                       Revelada aos jogadores
@@ -1429,8 +1428,24 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         {secretDoors.map((door) => <option key={door.id} value={door.id}>Porta secreta · {Math.round(door.x1)}, {Math.round(door.y1)}</option>)}
                       </select>
                     </label>
-                    <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void saveSelectedLeverSettings()}>Salvar alavanca</button>
-                    <button type="button" className="secondary-button compact-button" disabled={busy || !selectedLever.linkedSegmentId} onClick={() => void activateSelectedLever()}>Acionar alavanca</button>
+                    <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void saveSelectedLeverSettings()}>Salvar alterações</button>
+                    <button type="button" className="secondary-button compact-button" disabled={busy || !selectedLever.linkedSegmentId} onClick={() => void activateSelectedLever()}>Testar alavanca</button>
+                    <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteSelectedElement()}>Excluir objeto</button>
+                    <button type="button" className="secondary-button compact-button" onClick={() => setSelectedObjectId(null)}>Fechar</button>
+                  </div>
+                )}
+                {isBuilding && selectedObject && !selectedLever && (
+                  <div className="vtt-inspector" aria-label="Editar objeto selecionado">
+                    <div className="vtt-inspector-heading">
+                      <span className="vtt-inspector-kicker">PROPRIEDADES DO OBJETO</span>
+                      <strong>{selectedObject.name}</strong>
+                    </div>
+                    <label className="vtt-inspector-field">
+                      <span>Nome</span>
+                      <input value={objectNameDraft} maxLength={48} onChange={(event) => setObjectNameDraft(event.target.value)} />
+                    </label>
+                    <button type="button" className="primary-button compact-button" disabled={busy || !objectNameDraft.trim()} onClick={() => void saveSelectedObjectSettings()}>Salvar nome</button>
+                    <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteSelectedElement()}>Excluir objeto</button>
                     <button type="button" className="secondary-button compact-button" onClick={() => setSelectedObjectId(null)}>Fechar</button>
                   </div>
                 )}
@@ -1444,7 +1459,19 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void saveSelectedSecretDoorVisibility()}>
                       {selectedSecretDoor.revealed ? "Ocultar novamente" : "Revelar porta"}
                     </button>
-                    <button type="button" className="secondary-button compact-button" onClick={() => setSelectedSecretDoorId(null)}>Fechar</button>
+                    <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteSelectedElement()}>Excluir porta</button>
+                    <button type="button" className="secondary-button compact-button" onClick={() => { setSelectedSecretDoorId(null); setSelectedSegmentId(null); }}>Fechar</button>
+                  </div>
+                )}
+                {isBuilding && selectedSegment && !selectedSecretDoor && (
+                  <div className="vtt-inspector" aria-label="Elemento selecionado">
+                    <div className="vtt-inspector-heading">
+                      <span className="vtt-inspector-kicker">ELEMENTO SELECIONADO</span>
+                      <strong>{selectedSegment.type === "wall" ? "Parede" : selectedSegment.type === "door" ? "Porta" : "Janela"}</strong>
+                      <span>Trecho no mapa · {Math.round(Math.hypot(selectedSegment.x2 - selectedSegment.x1, selectedSegment.y2 - selectedSegment.y1))} px</span>
+                    </div>
+                    <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteSelectedElement()}>Excluir elemento</button>
+                    <button type="button" className="secondary-button compact-button" onClick={() => setSelectedSegmentId(null)}>Fechar</button>
                   </div>
                 )}
                 {isBuilding && selectedToken && (
@@ -1679,7 +1706,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         onPointerCancel={(event) => void finishTokenDrag(event)}
                         onClick={(event) => {
                           event.stopPropagation();
-                          if (isMaster) setSelectedTokenId(token.id);
+                          if (isBuilding) {
+                            setSelectedTokenId(token.id);
+                            setSelectedObjectId(null);
+                            setSelectedSegmentId(null);
+                            setSelectedSecretDoorId(null);
+                          }
                         }}
                       >{token.portraitImageId ? <img src={"/api/campaigns/" + campaignId + "/images/" + token.portraitImageId} alt="" /> : <span>{token.name.slice(0, 1).toUpperCase()}</span>}<small>{token.name}</small></button>
                     );
