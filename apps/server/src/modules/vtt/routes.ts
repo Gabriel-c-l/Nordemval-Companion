@@ -23,7 +23,29 @@ type VttDependencies = {
   emitMapUpdate: (campaignId: string, mapId: string) => void;
 };
 
-function mapToApi(row: VttMapRow) {
+function mapToApi(row: VttMapRow, viewerIsMaster = true) {
+  const state = JSON.parse(row.state_json) as Record<string, unknown>;
+  if (!viewerIsMaster) {
+    const objects = Array.isArray(state.objects) ? state.objects as Array<Record<string, unknown>> : [];
+    state.objects = objects
+      .filter((object) => object.hidden !== true || object.revealed === true)
+      .map((object) => {
+        const { linkedSegmentId: _linkedSegmentId, ...visibleObject } = object;
+        return visibleObject;
+      });
+    const segments = Array.isArray(state.segments) ? state.segments as Array<Record<string, unknown>> : [];
+    state.segments = segments.map((segment) => {
+      if (segment.secret === true && segment.revealed !== true) {
+        const { secret: _secret, revealed: _revealed, open: _open, ...wall } = segment;
+        return { ...wall, type: "wall" };
+      }
+      if (segment.secret === true) {
+        const { secret: _secret, revealed: _revealed, ...visibleDoor } = segment;
+        return visibleDoor;
+      }
+      return segment;
+    });
+  }
   return {
     id: row.id,
     campaignId: row.campaign_id,
@@ -31,7 +53,7 @@ function mapToApi(row: VttMapRow) {
     width: row.width,
     height: row.height,
     backgroundAssetId: row.background_asset_id,
-    state: JSON.parse(row.state_json) as Record<string, unknown>,
+    state,
     published: Boolean(row.is_published),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -112,7 +134,7 @@ function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: n
 }
 
 
-type VttSegment = { id?: string; type?: string; x1?: number; y1?: number; x2?: number; y2?: number; open?: boolean };
+type VttSegment = { id?: string; type?: string; x1?: number; y1?: number; x2?: number; y2?: number; open?: boolean; secret?: boolean; revealed?: boolean };
 
 function segmentToSegmentDistance(
   ax: number, ay: number, bx: number, by: number,
@@ -210,7 +232,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       ORDER BY created_at ASC
     `).all(campaignId, account.role === "master" ? 1 : 0) as VttMapRow[];
 
-    response.json({ maps: rows.map(mapToApi) });
+    response.json({ maps: rows.map((row) => mapToApi(row, account.role === "master")) });
   });
 
   app.post("/api/campaigns/:campaignId/vtt/maps", requireAuth, (request, response) => {
@@ -592,7 +614,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       return;
     }
     const type = request.body?.type;
-    if (!["chest", "mechanism"].includes(type)) {
+    if (!["chest", "mechanism", "lever"].includes(type)) {
       response.status(400).json({ error: "Tipo de objeto inválido." });
       return;
     }
@@ -607,10 +629,11 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       type,
       name: typeof request.body?.name === "string" && request.body.name.trim()
         ? request.body.name.trim().slice(0, 48)
-        : type === "chest" ? "Baú" : "Mecanismo",
+        : type === "chest" ? "Baú" : type === "lever" ? "Alavanca" : "Mecanismo",
       x: Math.round(map.width / 2),
       y: Math.round(map.height / 2) + (objects.length % 7) * 56,
       active: false,
+      ...(type === "lever" ? { hidden: true, revealed: false, linkedSegmentId: null } : {}),
     };
     const nextState = normalizeVttState({ ...state, objects: [...objects, object] }, map.width, map.height);
     const savedObjects = Array.isArray(nextState.objects) ? nextState.objects as Array<Record<string, unknown>> : [];
@@ -649,6 +672,10 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       response.status(404).json({ error: "Objeto não encontrado." });
       return;
     }
+    if (account.role !== "master" && object.hidden === true && object.revealed !== true) {
+      response.status(404).json({ error: "Objeto não encontrado." });
+      return;
+    }
     if (account.role !== "master") {
       const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
       const playerToken = tokens.find((token) => token.playerId === account.id);
@@ -665,11 +692,30 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         return;
       }
     }
+    let linkedDoor: VttSegment | undefined;
+    if (object.type === "lever") {
+      const linkedSegmentId = typeof object.linkedSegmentId === "string" ? object.linkedSegmentId : "";
+      const segments = Array.isArray(state.segments) ? state.segments as VttSegment[] : [];
+      linkedDoor = segments.find((segment) => segment.id === linkedSegmentId);
+      if (!linkedDoor || linkedDoor.type !== "door" || linkedDoor.secret !== true) {
+        response.status(409).json({ error: "Esta alavanca ainda não está conectada a uma porta secreta." });
+        return;
+      }
+    }
     object.active = !Boolean(object.active);
+    if (linkedDoor) {
+      linkedDoor.revealed = true;
+      linkedDoor.open = Boolean(object.active);
+    }
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(state), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
-    response.json({ ok: true, object });
+    const { linkedSegmentId: _linkedSegmentId, ...visibleObject } = object;
+    response.json({
+      ok: true,
+      object: account.role === "master" ? object : visibleObject,
+      ...(account.role === "master" && linkedDoor ? { segment: linkedDoor } : {}),
+    });
   });
 
 
@@ -696,7 +742,8 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     const state = JSON.parse(map.state_json) as Record<string, unknown>;
     const segments = Array.isArray(state.segments) ? state.segments as VttSegment[] : [];
     const segment = segments.find((item) => item.id === segmentId);
-    if (!segment || segment.type !== "door") {
+    if (!segment || segment.type !== "door" ||
+        (account.role !== "master" && segment.secret === true && segment.revealed !== true)) {
       response.status(404).json({ error: "Porta não encontrada." });
       return;
     }
@@ -721,7 +768,12 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(state), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
-    response.json({ ok: true, segment });
+    if (account.role === "master") {
+      response.json({ ok: true, segment });
+    } else {
+      const { secret: _secret, revealed: _revealed, ...visibleSegment } = segment;
+      response.json({ ok: true, segment: visibleSegment });
+    }
   });
 
   app.delete("/api/campaigns/:campaignId/vtt/maps/:mapId", requireAuth, (request, response) => {
