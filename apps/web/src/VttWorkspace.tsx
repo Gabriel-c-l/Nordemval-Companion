@@ -490,7 +490,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       type="button"
                       key={object.id}
                       data-vtt-object
-                      className={"vtt-object vtt-object-" + object.type + (isMaster ? " editable" : "")}
+                      className={"vtt-object vtt-object-" + object.type + (object.active ? " active" : "") + (isMaster ? " editable" : "")}
                       style={{ left: object.x, top: object.y }}
                       title={object.name + " · " + (object.active ? "Ativo/aberto" : "Inativo/fechado")}
                       onPointerDown={(event) => startObjectDrag(event, object)}
@@ -527,7 +527,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">Arraste o cenário para mover · Role para zoom</span>
+                <span className="vtt-canvas-hint">{isMaster ? "Arraste personagens e objetos para reposicionar" : "Arraste seu personagem para mover"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · Aproxime-se e clique nos objetos</span>
               </div>
             </>
           ) : (
