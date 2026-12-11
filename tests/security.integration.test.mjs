@@ -656,15 +656,17 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(strengthPotion.response.status, 201, strengthPotion.text);
 
     const playerInventory = await api.request("/api/campaigns/" + campaignA + "/economy", { cookie: playerOne.cookie });
-    const potionIds = playerInventory.data.inventory.filter((item) => item.category === "consumable").map((item) => item.id);
-    assert.equal(potionIds.length, 4);
+    const potionIdByName = Object.fromEntries(
+      playerInventory.data.inventory.filter((item) => item.category === "consumable").map((item) => [item.name, item.id]),
+    );
+    assert.equal(Object.keys(potionIdByName).length, 4);
     const otherPlayerCannotUse = await api.request(
       "/api/campaigns/" + campaignA + "/economy/players/" + playerTwo.account.id + "/inventory/not-owned/use",
       { method: "POST", cookie: playerOne.cookie },
     );
     assert.equal(otherPlayerCannotUse.response.status, 403);
 
-    const usedHeal = await api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory/" + potionIds[0] + "/use", {
+    const usedHeal = await api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory/" + potionIdByName["Poção de cura"] + "/use", {
       method: "POST",
       cookie: playerOne.cookie,
     });
@@ -673,7 +675,11 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(characterAfterHeal.response.status, 200);
     assert.equal(characterAfterHeal.data.character.hitPoints.current, 15);
 
-    for (const itemId of potionIds.slice(1)) {
+    for (const itemId of [
+      potionIdByName["Poção de velocidade"],
+      potionIdByName["Poção de celeridade"],
+      potionIdByName["Poção de força"],
+    ]) {
       const used = await api.request("/api/campaigns/" + campaignA + "/economy/players/" + playerOne.account.id + "/inventory/" + itemId + "/use", {
         method: "POST",
         cookie: playerOne.cookie,
