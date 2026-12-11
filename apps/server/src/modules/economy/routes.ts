@@ -713,7 +713,12 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
     const storeId = typeof body.storeId === "string" && body.storeId ? body.storeId : null;
     const priceGp = body.priceGp;
-    if (!name || (storeId && !database.prepare("SELECT id FROM campaign_stores WHERE id = ? AND campaign_id = ?").get(storeId, campaign.id)) || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
+    const weightKg = body.weightKg === undefined ? 0 : Number(body.weightKg);
+    if (!name || !Number.isFinite(weightKg) || weightKg < 0 || weightKg > 10000 ||
+        (storeId && !database.prepare("SELECT id FROM campaign_stores WHERE id = ? AND campaign_id = ?").get(storeId, campaign.id)) ||
+        (body.imageAssetId != null && typeof body.imageAssetId !== "string") ||
+        (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) ||
+        typeof priceGp !== "number" || !Number.isFinite(priceGp) || priceGp <= 0 || priceGp > 1000000) {
       response.status(400).json({ error: "Informe um nome e um preço válido em PO." });
       return;
     }
@@ -725,9 +730,9 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const now = new Date().toISOString();
     const id = randomUUID();
     database.prepare(
-      "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, enabled, created_by_user_id, store_id, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
-    ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, account.id, storeId, now, now);
+      "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, weight_kg, enabled, created_by_user_id, store_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+    ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, weightKg, account.id, storeId, now, now);
     response.status(201).json({ ok: true, id });
   });
   
@@ -785,8 +790,8 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     database.exec("BEGIN IMMEDIATE");
     try {
       const item = database.prepare(
-        "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id WHERE i.id = ? AND i.campaign_id = ? AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1)",
-      ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number } | undefined;
+        "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.weight_kg FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id WHERE i.id = ? AND i.campaign_id = ? AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1)",
+      ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; weight_kg: number } | undefined;
       if (!item) {
         database.exec("ROLLBACK");
         response.status(404).json({ error: "Este item não está disponível para compra." });
@@ -818,13 +823,13 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       ).get(campaign.id, account.id, item.id) as { id: string; quantity: number } | undefined;
       if (existing) {
         database.prepare(
-          "UPDATE campaign_inventory_items SET quantity = ?, image_asset_id = ?, updated_at = ? WHERE id = ?",
-        ).run(existing.quantity + quantity, item.image_asset_id, now, existing.id);
+          "UPDATE campaign_inventory_items SET quantity = ?, image_asset_id = ?, weight_kg = ?, updated_at = ? WHERE id = ?",
+        ).run(existing.quantity + quantity, item.image_asset_id, item.weight_kg, now, existing.id);
       } else {
         database.prepare(
-          "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ).run(randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, item.image_asset_id, quantity, now, now);
+          "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, item.image_asset_id, quantity, item.weight_kg, now, now);
       }
       database.prepare(
         "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
