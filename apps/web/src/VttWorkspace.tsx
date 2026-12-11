@@ -168,7 +168,7 @@ function moveTokenWithCollision(
       current = desired;
       continue;
     }
-    if (!allowSliding) return start;
+    if (!allowSliding) break;
 
     // Try each axis independently. This lets the token slide along a wall instead of sticking.
     const candidates = [
@@ -636,14 +636,23 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       ? latestMapState.current.tokens as VttToken[]
       : tokens;
     const currentToken = currentTokens.find((item) => item.id === token.id) ?? token;
+    const currentPosition = { x: currentToken.x, y: currentToken.y };
+    const resolvedPosition = isMaster
+      ? target
+      : moveTokenWithCollision(currentPosition, target, segments, !gridEnabled);
+    const snappedResolvedPosition = gridEnabled
+      ? {
+          x: snapMapCoordinate(resolvedPosition.x, selectedMap.width, gridSize),
+          y: snapMapCoordinate(resolvedPosition.y, selectedMap.height, gridSize),
+        }
+      : resolvedPosition;
     const nextPosition = isMaster
       ? target
-      : moveTokenWithCollision(
-        { x: currentToken.x, y: currentToken.y },
-        target,
-        segments,
-        !gridEnabled,
-      );
+      : gridEnabled
+        ? (canMoveTokenAlongStep(currentPosition, snappedResolvedPosition, segments)
+            ? snappedResolvedPosition
+            : currentPosition)
+        : resolvedPosition;
     const updated = currentTokens.map((item) =>
       item.id === token.id ? { ...item, ...nextPosition } : item,
     );
