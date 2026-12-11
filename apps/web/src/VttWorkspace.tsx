@@ -73,6 +73,64 @@ function snapMapLineCoordinate(value: number, limit: number, size: number): numb
   return Math.max(0, Math.min(limit, Math.round(value / size) * size));
 }
 
+
+function raySegmentDistance(
+  origin: { x: number; y: number },
+  direction: { x: number; y: number },
+  segment: VttSegment,
+  maxDistance: number,
+): number | null {
+  const sx = segment.x2 - segment.x1;
+  const sy = segment.y2 - segment.y1;
+  const qx = segment.x1 - origin.x;
+  const qy = segment.y1 - origin.y;
+  const denominator = direction.x * sy - direction.y * sx;
+  if (Math.abs(denominator) < 0.000001) return null;
+  const distance = (qx * sy - qy * sx) / denominator;
+  const alongSegment = (qx * direction.y - qy * direction.x) / denominator;
+  if (distance < 0.5 || distance > maxDistance || alongSegment < 0 || alongSegment > 1) return null;
+  return distance;
+}
+
+function visibilityPolygonPath(
+  origin: { x: number; y: number },
+  radius: number,
+  blockers: VttSegment[],
+): string {
+  const angles = new Set<number>();
+  const rayCount = 240;
+  for (let index = 0; index < rayCount; index++) {
+    angles.add((Math.PI * 2 * index) / rayCount);
+  }
+  // Cast extra rays immediately beside each wall endpoint so corners stay crisp.
+  for (const segment of blockers) {
+    for (const point of [{ x: segment.x1, y: segment.y1 }, { x: segment.x2, y: segment.y2 }]) {
+      const angle = Math.atan2(point.y - origin.y, point.x - origin.x);
+      angles.add(angle - 0.0005);
+      angles.add(angle);
+      angles.add(angle + 0.0005);
+    }
+  }
+
+  const points = Array.from(angles).sort((a, b) => a - b).map((angle) => {
+    const direction = { x: Math.cos(angle), y: Math.sin(angle) };
+    let distance = radius;
+    for (const segment of blockers) {
+      const hit = raySegmentDistance(origin, direction, segment, distance);
+      if (hit !== null && hit < distance) distance = hit;
+    }
+    return {
+      x: origin.x + direction.x * distance,
+      y: origin.y + direction.y * distance,
+    };
+  });
+
+  if (points.length === 0) return "";
+  return points.map((point, index) =>
+    (index === 0 ? "M " : "L ") + point.x.toFixed(2) + " " + point.y.toFixed(2),
+  ).join(" ") + " Z";
+}
+
 const VTT_TOKEN_COLLISION_RADIUS = 25;
 
 function pointToSegmentDistance(px: number, py: number, segment: VttSegment): number {
@@ -276,6 +334,17 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const gridSize = Number.isInteger(gridConfig?.size) && Number(gridConfig?.size) >= 20 && Number(gridConfig?.size) <= 200
     ? Number(gridConfig?.size)
     : 50;
+  const playerVisionPath = useMemo(() => {
+    if (isMaster || !fogEnabled) return "";
+    const playerToken = tokens.find((token) => token.playerId === currentUserId);
+    if (!playerToken) return "";
+    // Four grid cells by default, or 220 map units when the map has no grid.
+    const radius = gridEnabled ? gridSize * 4 : 220;
+    const visionBlockers = segments.filter((segment) =>
+      segment.type === "wall" || (segment.type === "door" && segment.open !== true),
+    );
+    return visibilityPolygonPath({ x: playerToken.x, y: playerToken.y }, radius, visionBlockers);
+  }, [isMaster, fogEnabled, tokens, currentUserId, gridEnabled, gridSize, segments]);
   latestMapState.current = selectedMap?.state ?? {};
 
   useEffect(() => {
@@ -1042,6 +1111,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <defs>
                         <mask id={"vtt-fog-mask-" + selectedMap.id} x="0" y="0" width={selectedMap.width} height={selectedMap.height} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
                           <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="white" />
+                          {playerVisionPath && <path d={playerVisionPath} fill="black" />}
                           {fogPreviewStrokes.map((stroke) => (
                             stroke.points.length === 1 ? (
                               <circle key={stroke.id} cx={stroke.points[0].x} cy={stroke.points[0].y} r={stroke.radius} fill={stroke.mode === "reveal" ? "black" : "white"} />
@@ -1116,7 +1186,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster && drawMode === "fog-reveal" ? "Arraste para revelar a área aos jogadores" : isMaster && drawMode === "fog-hide" ? "Arraste para cobrir a área novamente" : isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
+                <span className="vtt-canvas-hint">{isMaster && drawMode === "fog-reveal" ? "Arraste para revelar a área aos jogadores" : isMaster && drawMode === "fog-hide" ? "Arraste para cobrir a área novamente" : isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : fogEnabled ? "Visão dinâmica ao redor do seu personagem" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
               </div>
             </>
           ) : (
