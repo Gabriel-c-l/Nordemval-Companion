@@ -833,8 +833,10 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       const coinWeightKg = Math.max(0, (wallet?.balance_cp ?? 0) / 100 * 0.01);
       const totalWeightKg = Math.max(0, Number(load.inventory_weight) || 0) + coinWeightKg;
       const overloaded = totalWeightKg > carryingCapacityKg;
-      const effectiveMovement = Math.max(1, Math.floor((movementRange + speedBonus) * celerityMultiplier));
-      movementRange = overloaded ? Math.max(1, Math.floor(effectiveMovement / 3)) : effectiveMovement;
+      // Encumbrance first reduces the character's base stride to one third.
+      // Temporary speed/celerity effects are then applied to that remaining movement.
+      const movementAfterLoad = overloaded ? Math.max(1, Math.floor(movementRange / 3)) : movementRange;
+      movementRange = Math.max(1, Math.floor((movementAfterLoad + speedBonus) * celerityMultiplier));
       const movementUnit = gridSizeOf(state);
       const requestedDistance = Math.hypot(x - oldX, y - oldY);
       if (requestedDistance > movementRange * movementUnit + 0.5) {
