@@ -14,7 +14,23 @@ type VttGroundItem = {
   imageAssetId: string | null; imageUrl: string | null; mapImageAssetId: string | null; mapImageUrl: string | null;
   x: number; y: number; size: number; quantity: number; visibleToPlayers: boolean; collected: boolean;
 };
-type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null; movementRange?: number; visionRange?: number } | null };
+type VttEffect = { id: string; effectType: string; name: string; value: number; expiresAt: string; remainingSeconds: number };
+type VttInventoryItem = { id: string; name: string; description: string; category: string; quantity: number; weightKg: number; imageUrl: string | null; equipmentSlot: string | null };
+type VttCarrying = { inventoryWeightKg: number; coinWeightKg: number; totalWeightKg: number; capacityKg: number; overloaded: boolean; movementFactor: number };
+type VttCharacter = {
+  playerId: string;
+  playerName: string;
+  character: {
+    name: string; portraitImageId: string | null; movementRange?: number; visionRange?: number; carryingCapacityKg?: number;
+    hitPoints?: { current: number; maximum: number; temporary: number };
+    resource?: { name: string; current: number; maximum: number };
+    abilities?: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
+  } | null;
+  carrying?: VttCarrying;
+  activeEffects?: VttEffect[];
+  inventory?: VttInventoryItem[];
+  wallet?: { balanceCp: number };
+};
 type MapPoint = { x: number; y: number };
 type ExplorationPolygon = MapPoint[];
 type VttObject = { id: string; type: "chest" | "mechanism" | "lever"; name: string; x: number; y: number; active: boolean; hidden?: boolean; revealed?: boolean; linkedSegmentId?: string | null };
@@ -409,14 +425,42 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   const loadCharacters = useCallback(async () => {
     try {
-      const result = await request<{ characters?: VttCharacter[]; playerId?: string; character?: VttCharacter["character"] }>("/api/campaigns/" + campaignId + "/characters");
-      const available = result.characters ?? (result.playerId && result.character ? [{ playerId: result.playerId, playerName: result.character.name, character: result.character }] : []);
-      setCharacters(available.filter((item) => item.character));
-      setSelectedCharacterId((current) => current || available.find((item) => item.character)?.playerId || "");
+      const [result, economy] = await Promise.all([
+        request<{ characters?: VttCharacter[]; playerId?: string; character?: VttCharacter["character"] }>("/api/campaigns/" + campaignId + "/characters"),
+        request<Record<string, unknown>>("/api/campaigns/" + campaignId + "/economy"),
+      ]);
+      if (isMaster) {
+        const available = result.characters ?? [];
+        const players = Array.isArray(economy.players) ? economy.players as Array<Record<string, unknown>> : [];
+        const enriched = available.map((item) => {
+          const data = players.find((entry) => entry.playerId === item.playerId);
+          return {
+            ...item,
+            carrying: data?.carrying as VttCarrying | undefined,
+            activeEffects: Array.isArray(data?.activeEffects) ? data.activeEffects as VttEffect[] : [],
+            inventory: Array.isArray(data?.inventory) ? data.inventory as VttInventoryItem[] : [],
+            wallet: { balanceCp: Number(data?.balanceCp) || 0 },
+          };
+        });
+        setCharacters(enriched.filter((item) => item.character));
+        setSelectedCharacterId((current) => current || enriched.find((item) => item.character)?.playerId || "");
+      } else {
+        const available = result.playerId && result.character ? [{
+          playerId: result.playerId,
+          playerName: result.character.name,
+          character: result.character,
+          carrying: economy.carrying as VttCarrying | undefined,
+          activeEffects: Array.isArray(economy.activeEffects) ? economy.activeEffects as VttEffect[] : [],
+          inventory: Array.isArray(economy.inventory) ? economy.inventory as VttInventoryItem[] : [],
+          wallet: economy.wallet as { balanceCp: number } | undefined,
+        }] : [];
+        setCharacters(available);
+        setSelectedCharacterId((current) => current || result.playerId || "");
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível carregar as fichas.");
+      setError(cause instanceof Error ? cause.message : "Não foi possível carregar as fichas e o inventário.");
     }
-  }, [campaignId]);
+  }, [campaignId, isMaster]);
 
   useEffect(() => {
     const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === workspaceRef.current);
@@ -488,8 +532,22 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const selectedObject = objects.find((object) => object.id === selectedObjectId) ?? null;
   const selectedSegment = segments.find((segment) => segment.id === selectedSegmentId) ?? null;
   const secretDoors = segments.filter((segment) => segment.type === "door" && segment.secret === true);
-  const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
-  const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
+  const currentPlayerData = characters.find((item) => item.playerId === currentUserId) ?? null;
+  const currentCharacter = currentPlayerData?.character ?? null;
+  const activeMovementEffects = (isPreviewing
+    ? characters.find((item) => item.playerId === selectedCharacterId)?.activeEffects
+    : currentPlayerData?.activeEffects) ?? [];
+  const movementSpeedBonus = activeMovementEffects
+    .filter((effect) => effect.effectType === "speed")
+    .reduce((total, effect) => total + Math.max(0, effect.value), 0);
+  const celerityMultiplier = activeMovementEffects
+    .filter((effect) => effect.effectType === "celerity")
+    .reduce((total, effect) => total * (1 + Math.max(0, effect.value) / 100), 1);
+  const activeBaseMovement = Math.max(1, Math.min(20, (currentCharacter?.movementRange ?? 6) + movementSpeedBonus));
+  const activeMovement = Math.max(1, Math.floor(activeBaseMovement * celerityMultiplier));
+  const movementRange = currentPlayerData?.carrying?.overloaded
+    ? Math.max(1, Math.floor(activeMovement / 3))
+    : activeMovement;
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
   const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
   const previewCharacter = characters.find((item) => item.playerId === selectedCharacterId)?.character ?? null;
