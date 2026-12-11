@@ -601,6 +601,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setSelectedObjectId(null);
     setSelectedSegmentId(null);
     setSelectedSecretDoorId(null);
+    setSelectedCombatTokenId(null);
     setSelectedGroundItemId(null);
     setPickupItemId(null);
   }, [selectedMapId]);
@@ -734,6 +735,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setSelectedSegmentId(null);
     setSelectedSecretDoorId(null);
     setSelectedTokenId(null);
+    setSelectedCombatTokenId(null);
     setSelectedGroundItemId(null);
     setPickupItemId(null);
   }
