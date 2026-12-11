@@ -53,6 +53,11 @@ function gridTokenSizeOf(state: VttStateObject): number {
   return Number.isInteger(size) && size >= 20 && size <= 200 ? size : 42;
 }
 
+function tokenSizeOf(token: Record<string, unknown>, state: VttStateObject): number {
+  const size = Number(token.size);
+  return Number.isInteger(size) && size >= 20 && size <= 200 ? size : gridTokenSizeOf(state);
+}
+
 function snapToGrid(value: number, limit: number, size: number): number {
   const half = size / 2;
   const snapped = Math.round((value - half) / size) * size + half;
@@ -457,6 +462,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       x: map.width / 2,
       y: map.height / 2,
       color: "#8d9c79",
+      size: gridTokenSizeOf(state),
     };
     const nextState = normalizeVttState({ ...state, tokens: [...tokens, token] }, map.width, map.height);
     const savedTokens = Array.isArray(nextState.tokens) ? nextState.tokens as Array<Record<string, unknown>> : [];
@@ -539,7 +545,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         const endDistance = pointToSegmentDistance(x, y, segment.x1, segment.y1, segment.x2, segment.y2);
         // Check the entire swept path, not only the destination. This prevents a long drag
         // from teleporting through a barrier and ending far away on the other side.
-        const collisionRadius = Math.max(12, gridTokenSizeOf(state) / 2 + 4);
+        const collisionRadius = Math.max(12, tokenSizeOf(token, state) / 2 + 4);
         const crossesToTheOtherSide = segmentSidesChange(
           oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2,
         );
