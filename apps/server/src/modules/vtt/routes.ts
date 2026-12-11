@@ -38,6 +38,41 @@ function mapToApi(row: VttMapRow) {
   };
 }
 
+
+type VttStateObject = Record<string, unknown>;
+
+function gridSizeOf(state: VttStateObject): number {
+  const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
+  const size = Number(grid.size);
+  return Number.isInteger(size) && size >= 20 && size <= 200 ? size : 50;
+}
+
+function snapToGrid(value: number, limit: number, size: number): number {
+  const half = size / 2;
+  const snapped = Math.round((value - half) / size) * size + half;
+  return Math.max(Math.min(half, limit / 2), Math.min(Math.max(half, limit - half), snapped));
+}
+
+function normalizeVttState(input: VttStateObject): VttStateObject {
+  const grid = input.grid && typeof input.grid === "object" ? input.grid as Record<string, unknown> : {};
+  const enabled = grid.enabled === true;
+  const size = gridSizeOf(input);
+  if (!enabled) return { ...input, grid: { enabled: false, size } };
+
+  const snapItems = (items: unknown) => Array.isArray(items)
+    ? items.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const point = item as Record<string, unknown>;
+      return {
+        ...point,
+        ...(typeof point.x === "number" && Number.isFinite(point.x) ? { x: snapToGrid(point.x, 10000, size) } : {}),
+        ...(typeof point.y === "number" && Number.isFinite(point.y) ? { y: snapToGrid(point.y, 10000, size) } : {}),
+      };
+    })
+    : items;
+  return { ...input, grid: { enabled: true, size }, tokens: snapItems(input.tokens), objects: snapItems(input.objects) };
+}
+
 function campaignAccess(database: DatabaseSync, campaignId: string, account: Account) {
   return database.prepare(`
     SELECT c.id, c.owner_user_id
@@ -148,9 +183,12 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       : request.body.backgroundAssetId;
     const width = request.body?.width === undefined ? existing.width : Number(request.body.width);
     const height = request.body?.height === undefined ? existing.height : Number(request.body.height);
-    const state = request.body?.state === undefined
+    const rawState = request.body?.state === undefined
       ? JSON.parse(existing.state_json) as Record<string, unknown>
       : request.body.state;
+    const state = rawState && typeof rawState === "object" && !Array.isArray(rawState)
+      ? normalizeVttState(rawState as Record<string, unknown>)
+      : rawState;
 
     if (name.length < 2 || name.length > 80) {
       response.status(400).json({ error: "O nome do mapa deve ter entre 2 e 80 caracteres." });
@@ -264,12 +302,114 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       response.status(403).json({ error: "Você não administra esta campanha." });
       return;
     }
-    token.x = Math.max(0, Math.min(map.width, x));
-    token.y = Math.max(0, Math.min(map.height, y));
+    const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
+    if (grid.enabled === true) {
+      const size = gridSizeOf(state);
+      token.x = snapToGrid(x, map.width, size);
+      token.y = snapToGrid(y, map.height, size);
+    } else {
+      token.x = Math.max(0, Math.min(map.width, x));
+      token.y = Math.max(0, Math.min(map.height, y));
+    }
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(state), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
     response.json({ ok: true, token });
+  });
+
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/objects", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || campaign.owner_user_id !== account.id || account.role !== "master") {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const map = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?")
+      .get(mapId, campaignId) as VttMapRow | undefined;
+    if (!map) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const type = request.body?.type;
+    if (!["door", "chest", "mechanism"].includes(type)) {
+      response.status(400).json({ error: "Tipo de objeto inválido." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const objects = Array.isArray(state.objects) ? state.objects as Array<Record<string, unknown>> : [];
+    if (objects.length >= 200) {
+      response.status(409).json({ error: "Este mapa já atingiu o limite de 200 objetos." });
+      return;
+    }
+    const object = {
+      id: randomUUID(),
+      type,
+      name: typeof request.body?.name === "string" && request.body.name.trim()
+        ? request.body.name.trim().slice(0, 48)
+        : type === "door" ? "Porta" : type === "chest" ? "Baú" : "Mecanismo",
+      x: Math.round(map.width / 2),
+      y: Math.round(map.height / 2) + (objects.length % 7) * 56,
+      active: false,
+    };
+    const nextState = normalizeVttState({ ...state, objects: [...objects, object] });
+    database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextState), new Date().toISOString(), mapId);
+    emitMapUpdate(campaignId, mapId);
+    const updated = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(mapId) as VttMapRow;
+    response.status(201).json({ map: mapToApi(updated), object });
+  });
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/objects/:objectId/interact", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const objectId = String(request.params.objectId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign) {
+      response.status(404).json({ error: "Objeto não encontrado." });
+      return;
+    }
+    const map = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?")
+      .get(mapId, campaignId) as VttMapRow | undefined;
+    if (!map || (account.role !== "master" && !map.is_published)) {
+      response.status(404).json({ error: "Objeto não encontrado." });
+      return;
+    }
+    if (account.role === "master" && campaign.owner_user_id !== account.id) {
+      response.status(403).json({ error: "Você não administra esta campanha." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const objects = Array.isArray(state.objects) ? state.objects as Array<Record<string, unknown>> : [];
+    const object = objects.find((item) => item.id === objectId);
+    if (!object) {
+      response.status(404).json({ error: "Objeto não encontrado." });
+      return;
+    }
+    if (account.role !== "master") {
+      const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+      const playerToken = tokens.find((token) => token.playerId === account.id);
+      if (!playerToken) {
+        response.status(403).json({ error: "Seu personagem ainda não está neste mapa." });
+        return;
+      }
+      const dx = Number(playerToken.x) - Number(object.x);
+      const dy = Number(playerToken.y) - Number(object.y);
+      const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
+      const reach = grid.enabled === true ? gridSizeOf(state) * 1.5 : 100;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) > reach) {
+        response.status(409).json({ error: "Aproxime seu personagem para interagir com este objeto." });
+        return;
+      }
+    }
+    object.active = !Boolean(object.active);
+    database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(state), new Date().toISOString(), mapId);
+    emitMapUpdate(campaignId, mapId);
+    response.json({ ok: true, object });
   });
 
   app.delete("/api/campaigns/:campaignId/vtt/maps/:mapId", requireAuth, (request, response) => {
