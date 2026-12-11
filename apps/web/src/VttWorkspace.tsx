@@ -4,6 +4,16 @@ import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
 
 type VttToken = { id: string; name: string; x: number; y: number; color: string; size?: number; playerId?: string; portraitImageId?: string | null };
+type VttCatalogItem = {
+  id: string; name: string; description: string; category: string;
+  inventoryImageAssetId: string | null; inventoryImageUrl: string | null;
+  mapImageAssetId: string | null; mapImageUrl: string | null;
+};
+type VttGroundItem = {
+  id: string; catalogItemId: string; name: string; description: string; category: string;
+  imageAssetId: string | null; imageUrl: string | null; mapImageAssetId: string | null; mapImageUrl: string | null;
+  x: number; y: number; size: number; quantity: number; visibleToPlayers: boolean; collected: boolean;
+};
 type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null; movementRange?: number; visionRange?: number } | null };
 type MapPoint = { x: number; y: number };
 type ExplorationPolygon = MapPoint[];
@@ -31,6 +41,7 @@ type VttMap = {
 type VttEvents = {
   "campaign:vtt:update": (payload: { campaignId: string; mapId: string }) => void;
   "campaign:character:update": (payload: { campaignId: string; playerId: string }) => void;
+  "campaign:economy:update": (payload: { campaignId: string; playerId: string }) => void;
 };
 type Props = { campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
 type Viewport = { x: number; y: number; zoom: number };
@@ -273,6 +284,15 @@ function moveTokenWithCollision(
 export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
   const [characters, setCharacters] = useState<VttCharacter[]>([]);
+  const [catalogItems, setCatalogItems] = useState<VttCatalogItem[]>([]);
+  const [groundItems, setGroundItems] = useState<VttGroundItem[]>([]);
+  const [selectedCatalogItemId, setSelectedCatalogItemId] = useState("");
+  const [selectedGroundItemId, setSelectedGroundItemId] = useState<string | null>(null);
+  const [groundItemSizeDraft, setGroundItemSizeDraft] = useState(56);
+  const [groundItemVisibleDraft, setGroundItemVisibleDraft] = useState(false);
+  const [pickupItemId, setPickupItemId] = useState<string | null>(null);
+  const [pickupBusy, setPickupBusy] = useState(false);
+  const [notice, setNotice] = useState("");
   const [selectedCharacterId, setSelectedCharacterId] = useState("");
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [newMapName, setNewMapName] = useState("");
@@ -311,6 +331,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const latestMapState = useRef<Record<string, unknown>>({});
   const draggedTokenId = useRef<string | null>(null);
   const draggedObjectId = useRef<string | null>(null);
+  const draggedGroundItemId = useRef<string | null>(null);
+  const latestGroundItems = useRef<VttGroundItem[]>([]);
   const objectDragMoved = useRef(false);
   const drawingPointerId = useRef<number | null>(null);
   const eraserPointerId = useRef<number | null>(null);
@@ -340,6 +362,37 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }, [campaignId]);
 
+  const loadCatalogItems = useCallback(async () => {
+    if (!isMaster) {
+      setCatalogItems([]);
+      return;
+    }
+    try {
+      const result = await request<{ items: VttCatalogItem[] }>("/api/campaigns/" + campaignId + "/economy/items");
+      setCatalogItems(result.items);
+      setSelectedCatalogItemId((current) => current || result.items[0]?.id || "");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível carregar o catálogo de itens.");
+    }
+  }, [campaignId, isMaster]);
+
+  const loadGroundItems = useCallback(async (mapId: string | null) => {
+    if (!mapId) {
+      setGroundItems([]);
+      latestGroundItems.current = [];
+      return;
+    }
+    try {
+      const result = await request<{ items: VttGroundItem[] }>("/api/campaigns/" + campaignId + "/vtt/maps/" + mapId + "/ground-items");
+      setGroundItems(result.items);
+      latestGroundItems.current = result.items;
+    } catch (cause) {
+      setGroundItems([]);
+      latestGroundItems.current = [];
+      setError(cause instanceof Error ? cause.message : "Não foi possível carregar os itens deste mapa.");
+    }
+  }, [campaignId]);
+
   const loadCharacters = useCallback(async () => {
     try {
       const result = await request<{ characters?: VttCharacter[]; playerId?: string; character?: VttCharacter["character"] }>("/api/campaigns/" + campaignId + "/characters");
@@ -360,20 +413,33 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   useEffect(() => {
     void loadMaps();
     void loadCharacters();
+    if (isMaster) void loadCatalogItems();
     const socket = campaignSocket as unknown as Socket<VttEvents>;
-    const handleUpdate = (payload: { campaignId: string }) => {
-      if (payload.campaignId === campaignId) void loadMaps();
+    const handleUpdate = (payload: { campaignId: string; mapId: string }) => {
+      if (payload.campaignId === campaignId) {
+        void loadMaps();
+        if (payload.mapId === selectedMapIdRef.current) void loadGroundItems(payload.mapId);
+      }
+    };
+    const handleEconomyUpdate = (payload: { campaignId: string }) => {
+      if (payload.campaignId === campaignId && isMaster) void loadCatalogItems();
     };
     const handleCharacterUpdate = (payload: { campaignId: string }) => {
       if (payload.campaignId === campaignId) void loadCharacters();
     };
     socket.on("campaign:vtt:update", handleUpdate);
     socket.on("campaign:character:update", handleCharacterUpdate);
+    socket.on("campaign:economy:update", handleEconomyUpdate);
     return () => {
       socket.off("campaign:vtt:update", handleUpdate);
       socket.off("campaign:character:update", handleCharacterUpdate);
+      socket.off("campaign:economy:update", handleEconomyUpdate);
     };
-  }, [campaignId, loadMaps, loadCharacters]);
+  }, [campaignId, isMaster, loadMaps, loadCharacters, loadCatalogItems, loadGroundItems]);
+
+  useEffect(() => {
+    void loadGroundItems(selectedMapId);
+  }, [loadGroundItems, selectedMapId]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
   const isBuilding = isMaster && workspaceMode === "build";
@@ -402,6 +468,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const selectedToken = tokens.find((token) => token.id === selectedTokenId) ?? null;
   const selectedTokenSize = selectedToken?.size ?? defaultTokenSize;
   const selectedLever = objects.find((object) => object.id === selectedObjectId && object.type === "lever") ?? null;
+  const selectedGroundItem = groundItems.find((item) => item.id === selectedGroundItemId) ?? null;
+  const pickupItem = groundItems.find((item) => item.id === pickupItemId) ?? null;
   const selectedSecretDoor = segments.find((segment) => segment.id === selectedSecretDoorId && segment.type === "door" && segment.secret === true) ?? null;
   const selectedObject = objects.find((object) => object.id === selectedObjectId) ?? null;
   const selectedSegment = segments.find((segment) => segment.id === selectedSegmentId) ?? null;
@@ -444,6 +512,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   useEffect(() => {
     setObjectNameDraft(selectedObject?.name ?? "");
   }, [selectedMapId, selectedObjectId, selectedObject?.name]);
+
+  useEffect(() => {
+    setGroundItemSizeDraft(selectedGroundItem?.size ?? 56);
+    setGroundItemVisibleDraft(selectedGroundItem?.visibleToPlayers === true);
+  }, [selectedMapId, selectedGroundItemId, selectedGroundItem?.size, selectedGroundItem?.visibleToPlayers]);
+
+  useEffect(() => {
+    latestGroundItems.current = groundItems;
+  }, [groundItems]);
 
   useEffect(() => {
     setLeverDoorDraft(selectedLever?.linkedSegmentId ?? "");
