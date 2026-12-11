@@ -67,6 +67,10 @@ function snapMapCoordinate(value: number, limit: number, size: number): number {
   return Math.max(Math.min(half, limit / 2), Math.min(Math.max(half, limit - half), snapped));
 }
 
+function snapMapLineCoordinate(value: number, limit: number, size: number): number {
+  return Math.max(0, Math.min(limit, Math.round(value / size) * size));
+}
+
 export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
   const [characters, setCharacters] = useState<VttCharacter[]>([]);
@@ -298,8 +302,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const x = Math.max(0, Math.min(selectedMap.width, (clientX - rect.left - viewport.x) / viewport.zoom));
     const y = Math.max(0, Math.min(selectedMap.height, (clientY - rect.top - viewport.y) / viewport.zoom));
     return {
-      x: gridEnabled ? snapMapCoordinate(x, selectedMap.width, gridSize) : x,
-      y: gridEnabled ? snapMapCoordinate(y, selectedMap.height, gridSize) : y,
+      x: gridEnabled ? snapMapLineCoordinate(x, selectedMap.width, gridSize) : x,
+      y: gridEnabled ? snapMapLineCoordinate(y, selectedMap.height, gridSize) : y,
     };
   }
 
@@ -391,7 +395,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function startTokenDrag(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
-    if (!selectedMap || (!isMaster && token.playerId !== currentUserId)) return;
+    if (!selectedMap || (!isMaster && token.playerId !== currentUserId) || (isMaster && drawMode !== "select")) return;
     draggedObjectId.current = null;
     draggedTokenId.current = token.id;
     event.stopPropagation();
@@ -414,7 +418,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function startObjectDrag(event: PointerEvent<HTMLButtonElement>, object: VttObject) {
-    if (!isMaster || !selectedMap) return;
+    if (!isMaster || !selectedMap || drawMode !== "select") return;
     draggedTokenId.current = null;
     draggedObjectId.current = object.id;
     objectDragMoved.current = false;
@@ -613,7 +617,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         title={segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
                         className={"vtt-segment vtt-segment-" + segment.type + (segment.type === "door" && segment.open ? " open" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
-                        onPointerDown={(event) => event.stopPropagation()}
+                        onPointerDown={(event) => {
+                          if (!isMaster || drawMode === "select" || drawMode === "erase") event.stopPropagation();
+                        }}
                         onClick={(event) => {
                           event.stopPropagation();
                           if (isMaster && drawMode === "erase") void removeSegment(segment.id);
@@ -646,6 +652,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       onPointerUp={(event) => { if (draggedObjectId.current) void finishObjectDrag(event); }}
                       onPointerCancel={(event) => { if (draggedObjectId.current) void finishObjectDrag(event); }}
                       onClick={() => {
+                        if (drawMode !== "select") return;
                         if (objectDragMoved.current) { objectDragMoved.current = false; return; }
                         void interactWithObject(object);
                       }}
