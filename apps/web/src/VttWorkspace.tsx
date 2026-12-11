@@ -27,6 +27,7 @@ type VttMap = {
 };
 type VttEvents = {
   "campaign:vtt:update": (payload: { campaignId: string; mapId: string }) => void;
+  "campaign:character:update": (payload: { campaignId: string; playerId: string }) => void;
 };
 type Props = { campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
 type Viewport = { x: number; y: number; zoom: number };
@@ -332,8 +333,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const handleUpdate = (payload: { campaignId: string }) => {
       if (payload.campaignId === campaignId) void loadMaps();
     };
+    const handleCharacterUpdate = (payload: { campaignId: string }) => {
+      if (payload.campaignId === campaignId) void loadCharacters();
+    };
     socket.on("campaign:vtt:update", handleUpdate);
-    return () => { socket.off("campaign:vtt:update", handleUpdate); };
+    socket.on("campaign:character:update", handleCharacterUpdate);
+    return () => {
+      socket.off("campaign:vtt:update", handleUpdate);
+      socket.off("campaign:character:update", handleCharacterUpdate);
+    };
   }, [campaignId, loadMaps, loadCharacters]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
@@ -367,6 +375,52 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }, [isMaster, fogEnabled, playerToken, visionRange, gridEnabled, gridSize, segments]);
   const playerVisionPath = useMemo(() => polygonPath(playerVisionPolygon), [playerVisionPolygon]);
   latestMapState.current = selectedMap?.state ?? {};
+
+  useEffect(() => {
+    setExploredPolygons([]);
+    setExplorationReady(false);
+    lastExplorationCenter.current = null;
+    explorationSaving.current = false;
+    if (isMaster || !selectedMapId) {
+      setExplorationReady(true);
+      return;
+    }
+    let cancelled = false;
+    request<{ polygons: ExplorationPolygon[] }>(
+      "/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMapId + "/exploration",
+    ).then((result) => {
+      if (!cancelled) setExploredPolygons(result.polygons ?? []);
+    }).catch(() => {
+      if (!cancelled) setExploredPolygons([]);
+    }).finally(() => {
+      if (!cancelled) setExplorationReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [campaignId, selectedMapId, isMaster]);
+
+  useEffect(() => {
+    if (isMaster || !fogEnabled || !selectedMap || !playerToken || !explorationReady ||
+        playerVisionPolygon.length < 3 || explorationSaving.current) return;
+    const center = { x: playerToken.x, y: playerToken.y };
+    const last = lastExplorationCenter.current;
+    const threshold = Math.max(20, (gridEnabled ? gridSize : 50) * 0.5);
+    if (last && Math.hypot(center.x - last.x, center.y - last.y) < threshold) return;
+
+    lastExplorationCenter.current = center;
+    explorationSaving.current = true;
+    const polygon = boundedPolygon(playerVisionPolygon);
+    void request<{ ok: true; polygons: number }>(
+      "/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/exploration",
+      { method: "POST", body: JSON.stringify({ polygons: [polygon] }) },
+    ).then(() => {
+      setExploredPolygons((current) => [...current, polygon].slice(-1200));
+    }).catch((cause) => {
+      lastExplorationCenter.current = null;
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a exploração do mapa.");
+    }).finally(() => {
+      explorationSaving.current = false;
+    });
+  }, [campaignId, isMaster, fogEnabled, selectedMap, playerToken, explorationReady, playerVisionPolygon, gridEnabled, gridSize]);
 
   useEffect(() => {
     setViewport({ x: 28, y: 28, zoom: 0.45 });
@@ -826,12 +880,41 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
     const dx = (event.clientX - dragging.startX) / viewport.zoom;
     const dy = (event.clientY - dragging.startY) / viewport.zoom;
-    const rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
-    const rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
-    const target = {
+    let rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
+    let rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
+    if (!isMaster) {
+      const movementUnit = gridEnabled ? gridSize : 50;
+      const maximumDistance = movementRange * movementUnit;
+      const offsetX = rawX - dragging.originX;
+      const offsetY = rawY - dragging.originY;
+      const requestedDistance = Math.hypot(offsetX, offsetY);
+      if (requestedDistance > maximumDistance) {
+        const scale = maximumDistance / requestedDistance;
+        rawX = dragging.originX + offsetX * scale;
+        rawY = dragging.originY + offsetY * scale;
+      }
+    }
+    let target = {
       x: gridEnabled ? snapMapCoordinate(rawX, selectedMap.width, gridSize) : rawX,
       y: gridEnabled ? snapMapCoordinate(rawY, selectedMap.height, gridSize) : rawY,
     };
+    if (!isMaster && gridEnabled && Math.hypot(target.x - dragging.originX, target.y - dragging.originY) > movementRange * gridSize + 0.5) {
+      let best: MapPoint = { x: dragging.originX, y: dragging.originY };
+      let bestError = Math.hypot(rawX - best.x, rawY - best.y);
+      for (let cellX = -movementRange; cellX <= movementRange; cellX++) {
+        for (let cellY = -movementRange; cellY <= movementRange; cellY++) {
+          if (cellX * cellX + cellY * cellY > movementRange * movementRange) continue;
+          const candidate = {
+            x: Math.max(gridSize / 2, Math.min(selectedMap.width - gridSize / 2, dragging.originX + cellX * gridSize)),
+            y: Math.max(gridSize / 2, Math.min(selectedMap.height - gridSize / 2, dragging.originY + cellY * gridSize)),
+          };
+          if (Math.hypot(candidate.x - dragging.originX, candidate.y - dragging.originY) > movementRange * gridSize + 0.5) continue;
+          const candidateError = Math.hypot(rawX - candidate.x, rawY - candidate.y);
+          if (candidateError < bestError) { best = candidate; bestError = candidateError; }
+        }
+      }
+      target = best;
+    }
     const currentTokens = Array.isArray(latestMapState.current.tokens)
       ? latestMapState.current.tokens as VttToken[]
       : tokens;
@@ -1075,7 +1158,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <div className="vtt-no-background"><span>✧</span><strong>{selectedMap.name}</strong><p>Importe uma imagem para começar a montar este cenário.</p></div>
                   )}
                   {gridEnabled && <div className="vtt-world-grid" style={{ backgroundSize: gridSize + "px " + gridSize + "px" }} aria-hidden="true" />}
-                  {segments.map((segment) => {
+                  {segments.filter((segment) => isMaster || segment.type === "door").map((segment) => {
                     const dx = segment.x2 - segment.x1;
                     const dy = segment.y2 - segment.y1;
                     const length = Math.hypot(dx, dy);
