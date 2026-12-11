@@ -432,6 +432,18 @@ test("security integration: campaign isolation, private data, files and sessions
         database.close();
       }
     };
+    const setTokenSize = async (size) => {
+      const database = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
+      try {
+        const row = database.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
+        const state = JSON.parse(row.state_json);
+        const token = state.tokens.find((item) => item.id === "vtt-player-one-token");
+        token.size = size;
+        database.prepare("UPDATE campaign_vtt_maps SET state_json = ? WHERE id = ?").run(JSON.stringify(state), mapId);
+      } finally {
+        database.close();
+      }
+    };
     const wall = { id: "vtt-test-wall", type: "wall", x1: 150, y1: 0, x2: 150, y2: 200 };
     const windowSegment = { id: "vtt-test-window", type: "window", x1: 150, y1: 0, x2: 150, y2: 200 };
     const closedDoor = { id: "vtt-test-door", type: "door", x1: 150, y1: 0, x2: 150, y2: 200, open: false };
@@ -446,6 +458,19 @@ test("security integration: campaign isolation, private data, files and sessions
       method: "POST", cookie: playerOne.cookie, body: { x: 350, y: 100 },
     });
     assert.equal(blockedLongTeleport.response.status, 409, blockedLongTeleport.text);
+
+    await setTokenPosition(100, 100);
+    await setTokenSize(80);
+    const blockedByLargeToken = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 110, y: 100 },
+    });
+    assert.equal(blockedByLargeToken.response.status, 409, "larger individual tokens should use a larger collision radius");
+
+    await setTokenSize(40);
+    const allowedBySmallToken = await api.request(movePath, {
+      method: "POST", cookie: playerOne.cookie, body: { x: 110, y: 100 },
+    });
+    assert.equal(allowedBySmallToken.response.status, 200, allowedBySmallToken.text);
 
     await setTokenPosition(145, 100);
     const canMoveOutOfWallOverlap = await api.request(movePath, {
