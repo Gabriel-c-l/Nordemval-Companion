@@ -102,6 +102,19 @@ function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: n
 
 type VttSegment = { id?: string; type?: string; x1?: number; y1?: number; x2?: number; y2?: number; open?: boolean };
 
+function segmentToSegmentDistance(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): number {
+  if (segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy)) return 0;
+  return Math.min(
+    pointToSegmentDistance(ax, ay, cx, cy, dx, dy),
+    pointToSegmentDistance(bx, by, cx, cy, dx, dy),
+    pointToSegmentDistance(cx, cy, ax, ay, bx, by),
+    pointToSegmentDistance(dx, dy, ax, ay, bx, by),
+  );
+}
+
 function segmentsIntersect(
   ax: number, ay: number, bx: number, by: number,
   cx: number, cy: number, dx: number, dy: number,
@@ -360,9 +373,17 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       const blocked = segments.some((segment) => {
         if (typeof segment.x1 !== "number" || typeof segment.y1 !== "number" ||
             typeof segment.x2 !== "number" || typeof segment.y2 !== "number") return false;
-        return segment.type === "wall" || segment.type === "window" || (segment.type === "door" && segment.open !== true)
-          ? segmentsIntersect(oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2)
-          : false;
+        if (!(segment.type === "wall" || segment.type === "window" || (segment.type === "door" && segment.open !== true))) {
+          return false;
+        }
+        const pathDistance = segmentToSegmentDistance(
+          oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2,
+        );
+        const startDistance = pointToSegmentDistance(oldX, oldY, segment.x1, segment.y1, segment.x2, segment.y2);
+        const endDistance = pointToSegmentDistance(x, y, segment.x1, segment.y1, segment.x2, segment.y2);
+        // Tokens have a visible footprint; block a path that crosses or presses into a barrier.
+        // Allow moving away from an obstacle if a wall was just drawn over an existing token.
+        return pathDistance <= 18 && endDistance <= startDistance + 0.5;
       });
       if (blocked) {
         response.status(409).json({ error: "Há uma parede, janela ou porta fechada bloqueando esse caminho." });
