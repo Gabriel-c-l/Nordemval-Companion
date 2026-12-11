@@ -10,6 +10,7 @@ type Account = {
 type EconomySocketServer = {
   to(room: string): {
     emit(event: "campaign:economy:update", payload: { campaignId: string; playerId: string }): unknown;
+    emit(event: "campaign:character:update", payload: { campaignId: string; playerId: string; playerName: string; character: Record<string, unknown>; updatedAt: string; levelUpRequested: boolean }): unknown;
   };
 };
 
@@ -517,16 +518,27 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const category = typeof body.category === "string" && categories.includes(body.category) ? body.category : "other";
     const imageAssetId = typeof body.imageAssetId === "string" && body.imageAssetId ? body.imageAssetId : null;
     const quantity = body.quantity;
-    if (!name || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) || typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+    const weightKg = body.weightKg === undefined ? 0 : Number(body.weightKg);
+    const effectTypes = ["none", "heal", "strength", "speed", "celerity"];
+    const effectType = typeof body.effectType === "string" && effectTypes.includes(body.effectType) ? body.effectType : "none";
+    const effectValue = body.effectValue === undefined ? 0 : Number(body.effectValue);
+    const effectDurationSeconds = body.effectDurationSeconds === undefined ? 0 : Number(body.effectDurationSeconds);
+    if (!name || (body.imageAssetId != null && typeof body.imageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId)) ||
+        typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999 ||
+        !Number.isFinite(weightKg) || weightKg < 0 || weightKg > 10000 ||
+        !Number.isFinite(effectValue) || effectValue < 0 || effectValue > 9999 ||
+        !Number.isInteger(effectDurationSeconds) || effectDurationSeconds < 0 || effectDurationSeconds > 604800 ||
+        (category !== "consumable" && effectType !== "none") ||
+        (effectType !== "none" && (effectValue <= 0 || effectDurationSeconds < 1))) {
       response.status(400).json({ error: "Informe o nome do item e uma quantidade válida." });
       return;
     }
     const now = new Date().toISOString();
     const itemId = randomUUID();
     database.prepare(
-      "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
-      "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(itemId, campaign.id, playerId, name, description, category, imageAssetId, quantity, now, now);
+      "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at) " +
+      "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(itemId, campaign.id, playerId, name, description, category, imageAssetId, quantity, weightKg, effectType, effectValue, effectDurationSeconds, now, now);
     database.prepare(
       "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
       "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
@@ -535,6 +547,97 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     response.status(201).json({ ok: true, itemId });
   });
   
+  app.post("/api/campaigns/:campaignId/economy/players/:playerId/inventory/:itemId/use", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const playerId = String(request.params.playerId);
+    const itemId = String(request.params.itemId);
+    if (account.role !== "player" || account.id !== playerId) {
+      response.status(403).json({ error: "Somente o próprio jogador pode usar itens da sua mochila." });
+      return;
+    }
+    const campaign = database.prepare("SELECT id, owner_user_id FROM campaigns WHERE id = ?")
+      .get(campaignId) as { id: string; owner_user_id: string } | undefined;
+    if (!campaign || !campaignPlayerExists(campaignId, playerId)) {
+      response.status(404).json({ error: "Campanha ou personagem não encontrado." });
+      return;
+    }
+    const now = new Date();
+    const nowIso = now.toISOString();
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const item = database.prepare(
+        "SELECT id, name, category, quantity, effect_type, effect_value, effect_duration_seconds " +
+        "FROM campaign_inventory_items WHERE id = ? AND campaign_id = ? AND player_user_id = ?",
+      ).get(itemId, campaignId, playerId) as {
+        id: string; name: string; category: string; quantity: number;
+        effect_type: string; effect_value: number; effect_duration_seconds: number;
+      } | undefined;
+      if (!item || item.category !== "consumable" || item.quantity < 1 || item.effect_type === "none") {
+        database.exec("ROLLBACK");
+        response.status(409).json({ error: "Este item não é um consumível com efeito configurado." });
+        return;
+      }
+      const characterRow = database.prepare(
+        "SELECT data_json, level_up_requested FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaignId, playerId) as { data_json: string; level_up_requested: number } | undefined;
+      if (!characterRow) {
+        database.exec("ROLLBACK");
+        response.status(409).json({ error: "Sua ficha ainda não foi criada." });
+        return;
+      }
+      const character = JSON.parse(characterRow.data_json) as Record<string, unknown>;
+      let visualEffectDuration = item.effect_duration_seconds;
+      if (item.effect_type === "heal") {
+        const hitPoints = character.hitPoints && typeof character.hitPoints === "object"
+          ? character.hitPoints as Record<string, unknown> : {};
+        const current = Math.max(0, Number(hitPoints.current) || 0);
+        const maximum = Math.max(0, Number(hitPoints.maximum) || 0);
+        hitPoints.current = Math.min(maximum, current + item.effect_value);
+        character.hitPoints = hitPoints;
+        visualEffectDuration = 5;
+      } else {
+        const expiresAt = new Date(now.getTime() + item.effect_duration_seconds * 1000).toISOString();
+        database.prepare(
+          "INSERT INTO campaign_character_effects (id, campaign_id, player_user_id, effect_type, name, effect_value, expires_at, source_item_id, created_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(randomUUID(), campaignId, playerId, item.effect_type, item.name, item.effect_value, expiresAt, itemId, nowIso);
+      }
+      if (item.effect_type === "heal") {
+        database.prepare(
+          "INSERT INTO campaign_character_effects (id, campaign_id, player_user_id, effect_type, name, effect_value, expires_at, source_item_id, created_at) " +
+          "VALUES (?, ?, ?, 'healing', ?, ?, ?, ?, ?)",
+        ).run(randomUUID(), campaignId, playerId, "Recuperação", item.effect_value,
+          new Date(now.getTime() + visualEffectDuration * 1000).toISOString(), itemId, nowIso);
+      }
+      if (item.quantity === 1) {
+        database.prepare("DELETE FROM campaign_inventory_items WHERE id = ?").run(itemId);
+      } else {
+        database.prepare("UPDATE campaign_inventory_items SET quantity = quantity - 1, updated_at = ? WHERE id = ?").run(nowIso, itemId);
+      }
+      database.prepare(
+        "UPDATE campaign_characters SET data_json = ?, updated_at = ? WHERE campaign_id = ? AND player_user_id = ?",
+      ).run(JSON.stringify(character), nowIso, campaignId, playerId);
+      database.prepare(
+        "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+        "VALUES (?, ?, ?, ?, 'use', 0, ?, ?)",
+      ).run(randomUUID(), campaignId, playerId, playerId, "Consumível utilizado: " + item.name, nowIso);
+      database.exec("COMMIT");
+      const player = database.prepare("SELECT display_name FROM users WHERE id = ?").get(playerId) as { display_name: string };
+      const payload = {
+        campaignId, playerId, playerName: player.display_name, character,
+        updatedAt: nowIso, levelUpRequested: characterRow.level_up_requested === 1,
+      };
+      io.to("account:" + playerId).emit("campaign:character:update", payload);
+      io.to("account:" + campaign.owner_user_id).emit("campaign:character:update", payload);
+      emitEconomyUpdate(campaignId, playerId, campaign.owner_user_id);
+      response.json({ ok: true, name: item.name, effectType: item.effect_type, remainingQuantity: item.quantity - 1 });
+    } catch (error) {
+      try { database.exec("ROLLBACK"); } catch { /* Transaction already rolled back. */ }
+      response.status(500).json({ error: error instanceof Error ? error.message : "Não foi possível usar o consumível." });
+    }
+  });
+
   app.delete("/api/campaigns/:campaignId/economy/players/:playerId/inventory/:itemId", requireAuth, (request, response) => {
     const account = getAccount(request);
     if (account.role !== "master") {
