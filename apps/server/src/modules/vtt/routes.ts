@@ -37,11 +37,11 @@ function mapToApi(row: VttMapRow, viewerIsMaster = true) {
     state.segments = segments.map((segment) => {
       if (segment.secret === true && segment.revealed !== true) {
         const { secret: _secret, revealed: _revealed, open: _open, ...wall } = segment;
-        return { ...wall, type: "wall" };
+        return { ...wall, type: "wall", displayAsWall: true };
       }
       if (segment.secret === true) {
         const { secret: _secret, revealed: _revealed, ...visibleDoor } = segment;
-        return visibleDoor;
+        return { ...visibleDoor, displayAsWall: true };
       }
       return segment;
     });
@@ -86,10 +86,6 @@ function snapToGrid(value: number, limit: number, size: number): number {
   return Math.max(Math.min(half, limit / 2), Math.min(Math.max(half, limit - half), snapped));
 }
 
-function snapToGridLine(value: number, limit: number, size: number): number {
-  return Math.max(0, Math.min(limit, Math.round(value / size) * size));
-}
-
 function pointToSegmentDistance(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -117,20 +113,9 @@ function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: n
       };
     })
     : items;
-  const segments = Array.isArray(input.segments)
-    ? input.segments.map((item) => {
-      if (!item || typeof item !== "object") return item;
-      const segment = item as Record<string, unknown>;
-      return {
-        ...segment,
-        ...(typeof segment.x1 === "number" && Number.isFinite(segment.x1) ? { x1: snapToGridLine(segment.x1, mapWidth, size) } : {}),
-        ...(typeof segment.y1 === "number" && Number.isFinite(segment.y1) ? { y1: snapToGridLine(segment.y1, mapHeight, size) } : {}),
-        ...(typeof segment.x2 === "number" && Number.isFinite(segment.x2) ? { x2: snapToGridLine(segment.x2, mapWidth, size) } : {}),
-        ...(typeof segment.y2 === "number" && Number.isFinite(segment.y2) ? { y2: snapToGridLine(segment.y2, mapHeight, size) } : {}),
-      };
-    })
-    : input.segments;
-  return { ...input, grid: { enabled: true, size, tokenSize }, tokens: snapItems(input.tokens), objects: snapItems(input.objects), segments };
+  // The grid is for token movement only. Static map geometry and placed objects
+  // must retain their exact image-space coordinates when the grid is enabled or resized.
+  return { ...input, grid: { enabled: true, size, tokenSize }, tokens: snapItems(input.tokens) };
 }
 
 
