@@ -40,6 +40,8 @@ type CharacterSheetData = {
   experience: number;
   hitPoints: { current: number; maximum: number; temporary: number };
   resource: { name: string; current: number; maximum: number };
+  movementRange: number;
+  visionRange: number;
   abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
   entries: CharacterEntry[];
 };
@@ -730,6 +732,8 @@ function normalizeCharacterSheet(value: unknown): CharacterSheetData | null {
       current: numeric(resource.current, 0, 0, 9999),
       maximum: numeric(resource.maximum, 0, 0, 9999),
     },
+    movementRange: numeric(raw.movementRange, 6, 1, 20),
+    visionRange: numeric(raw.visionRange, 4, 1, 20),
     abilities: {
       strength: numeric(abilities.strength, 10, 0, 99),
       dexterity: numeric(abilities.dexterity, 10, 0, 99),
@@ -1881,6 +1885,8 @@ app.put("/api/campaigns/:campaignId/characters/:playerId/admin", requireAuth, (r
         current: readInt("currentResource", current.resource.current, 0, 9999),
         maximum: readInt("maximumResource", current.resource.maximum, 0, 9999),
       },
+      movementRange: readInt("movementRange", current.movementRange, 1, 20),
+      visionRange: readInt("visionRange", current.visionRange, 1, 20),
     };
   } catch (error) {
     response.status(400).json({ error: error instanceof Error ? error.message : "Os valores enviados são inválidos." });
