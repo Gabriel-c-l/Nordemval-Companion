@@ -523,6 +523,31 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         <section className="vtt-stage-panel">
           {selectedMap ? (
             <>
+              {isMaster && (
+                <div className="vtt-drawing-tools" role="toolbar" aria-label="Ferramentas de desenho do mapa">
+                  <span className="vtt-tools-label">DESENHAR</span>
+                  {([
+                    ["select", "Selecionar"],
+                    ["wall", "Parede"],
+                    ["door", "Porta"],
+                    ["window", "Janela"],
+                    ["erase", "Borracha"],
+                  ] as Array<[DrawMode, string]>).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={"secondary-button compact-button" + (drawMode === mode ? " selected-tool" : "")}
+                      aria-pressed={drawMode === mode}
+                      onClick={() => {
+                        drawingPointerId.current = null;
+                        setDraftSegment(null);
+                        setDrawMode(mode);
+                      }}
+                    >{label}</button>
+                  ))}
+                  {draftSegment && <button type="button" className="secondary-button compact-button" onClick={() => { drawingPointerId.current = null; setDraftSegment(null); }}>Cancelar desenho</button>}
+                </div>
+              )}
               <div className="vtt-stage-toolbar">
                 <div><h2>{selectedMap.name}</h2><span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado" : "Não publicado"}</span></div>
                 <div className="vtt-stage-actions">
@@ -625,7 +650,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         void interactWithObject(object);
                       }}
                     >
-                      <span>{object.type === "door" ? "🚪" : object.type === "chest" ? "📦" : "⚙️"}</span>
+                      <span>{object.type === "chest" ? "📦" : "⚙️"}</span>
                       <small>{object.name} · {object.active ? (object.type === "mechanism" ? "Ativado" : "Aberto") : (object.type === "mechanism" ? "Desativado" : "Fechado")}</small>
                     </button>
                   ))}
@@ -650,7 +675,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster ? "Arraste personagens e objetos para reposicionar" : "Arraste seu personagem para mover"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · Aproxime-se e clique nos objetos</span>
+                <span className="vtt-canvas-hint">{isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Clique em uma parede, porta ou janela para apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Arraste seu personagem para mover"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
               </div>
             </>
           ) : (
