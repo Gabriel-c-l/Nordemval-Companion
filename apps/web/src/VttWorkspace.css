@@ -34,7 +34,7 @@
 @media(max-width:850px){.vtt-layout{grid-template-columns:1fr}.vtt-map-list{max-height:230px;overflow:auto}.vtt-stage-toolbar{align-items:flex-start;flex-direction:column}.vtt-map-stage{min-height:340px}}
 
 .vtt-file-input{display:none}
-.vtt-editor-viewport{display:block!important;position:relative;overflow:hidden;min-height:560px;cursor:grab;touch-action:none;user-select:none;background:#171a17!important;background-image:radial-gradient(ellipse at center,rgba(116,105,75,.12),transparent 70%)!important}
+.vtt-editor-viewport{display:block!important;position:relative;overflow:hidden;overscroll-behavior:contain;min-height:560px;cursor:grab;touch-action:none;user-select:none;background:#171a17!important;background-image:radial-gradient(ellipse at center,rgba(116,105,75,.12),transparent 70%)!important}
 .vtt-editor-viewport:active{cursor:grabbing}
 .vtt-world{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;background:#292b26;box-shadow:0 12px 42px rgba(0,0,0,.4)}
 .vtt-background-image{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;user-select:none}
