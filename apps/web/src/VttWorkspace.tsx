@@ -71,7 +71,7 @@ function snapMapLineCoordinate(value: number, limit: number, size: number): numb
   return Math.max(0, Math.min(limit, Math.round(value / size) * size));
 }
 
-const VTT_TOKEN_COLLISION_RADIUS = 18;
+const VTT_TOKEN_COLLISION_RADIUS = 25;
 
 function pointToSegmentDistance(px: number, py: number, segment: VttSegment): number {
   const dx = segment.x2 - segment.x1;
