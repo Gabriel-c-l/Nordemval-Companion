@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent, type WheelEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
 
+type VttToken = { id: string; name: string; x: number; y: number; color: string };
 type VttMap = {
   id: string;
   campaignId: string;
@@ -15,16 +16,12 @@ type VttMap = {
   createdAt: string;
   updatedAt: string;
 };
-
 type VttEvents = {
   "campaign:vtt:update": (payload: { campaignId: string; mapId: string }) => void;
 };
-
-type Props = {
-  campaignId: string;
-  campaignName: string;
-  isMaster: boolean;
-};
+type Props = { campaignId: string; campaignName: string; isMaster: boolean };
+type Viewport = { x: number; y: number; zoom: number };
+type DragState = { pointerId: number; startX: number; startY: number; originX: number; originY: number } | null;
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
@@ -32,13 +29,18 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     credentials: "same-origin",
     cache: "no-store",
     headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.body && typeof options.body === "string" ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
   });
   const payload = await response.json().catch(() => ({})) as T & { error?: string };
   if (!response.ok) throw new Error(payload.error || "Não foi possível concluir a operação.");
   return payload;
+}
+
+function mapTokens(map: VttMap): VttToken[] {
+  const tokens = map.state.tokens;
+  return Array.isArray(tokens) ? tokens as VttToken[] : [];
 }
 
 export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
@@ -49,12 +51,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   const [busy, setBusy] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
   const [error, setError] = useState("");
+  const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
+  const [dragging, setDragging] = useState<DragState>(null);
+  const [pan, setPan] = useState<DragState>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const loadMaps = useCallback(async () => {
     try {
-      const result = await request<{ maps: VttMap[] }>(
-        "/api/campaigns/" + campaignId + "/vtt/maps",
-      );
+      const result = await request<{ maps: VttMap[] }>("/api/campaigns/" + campaignId + "/vtt/maps");
       setMaps(result.maps);
       setSelectedMapId((current) =>
         current && result.maps.some((map) => map.id === current)
@@ -76,12 +81,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
       if (payload.campaignId === campaignId) void loadMaps();
     };
     socket.on("campaign:vtt:update", handleUpdate);
-    return () => {
-      socket.off("campaign:vtt:update", handleUpdate);
-    };
+    return () => socket.off("campaign:vtt:update", handleUpdate);
   }, [campaignId, loadMaps]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
+  const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
+
+  useEffect(() => {
+    setViewport({ x: 28, y: 28, zoom: 0.45 });
+  }, [selectedMapId]);
 
   async function createMap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,13 +97,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     setBusy(true);
     setError("");
     try {
-      const result = await request<{ map: VttMap }>(
-        "/api/campaigns/" + campaignId + "/vtt/maps",
-        {
-          method: "POST",
-          body: JSON.stringify({ name: newMapName.trim() }),
-        },
-      );
+      const result = await request<{ map: VttMap }>("/api/campaigns/" + campaignId + "/vtt/maps", {
+        method: "POST",
+        body: JSON.stringify({ name: newMapName.trim() }),
+      });
       setNewMapName("");
       setSelectedMapId(result.map.id);
       await loadMaps();
@@ -106,18 +111,59 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     }
   }
 
+  async function persistMap(map: VttMap, changes: Record<string, unknown>) {
+    const result = await request<{ map: VttMap }>(
+      "/api/campaigns/" + campaignId + "/vtt/maps/" + map.id,
+      { method: "PATCH", body: JSON.stringify(changes) },
+    );
+    setMaps((current) => current.map((item) => item.id === map.id ? result.map : item));
+  }
+
+  async function importMapImage(file: File) {
+    if (!selectedMap || !isMaster) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setError("Escolha uma imagem PNG, JPG ou WebP.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setError("A imagem pode ter no máximo 8 MB.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const upload = await fetch(
+        "/api/campaigns/" + campaignId + "/images?name=" + encodeURIComponent(file.name),
+        { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: file },
+      );
+      const uploaded = await upload.json() as { imageId?: string; error?: string };
+      if (!upload.ok || !uploaded.imageId) throw new Error(uploaded.error || "Não foi possível enviar a imagem.");
+      const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        const image = new Image();
+        const objectUrl = URL.createObjectURL(file);
+        image.onload = () => { resolve({ width: image.naturalWidth, height: image.naturalHeight }); URL.revokeObjectURL(objectUrl); };
+        image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error("Não foi possível ler as dimensões da imagem.")); };
+        image.src = objectUrl;
+      });
+      await persistMap(selectedMap, {
+        backgroundAssetId: uploaded.imageId,
+        width: Math.max(320, Math.min(10000, dimensions.width)),
+        height: Math.max(240, Math.min(10000, dimensions.height)),
+      });
+      setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / dimensions.width, 480 / dimensions.height) });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Falha ao importar o mapa.");
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
   async function togglePublished(map: VttMap) {
     setBusy(true);
     setError("");
     try {
-      await request<{ map: VttMap }>(
-        "/api/campaigns/" + campaignId + "/vtt/maps/" + map.id,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ published: !map.published }),
-        },
-      );
-      await loadMaps();
+      await persistMap(map, { published: !map.published });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível publicar o mapa.");
     } finally {
@@ -130,16 +176,96 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     setBusy(true);
     setError("");
     try {
-      await request<{ ok: true }>(
-        "/api/campaigns/" + campaignId + "/vtt/maps/" + map.id,
-        { method: "DELETE" },
-      );
+      await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + map.id, { method: "DELETE" });
       await loadMaps();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível excluir o mapa.");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function addToken() {
+    if (!selectedMap || !isMaster) return;
+    const nextToken: VttToken = {
+      id: crypto.randomUUID(),
+      name: "Personagem " + (tokens.length + 1),
+      x: selectedMap.width / 2,
+      y: selectedMap.height / 2,
+      color: ["#b58a55", "#7896a3", "#9b806f", "#8c9a72"][tokens.length % 4],
+    };
+    setBusy(true);
+    try {
+      await persistMap(selectedMap, { state: { ...selectedMap.state, tokens: [...tokens, nextToken] } });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível adicionar o token.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function mapPoint(clientX: number, clientY: number) {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return { x: (clientX - rect.left - viewport.x) / viewport.zoom, y: (clientY - rect.top - viewport.y) / viewport.zoom };
+  }
+
+  function startPan(event: PointerEvent<HTMLDivElement>) {
+    if ((event.target as HTMLElement).closest("[data-vtt-token]")) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setPan({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: viewport.x, originY: viewport.y });
+  }
+
+  function movePan(event: PointerEvent<HTMLDivElement>) {
+    if (pan && pan.pointerId === event.pointerId) {
+      setViewport((current) => ({ ...current, x: pan.originX + event.clientX - pan.startX, y: pan.originY + event.clientY - pan.startY }));
+    }
+  }
+
+  function finishPan(event: PointerEvent<HTMLDivElement>) {
+    if (pan?.pointerId === event.pointerId) setPan(null);
+  }
+
+  function startTokenDrag(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
+    if (!isMaster || !selectedMap) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: token.x, originY: token.y });
+  }
+
+  function moveToken(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
+    if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
+    const dx = (event.clientX - dragging.startX) / viewport.zoom;
+    const dy = (event.clientY - dragging.startY) / viewport.zoom;
+    const updated = tokens.map((item) => item.id === token.id
+      ? { ...item, x: Math.max(0, Math.min(selectedMap.width, dragging.originX + dx)), y: Math.max(0, Math.min(selectedMap.height, dragging.originY + dy)) }
+      : item);
+    setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: { ...map.state, tokens: updated } } : map));
+  }
+
+  async function finishTokenDrag(event: PointerEvent<HTMLButtonElement>) {
+    if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
+    setDragging(null);
+    const currentMap = maps.find((map) => map.id === selectedMap.id) ?? selectedMap;
+    try {
+      await persistMap(currentMap, { state: currentMap.state });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do token.");
+      void loadMaps();
+    }
+  }
+
+  function zoomAt(event: WheelEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const cursorX = event.clientX - rect.left;
+    const cursorY = event.clientY - rect.top;
+    setViewport((current) => {
+      const zoom = Math.max(0.12, Math.min(2.5, current.zoom * (event.deltaY < 0 ? 1.12 : 0.89)));
+      const worldX = (cursorX - current.x) / current.zoom;
+      const worldY = (cursorY - current.y) / current.zoom;
+      return { zoom, x: cursorX - worldX * zoom, y: cursorY - worldY * zoom };
+    });
   }
 
   return (
@@ -158,38 +284,20 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
       {isMaster && (
         <form className="vtt-create-map" onSubmit={createMap}>
           <label htmlFor="vtt-map-name">Novo mapa</label>
-          <input
-            id="vtt-map-name"
-            value={newMapName}
-            onChange={(event) => setNewMapName(event.target.value)}
-            placeholder="Ex.: Floresta de Eryndor"
-            minLength={2}
-            maxLength={80}
-            required
-          />
+          <input id="vtt-map-name" value={newMapName} onChange={(event) => setNewMapName(event.target.value)} placeholder="Ex.: Floresta de Eryndor" minLength={2} maxLength={80} required />
           <button className="primary-button" type="submit" disabled={busy}>Criar mapa</button>
         </form>
       )}
 
       <div className="vtt-layout">
         <aside className="vtt-map-list">
-          <div className="vtt-list-heading">
-            <strong>Mapas</strong>
-            <span>{maps.length}</span>
-          </div>
+          <div className="vtt-list-heading"><strong>Mapas</strong><span>{maps.length}</span></div>
           {loading ? <p className="help-text">Carregando mapas…</p> :
             maps.length === 0 ? <p className="help-text">Ainda não há mapas publicados nesta campanha.</p> :
               maps.map((map) => (
-                <button
-                  type="button"
-                  key={map.id}
-                  className={"vtt-map-entry" + (selectedMapId === map.id ? " selected" : "")}
-                  onClick={() => setSelectedMapId(map.id)}
-                >
+                <button type="button" key={map.id} className={"vtt-map-entry" + (selectedMapId === map.id ? " selected" : "")} onClick={() => setSelectedMapId(map.id)}>
                   <span className="vtt-map-entry-name">{map.name}</span>
-                  <span className={map.published ? "vtt-map-state published" : "vtt-map-state"}>
-                    {map.published ? "Visível aos jogadores" : "Preparação privada"}
-                  </span>
+                  <span className={map.published ? "vtt-map-state published" : "vtt-map-state"}>{map.published ? "Visível aos jogadores" : "Preparação privada"}</span>
                 </button>
               ))}
         </aside>
@@ -198,41 +306,67 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
           {selectedMap ? (
             <>
               <div className="vtt-stage-toolbar">
-                <div>
-                  <h2>{selectedMap.name}</h2>
-                  <span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado" : "Não publicado"}</span>
-                </div>
+                <div><h2>{selectedMap.name}</h2><span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado" : "Não publicado"}</span></div>
                 <div className="vtt-stage-actions">
-                  <button type="button" className="secondary-button compact-button" onClick={() => setShowGrid((value) => !value)}>
-                    {showGrid ? "Ocultar grade" : "Mostrar grade"}
-                  </button>
                   {isMaster && (
                     <>
-                      <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void togglePublished(selectedMap)}>
-                        {selectedMap.published ? "Retirar dos jogadores" : "Publicar mapa"}
-                      </button>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>
-                        Excluir
-                      </button>
+                      <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => fileRef.current?.click()}>Importar mapa</button>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void addToken()}>Adicionar token</button>
+                    </>
+                  )}
+                  <button type="button" className="secondary-button compact-button" onClick={() => setShowGrid((value) => !value)}>{showGrid ? "Ocultar grade" : "Mostrar grade"}</button>
+                  <button type="button" className="secondary-button compact-button" onClick={() => setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / selectedMap.width, 480 / selectedMap.height) })}>Enquadrar</button>
+                  {isMaster && (
+                    <>
+                      <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void togglePublished(selectedMap)}>{selectedMap.published ? "Retirar dos jogadores" : "Publicar mapa"}</button>
+                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>Excluir</button>
                     </>
                   )}
                 </div>
               </div>
-              <div className={"vtt-map-stage" + (showGrid ? " with-grid" : "")}>
-                <div className="vtt-stage-placeholder">
-                  <span className="vtt-stage-mark">✧</span>
-                  <strong>{selectedMap.name}</strong>
-                  <p>O espaço do cenário está pronto para receber a imagem do mapa, tokens, paredes e objetos.</p>
-                  <small>PRÓXIMA ETAPA: IMPORTAÇÃO DE MAPAS E EDIÇÃO DO CENÁRIO</small>
+              <div
+                ref={stageRef}
+                className={"vtt-map-stage vtt-editor-viewport" + (showGrid ? " with-grid" : "")}
+                onPointerDown={startPan}
+                onPointerMove={movePan}
+                onPointerUp={finishPan}
+                onPointerCancel={finishPan}
+                onWheel={zoomAt}
+              >
+                <div className="vtt-world" style={{ width: selectedMap.width, height: selectedMap.height, transform: "translate(" + viewport.x + "px, " + viewport.y + "px) scale(" + viewport.zoom + ")" }}>
+                  {selectedMap.backgroundAssetId ? (
+                    <img className="vtt-background-image" draggable={false} src={"/api/campaigns/" + campaignId + "/images/" + selectedMap.backgroundAssetId} alt={"Mapa " + selectedMap.name} />
+                  ) : (
+                    <div className="vtt-no-background"><span>✧</span><strong>{selectedMap.name}</strong><p>Importe uma imagem para começar a montar este cenário.</p></div>
+                  )}
+                  {showGrid && <div className="vtt-world-grid" aria-hidden="true" />}
+                  {tokens.map((token) => (
+                    <button
+                      type="button"
+                      key={token.id}
+                      data-vtt-token
+                      className={"vtt-token" + (isMaster ? " editable" : "")}
+                      style={{ left: token.x, top: token.y, background: token.color }}
+                      title={token.name}
+                      onPointerDown={(event) => startTokenDrag(event, token)}
+                      onPointerMove={(event) => moveToken(event, token)}
+                      onPointerUp={(event) => void finishTokenDrag(event)}
+                      onPointerCancel={(event) => void finishTokenDrag(event)}
+                      onClick={(event) => event.stopPropagation()}
+                    ><span>{token.name.slice(0, 1).toUpperCase()}</span><small>{token.name}</small></button>
+                  ))}
                 </div>
+                <div className="vtt-zoom-controls">
+                  <button type="button" aria-label="Aumentar zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.min(2.5, value.zoom * 1.2) }))}>+</button>
+                  <span>{Math.round(viewport.zoom * 100)}%</span>
+                  <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
+                </div>
+                <span className="vtt-canvas-hint">Arraste o cenário para mover · Role para zoom</span>
               </div>
             </>
           ) : (
-            <div className="vtt-empty-stage">
-              <span>✧</span>
-              <h2>{isMaster ? "Prepare o primeiro cenário" : "Aguardando o mestre"}</h2>
-              <p>{isMaster ? "Crie um mapa para começar a montar a mesa virtual desta campanha." : "O mestre ainda não publicou um mapa para esta campanha."}</p>
-            </div>
+            <div className="vtt-empty-stage"><span>✧</span><h2>{isMaster ? "Prepare o primeiro cenário" : "Aguardando o mestre"}</h2><p>{isMaster ? "Crie um mapa para começar a montar a mesa virtual desta campanha." : "O mestre ainda não publicou um mapa para esta campanha."}</p></div>
           )}
         </section>
       </div>
