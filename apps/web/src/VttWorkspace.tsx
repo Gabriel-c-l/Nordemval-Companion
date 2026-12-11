@@ -1287,7 +1287,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest("[data-vtt-token], [data-vtt-object], .vtt-zoom-controls")) return;
+    if ((event.target as HTMLElement).closest("[data-vtt-token], [data-vtt-object], [data-vtt-ground-item], .vtt-zoom-controls")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     setPan({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: viewport.x, originY: viewport.y });
   }
@@ -1413,6 +1413,57 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do objeto.");
       void loadMaps();
+    }
+  }
+
+  function startGroundItemDrag(event: PointerEvent<HTMLButtonElement>, item: VttGroundItem) {
+    if (!isBuilding || !selectedMap || drawMode !== "select") return;
+    draggedTokenId.current = null;
+    draggedObjectId.current = null;
+    draggedGroundItemId.current = item.id;
+    objectDragMoved.current = false;
+    setSelectedGroundItemId(item.id);
+    setSelectedObjectId(null);
+    setSelectedSegmentId(null);
+    event.stopPropagation();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: item.x, originY: item.y });
+  }
+
+  function moveGroundItem(event: PointerEvent<HTMLButtonElement>, item: VttGroundItem) {
+    if (!isBuilding || !dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
+    const dx = (event.clientX - dragging.startX) / viewport.zoom;
+    const dy = (event.clientY - dragging.startY) / viewport.zoom;
+    if (Math.abs(dx) + Math.abs(dy) > 3) objectDragMoved.current = true;
+    const x = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
+    const y = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
+    const nextItems = latestGroundItems.current.map((current) =>
+      current.id === item.id ? { ...current, x, y } : current,
+    );
+    latestGroundItems.current = nextItems;
+    setGroundItems(nextItems);
+  }
+
+  async function finishGroundItemDrag(event: PointerEvent<HTMLButtonElement>) {
+    const itemId = draggedGroundItemId.current;
+    if (!itemId || !dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
+    setDragging(null);
+    draggedGroundItemId.current = null;
+    const didMove = objectDragMoved.current;
+    const moved = latestGroundItems.current.find((item) => item.id === itemId);
+    if (!didMove || !moved) return;
+    try {
+      const result = await request<{ item: VttGroundItem }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/ground-items/" + itemId, {
+        method: "PATCH",
+        body: JSON.stringify({ x: moved.x, y: moved.y }),
+      });
+      const nextItems = latestGroundItems.current.map((item) => item.id === itemId ? result.item : item);
+      latestGroundItems.current = nextItems;
+      setGroundItems(nextItems);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do item.");
+      await loadGroundItems(selectedMap.id);
     }
   }
 
