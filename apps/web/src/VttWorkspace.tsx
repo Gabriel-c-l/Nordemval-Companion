@@ -1792,8 +1792,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                             <div className="vtt-enemy-create">
                               <strong>Adicionar inimigo</strong>
                               <input value={enemyNameDraft} maxLength={60} onChange={(event) => setEnemyNameDraft(event.target.value)} placeholder="Nome do inimigo" />
-                              <label>Vida<input type="number" min="1" max="99999" value={enemyHpDraft} onChange={(event) => setEnemyHpDraft(event.target.value)} /></label>
-                              <label>{enemyResourceNameDraft || "Recurso"}<input type="number" min="0" max="99999" value={enemyResourceDraft} onChange={(event) => setEnemyResourceDraft(event.target.value)} /></label>
+                              <label>Vida atual<input type="number" min="0" max="99999" value={enemyCurrentHpDraft} onChange={(event) => setEnemyCurrentHpDraft(event.target.value)} /></label>
+                              <label>Vida máxima<input type="number" min="1" max="99999" value={enemyHpDraft} onChange={(event) => setEnemyHpDraft(event.target.value)} /></label>
+                              <label>Recurso<input value={enemyResourceNameDraft} maxLength={40} onChange={(event) => setEnemyResourceNameDraft(event.target.value)} /></label>
+                              <label>Atual<input type="number" min="0" max="99999" value={enemyCurrentResourceDraft} onChange={(event) => setEnemyCurrentResourceDraft(event.target.value)} /></label>
+                              <label>Máximo<input type="number" min="0" max="99999" value={enemyResourceDraft} onChange={(event) => setEnemyResourceDraft(event.target.value)} /></label>
+                              <textarea value={enemyInventoryDraft} maxLength={1500} onChange={(event) => setEnemyInventoryDraft(event.target.value)} placeholder="Inventário, equipamento ou anotações do inimigo…" rows={2} />
                               <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || enemyNameDraft.trim().length < 2} onClick={() => void addEnemyToken()}>+ Criar inimigo</button>
                             </div>
                           </div>
@@ -2003,6 +2007,84 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     </button>
                   </div>
                 )}
+              {isMaster && workspaceMode === "play" && selectedCombatToken && (
+                <section className="vtt-combat-inspector" aria-label="Status da entidade selecionada">
+                  <header className="vtt-combat-inspector-heading">
+                    <div className="vtt-combat-inspector-identity">
+                      <span className={selectedCombatToken.entityType === "enemy" ? "vtt-combat-kind enemy" : "vtt-combat-kind"}>{selectedCombatToken.entityType === "enemy" ? "INIMIGO" : "PERSONAGEM"}</span>
+                      <strong>{selectedCombatCharacter?.character?.name || selectedCombatToken.name}</strong>
+                      <small>{selectedCombatCharacter ? selectedCombatCharacter.playerName : selectedCombatToken.entityType === "enemy" ? "Controlado pelo Mestre" : "Token sem ficha vinculada"}</small>
+                    </div>
+                    <button type="button" className="vtt-combat-close" onClick={() => setSelectedCombatTokenId(null)} aria-label="Fechar painel">×</button>
+                  </header>
+                  {selectedCombatCharacter?.character ? (
+                    <>
+                      <div className="vtt-combat-vitals">
+                        <div className="vtt-combat-vital hp">
+                          <div><span>VIDA</span><strong>{selectedCombatCharacter.character.hitPoints?.current ?? 0} / {selectedCombatCharacter.character.hitPoints?.maximum ?? 0}</strong></div>
+                          <div className="vtt-combat-meter"><span style={{ width: Math.max(0, Math.min(100, (selectedCombatCharacter.character.hitPoints?.current ?? 0) / Math.max(1, selectedCombatCharacter.character.hitPoints?.maximum ?? 0) * 100)) + "%" }} /></div>
+                          {(selectedCombatCharacter.character.hitPoints?.temporary ?? 0) > 0 && <small>+{selectedCombatCharacter.character.hitPoints?.temporary} temporários</small>}
+                        </div>
+                        <div className="vtt-combat-vital resource">
+                          <div><span>{(selectedCombatCharacter.character.resource?.name || "RECURSO").toUpperCase()}</span><strong>{selectedCombatCharacter.character.resource?.current ?? 0} / {selectedCombatCharacter.character.resource?.maximum ?? 0}</strong></div>
+                          <div className="vtt-combat-meter"><span style={{ width: Math.max(0, Math.min(100, (selectedCombatCharacter.character.resource?.current ?? 0) / Math.max(1, selectedCombatCharacter.character.resource?.maximum ?? 0) * 100)) + "%" }} /></div>
+                        </div>
+                      </div>
+                      <div className="vtt-combat-carry">
+                        <strong>Carga</strong>
+                        <span>{(selectedCombatCharacter.carrying?.totalWeightKg ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} / {(selectedCombatCharacter.carrying?.capacityKg ?? selectedCombatCharacter.character.carryingCapacityKg ?? 30).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</span>
+                        {selectedCombatCharacter.carrying?.overloaded && <badge color="warning">SOBRECARREGADO · 1/3 MOVIMENTO</badge>}
+                      </div>
+                      <div className="vtt-combat-effects">
+                        <strong>Efeitos ativos</strong>
+                        {(selectedCombatCharacter.activeEffects ?? []).length === 0
+                          ? <small>Nenhum efeito ativo.</small>
+                          : selectedCombatCharacter.activeEffects?.map((effect) => (
+                            <span key={effect.id} className={"vtt-combat-effect " + effect.effectType}>
+                              {effect.name} · {effect.effectType === "speed" ? "+" + effect.value + " casas" : effect.effectType === "celerity" ? "+" + effect.value + "%" : effect.effectType === "strength" ? "+" + effect.value + " força" : "Cura"}
+                              <small>{Math.max(1, Math.ceil(effect.remainingSeconds / 60))} min</small>
+                            </span>
+                          ))}
+                      </div>
+                      <div className="vtt-combat-inventory">
+                        <strong>Inventário · {selectedCombatCharacter.inventory?.length ?? 0}</strong>
+                        {(selectedCombatCharacter.inventory ?? []).length === 0
+                          ? <small>Mochila vazia.</small>
+                          : selectedCombatCharacter.inventory?.map((item) => (
+                            <div key={item.id}>
+                              {item.imageUrl && <img src={item.imageUrl} alt="" />}
+                              <span>{item.name} ×{item.quantity}</span>
+                              <small>{(item.weightKg * item.quantity).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</small>
+                            </div>
+                          ))}
+                        <small>Moedas: {((selectedCombatCharacter.wallet?.balanceCp ?? 0) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} PO equivalente · {(selectedCombatCharacter.carrying?.coinWeightKg ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</small>
+                      </div>
+                    </>
+                  ) : selectedCombatToken.entityType === "enemy" ? (
+                    <>
+                      <div className="vtt-combat-vitals">
+                        <div className="vtt-combat-vital hp">
+                          <div><span>VIDA</span><strong>{selectedCombatToken.hitPoints?.current ?? 0} / {selectedCombatToken.hitPoints?.maximum ?? 0}</strong></div>
+                          <div className="vtt-combat-meter"><span style={{ width: Math.max(0, Math.min(100, (selectedCombatToken.hitPoints?.current ?? 0) / Math.max(1, selectedCombatToken.hitPoints?.maximum ?? 0) * 100)) + "%" }} /></div>
+                        </div>
+                        <div className="vtt-combat-vital resource">
+                          <div><span>{(selectedCombatToken.resource?.name || "RECURSO").toUpperCase()}</span><strong>{selectedCombatToken.resource?.current ?? 0} / {selectedCombatToken.resource?.maximum ?? 0}</strong></div>
+                          <div className="vtt-combat-meter"><span style={{ width: Math.max(0, Math.min(100, (selectedCombatToken.resource?.current ?? 0) / Math.max(1, selectedCombatToken.resource?.maximum ?? 0) * 100)) + "%" }} /></div>
+                        </div>
+                      </div>
+                      <div className="vtt-enemy-edit-grid">
+                        <label>Vida atual<input type="number" min="0" max="99999" value={enemyCurrentHpDraft} onChange={(event) => setEnemyCurrentHpDraft(event.target.value)} /></label>
+                        <label>Vida máxima<input type="number" min="1" max="99999" value={enemyHpDraft} onChange={(event) => setEnemyHpDraft(event.target.value)} /></label>
+                        <label>Recurso<input value={enemyResourceNameDraft} maxLength={40} onChange={(event) => setEnemyResourceNameDraft(event.target.value)} /></label>
+                        <label>Atual<input type="number" min="0" max="99999" value={enemyCurrentResourceDraft} onChange={(event) => setEnemyCurrentResourceDraft(event.target.value)} /></label>
+                        <label>Máximo<input type="number" min="0" max="99999" value={enemyResourceDraft} onChange={(event) => setEnemyResourceDraft(event.target.value)} /></label>
+                      </div>
+                      <label className="vtt-enemy-inventory-field">Itens, equipamento e anotações<textarea rows={2} maxLength={1500} value={enemyInventoryDraft} onChange={(event) => setEnemyInventoryDraft(event.target.value)} /></label>
+                      <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void saveEnemyTokenStatus()}>Salvar status do inimigo</button>
+                    </>
+                  ) : <small>Este token não está vinculado a uma ficha nem possui dados de inimigo.</small>}
+                </section>
+              )}
               {pickupItem && (
                 <div className="vtt-pickup-backdrop" role="presentation" onClick={() => setPickupItemId(null)}>
                   <section className="vtt-pickup-dialog" role="dialog" aria-modal="true" aria-labelledby="vtt-pickup-title" onClick={(event) => event.stopPropagation()}>
