@@ -386,7 +386,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   ), [segments]);
   const visionConfigurationKey = useMemo(() => JSON.stringify({
     range: visionRange,
-    unit: gridEnabled ? gridSize : 50,
+    unit: gridSize,
     blockers: visionBlockers.map((segment) => [segment.id, segment.x1, segment.y1, segment.x2, segment.y2, segment.open]),
   }), [visionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPolygon = useMemo(() => {
@@ -434,7 +434,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
     const center = { x: playerToken.x, y: playerToken.y };
     const last = lastExplorationCenter.current;
-    const threshold = Math.max(30, (gridEnabled ? gridSize : 50) * visionRange * 0.5);
+    const threshold = Math.max(30, gridSize * visionRange * 0.5);
     if (last && Math.hypot(center.x - last.x, center.y - last.y) < threshold) return;
 
     lastExplorationCenter.current = center;
