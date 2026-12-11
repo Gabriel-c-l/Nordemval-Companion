@@ -254,7 +254,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   }
 
   function zoomAt(event: WheelEvent<HTMLDivElement>) {
+    // A roda do mouse dentro do canvas pertence exclusivamente ao mapa:
+    // não deixa o evento chegar aos containers da página.
     event.preventDefault();
+    event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
     const cursorX = event.clientX - rect.left;
     const cursorY = event.clientY - rect.top;
@@ -330,7 +333,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
                 onPointerMove={movePan}
                 onPointerUp={finishPan}
                 onPointerCancel={finishPan}
-                onWheel={zoomAt}
+                onWheelCapture={zoomAt}
               >
                 <div className="vtt-world" style={{ width: selectedMap.width, height: selectedMap.height, transform: "translate(" + viewport.x + "px, " + viewport.y + "px) scale(" + viewport.zoom + ")" }}>
                   {selectedMap.backgroundAssetId ? (
