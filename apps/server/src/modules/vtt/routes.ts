@@ -394,7 +394,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         const endDistance = pointToSegmentDistance(x, y, segment.x1, segment.y1, segment.x2, segment.y2);
         // Check the entire swept path, not only the destination. This prevents a long drag
         // from teleporting through a barrier and ending far away on the other side.
-        const collisionRadius = 18;
+        const collisionRadius = 25;
         const crossesToTheOtherSide = segmentSidesChange(
           oldX, oldY, x, y, segment.x1, segment.y1, segment.x2, segment.y2,
         );
