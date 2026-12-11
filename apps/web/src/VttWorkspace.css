@@ -66,3 +66,5 @@
 .vtt-object-door{border-color:#b99a62}
 .vtt-object-chest{border-color:#aa8d65}
 .vtt-object-mechanism{border-color:#8da2aa}
+
+.vtt-object.active{background:rgba(91,111,72,.96);border-color:#c5d4a2;box-shadow:0 0 0 2px rgba(174,198,142,.18),0 3px 14px rgba(0,0,0,.65)}
