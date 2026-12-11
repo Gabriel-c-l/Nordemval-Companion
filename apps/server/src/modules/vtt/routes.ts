@@ -174,6 +174,13 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     );
     CREATE INDEX IF NOT EXISTS idx_campaign_vtt_maps_campaign
       ON campaign_vtt_maps(campaign_id, created_at);
+    CREATE TABLE IF NOT EXISTS campaign_vtt_exploration (
+      map_id TEXT NOT NULL REFERENCES campaign_vtt_maps(id) ON DELETE CASCADE,
+      player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      polygons_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (map_id, player_user_id)
+    );
   `);
 
   app.get("/api/campaigns/:campaignId/vtt/maps", requireAuth, (request, response) => {
@@ -301,6 +308,115 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
   });
 
 
+
+  app.get("/api/campaigns/:campaignId/vtt/maps/:mapId/exploration", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || account.role !== "player") {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const map = database.prepare(
+      "SELECT id, state_json FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ? AND is_published = 1",
+    ).get(mapId, campaignId) as { id: string; state_json: string } | undefined;
+    if (!map) {
+      response.status(404).json({ error: "Mapa não encontrado ou não publicado." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+    if (!tokens.some((token) => token.playerId === account.id)) {
+      response.status(404).json({ error: "Seu personagem ainda não possui um token neste mapa." });
+      return;
+    }
+    const row = database.prepare(
+      "SELECT polygons_json FROM campaign_vtt_exploration WHERE map_id = ? AND player_user_id = ?",
+    ).get(mapId, account.id) as { polygons_json: string } | undefined;
+    let polygons: Array<Array<{ x: number; y: number }>> = [];
+    try {
+      polygons = row ? JSON.parse(row.polygons_json) as Array<Array<{ x: number; y: number }>> : [];
+    } catch {
+      polygons = [];
+    }
+    response.json({ polygons });
+  });
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/exploration", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || account.role !== "player") {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const map = database.prepare(
+      "SELECT id, width, height, state_json FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ? AND is_published = 1",
+    ).get(mapId, campaignId) as { id: string; width: number; height: number; state_json: string } | undefined;
+    if (!map) {
+      response.status(404).json({ error: "Mapa não encontrado ou não publicado." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+    if (!tokens.some((token) => token.playerId === account.id)) {
+      response.status(404).json({ error: "Seu personagem ainda não possui um token neste mapa." });
+      return;
+    }
+
+    const input = request.body?.polygons;
+    if (!Array.isArray(input) || input.length < 1 || input.length > 40) {
+      response.status(400).json({ error: "Envie de 1 a 40 áreas exploradas por vez." });
+      return;
+    }
+    const nextPolygons: Array<Array<{ x: number; y: number }>> = [];
+    for (const polygon of input) {
+      if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > 420) {
+        response.status(400).json({ error: "Uma das áreas exploradas é inválida." });
+        return;
+      }
+      const points: Array<{ x: number; y: number }> = [];
+      for (const point of polygon) {
+        if (!point || typeof point !== "object" ||
+            typeof point.x !== "number" || !Number.isFinite(point.x) ||
+            typeof point.y !== "number" || !Number.isFinite(point.y)) {
+          response.status(400).json({ error: "Uma das coordenadas exploradas é inválida." });
+          return;
+        }
+        points.push({
+          x: Math.max(0, Math.min(map.width, point.x)),
+          y: Math.max(0, Math.min(map.height, point.y)),
+        });
+      }
+      nextPolygons.push(points);
+    }
+
+    const existing = database.prepare(
+      "SELECT polygons_json FROM campaign_vtt_exploration WHERE map_id = ? AND player_user_id = ?",
+    ).get(mapId, account.id) as { polygons_json: string } | undefined;
+    let stored: Array<Array<{ x: number; y: number }>> = [];
+    try {
+      stored = existing ? JSON.parse(existing.polygons_json) as Array<Array<{ x: number; y: number }>> : [];
+    } catch {
+      stored = [];
+    }
+    const combined = [...stored, ...nextPolygons].slice(-1200);
+    const serialized = JSON.stringify(combined);
+    if (serialized.length > 1_800_000) {
+      response.status(413).json({ error: "O histórico de exploração deste mapa atingiu o limite de armazenamento." });
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    database.prepare(
+      "INSERT INTO campaign_vtt_exploration (map_id, player_user_id, polygons_json, updated_at) " +
+      "VALUES (?, ?, ?, ?) ON CONFLICT(map_id, player_user_id) " +
+      "DO UPDATE SET polygons_json = excluded.polygons_json, updated_at = excluded.updated_at",
+    ).run(mapId, account.id, serialized, updatedAt);
+    response.json({ ok: true, polygons: combined.length, updatedAt });
+  });
+
   app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/tokens", requireAuth, (request, response) => {
     const account = getAccount(request);
     const campaignId = String(request.params.campaignId);
@@ -379,6 +495,28 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     }
     const oldX = Number(token.x);
     const oldY = Number(token.y);
+    const gridConfig = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
+    if (account.role !== "master") {
+      const characterRow = database.prepare(
+        "SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+      ).get(campaignId, account.id) as { data_json: string } | undefined;
+      let movementRange = 6;
+      if (characterRow) {
+        try {
+          const character = JSON.parse(characterRow.data_json) as Record<string, unknown>;
+          const value = Number(character.movementRange);
+          if (Number.isFinite(value)) movementRange = Math.max(1, Math.min(20, Math.trunc(value)));
+        } catch {
+          movementRange = 6;
+        }
+      }
+      const movementUnit = gridConfig.enabled === true ? gridSizeOf(state) : 50;
+      const requestedDistance = Math.hypot(x - oldX, y - oldY);
+      if (requestedDistance > movementRange * movementUnit + 0.5) {
+        response.status(409).json({ error: "Esse movimento ultrapassa o deslocamento disponível na sua ficha." });
+        return;
+      }
+    }
     const segments = Array.isArray(state.segments) ? state.segments as VttSegment[] : [];
     if (account.role !== "master") {
       const blocked = segments.some((segment) => {
