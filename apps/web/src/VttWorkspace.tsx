@@ -1318,14 +1318,6 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
       {error && <p className="vtt-error" role="alert">{error}</p>}
 
-      {isMaster && (
-        <form className="vtt-create-map" onSubmit={createMap}>
-          <label htmlFor="vtt-map-name">Novo mapa</label>
-          <input id="vtt-map-name" value={newMapName} onChange={(event) => setNewMapName(event.target.value)} placeholder="Ex.: Floresta de Eryndor" minLength={2} maxLength={80} required />
-          <button className="primary-button" type="submit" disabled={busy}>Criar mapa</button>
-        </form>
-      )}
-
       <div className="vtt-layout">
         <aside className="vtt-map-list">
           <div className="vtt-list-heading"><strong>Mapas</strong><span>{maps.length}</span></div>
@@ -1450,6 +1442,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       {buildFolder === "map" && (
                         <>
                           <div className="vtt-folder-intro"><strong>Configurações do mapa</strong><span>Imagem de fundo, publicação e gerenciamento.</span></div>
+                          <form className="vtt-create-map vtt-create-map-folder" onSubmit={createMap}>
+                            <input value={newMapName} onChange={(event) => setNewMapName(event.target.value)} placeholder="Nome do novo mapa…" minLength={2} maxLength={80} required aria-label="Nome do novo mapa" />
+                            <button className="vtt-tool-chip vtt-tool-primary" type="submit" disabled={busy}>+ Criar mapa</button>
+                          </form>
                           <div className="vtt-folder-controls">
                             <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
                             <button type="button" className="vtt-tool-chip" disabled={busy} onClick={() => fileRef.current?.click()}>Importar imagem</button>
