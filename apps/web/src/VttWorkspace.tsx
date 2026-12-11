@@ -8,7 +8,7 @@ type VttCharacter = { playerId: string; playerName: string; character: { name: s
 type MapPoint = { x: number; y: number };
 type ExplorationPolygon = MapPoint[];
 type VttObject = { id: string; type: "chest" | "mechanism" | "lever"; name: string; x: number; y: number; active: boolean; hidden?: boolean; revealed?: boolean; linkedSegmentId?: string | null };
-type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean; secret?: boolean; revealed?: boolean };
+type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean; secret?: boolean; revealed?: boolean; displayAsWall?: boolean };
 type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: Array<{ x: number; y: number }> };
 type FogState = { enabled: boolean; strokes: FogStroke[] };
 type DrawMode = "select" | "wall" | "door" | "window" | "erase" | "fog-reveal" | "fog-hide";
@@ -873,7 +873,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      const point = pointOnMap(event.clientX, event.clientY);
+      const point = pointOnMap(event.clientX, event.clientY, false);
       drawingPointerId.current = event.pointerId;
       setDraftSegment({ type: drawMode, x1: point.x, y1: point.y, x2: point.x, y2: point.y });
       return;
@@ -915,7 +915,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       return;
     }
     if (drawingPointerId.current === event.pointerId && draftSegment) {
-      const point = pointOnMap(event.clientX, event.clientY);
+      const point = pointOnMap(event.clientX, event.clientY, false);
       setDraftSegment({ ...draftSegment, x2: point.x, y2: point.y });
       return;
     }
@@ -1124,9 +1124,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     if (Math.abs(dx) + Math.abs(dy) > 3) objectDragMoved.current = true;
     const rawX = Math.max(0, Math.min(selectedMap.width, dragging.originX + dx));
     const rawY = Math.max(0, Math.min(selectedMap.height, dragging.originY + dy));
-    const nextX = gridEnabled ? snapMapCoordinate(rawX, selectedMap.width, gridSize) : rawX;
-    const nextY = gridEnabled ? snapMapCoordinate(rawY, selectedMap.height, gridSize) : rawY;
-    const updated = objects.map((item) => item.id === object.id ? { ...item, x: nextX, y: nextY } : item);
+    const updated = objects.map((item) => item.id === object.id ? { ...item, x: rawX, y: rawY } : item);
     const nextState = { ...selectedMap.state, objects: updated };
     latestMapState.current = nextState;
     setMaps((current) => current.map((map) => map.id === selectedMap.id ? { ...map, state: nextState } : map));
@@ -1323,7 +1321,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     >
                       Aplicar grade
                     </button>
-                    <span className="vtt-scale-hint">A grade é configurada por mapa. Para mudar o tamanho, selecione um token no cenário.</span>
+                    <span className="vtt-scale-hint">A grade alinha apenas os tokens. Paredes, portas, janelas e objetos mantêm suas posições no mapa.</span>
                   </div>
                 )}
               </div>
@@ -1418,7 +1416,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     <div className="vtt-no-background"><span>✧</span><strong>{selectedMap.name}</strong><p>Importe uma imagem para começar a montar este cenário.</p></div>
                   )}
                   {gridEnabled && <div className="vtt-world-grid" style={{ backgroundSize: gridSize + "px " + gridSize + "px" }} aria-hidden="true" />}
-                  {segments.filter((segment) => isMaster || segment.type === "door").map((segment) => {
+                  {segments.filter((segment) => isMaster || segment.type === "door" || segment.displayAsWall === true).map((segment) => {
+                    const displayType = segment.displayAsWall ? "wall" : segment.type;
                     const dx = segment.x2 - segment.x1;
                     const dy = segment.y2 - segment.y1;
                     const length = Math.hypot(dx, dy);
@@ -1428,9 +1427,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         type="button"
                         key={segment.id}
                         data-vtt-segment
-                        aria-label={segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
-                        title={segment.secret ? "Porta secreta · clique para configurar" : segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
-                        className={"vtt-segment vtt-segment-" + segment.type + (segment.type === "door" && segment.open ? " open" : "") + (segment.secret ? " secret" : "") + (isMaster && selectedSecretDoorId === segment.id ? " selected" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
+                        aria-label={segment.displayAsWall ? "Parede" : segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
+                        title={segment.displayAsWall && !isMaster ? "Parede" : segment.secret ? "Porta secreta · clique para configurar" : segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
+                        className={"vtt-segment vtt-segment-" + displayType + (segment.type === "door" && segment.open && !segment.displayAsWall ? " open" : "") + (isMaster && segment.secret ? " secret" : "") + (isMaster && selectedSecretDoorId === segment.id ? " selected" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
                         onPointerDown={(event) => {
                           if (!isMaster || drawMode === "select") event.stopPropagation();
