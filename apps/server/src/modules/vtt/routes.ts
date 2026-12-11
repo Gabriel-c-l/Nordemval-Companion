@@ -21,7 +21,52 @@ type VttDependencies = {
   requireAuth: RequestHandler;
   getAccount: (request: Request) => Account;
   emitMapUpdate: (campaignId: string, mapId: string) => void;
+  emitEconomyUpdate: (campaignId: string, playerId: string, ownerId: string) => void;
 };
+
+type GroundItemRow = {
+  id: string;
+  campaign_id: string;
+  map_id: string;
+  catalog_item_id: string;
+  x: number;
+  y: number;
+  size: number;
+  quantity: number;
+  visible_to_players: number;
+  collected_by_player_id: string | null;
+  created_at: string;
+  updated_at: string;
+  name: string;
+  description: string;
+  category: string;
+  inventory_image_asset_id: string | null;
+  map_image_asset_id: string | null;
+};
+
+function groundItemToApi(row: GroundItemRow, campaignId: string) {
+  const imageUrl = (imageId: string | null) =>
+    imageId ? "/api/campaigns/" + encodeURIComponent(campaignId) + "/images/" + encodeURIComponent(imageId) : null;
+  return {
+    id: row.id,
+    catalogItemId: row.catalog_item_id,
+    name: row.name,
+    description: row.description,
+    category: row.category,
+    imageAssetId: row.inventory_image_asset_id,
+    imageUrl: imageUrl(row.inventory_image_asset_id),
+    mapImageAssetId: row.map_image_asset_id,
+    mapImageUrl: imageUrl(row.map_image_asset_id),
+    x: row.x,
+    y: row.y,
+    size: row.size,
+    quantity: row.quantity,
+    visibleToPlayers: row.visible_to_players === 1,
+    collected: Boolean(row.collected_by_player_id),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
 
 function mapToApi(row: VttMapRow, viewerIsMaster = true) {
   const state = JSON.parse(row.state_json) as Record<string, unknown>;
@@ -175,7 +220,7 @@ function campaignAccess(database: DatabaseSync, campaignId: string, account: Acc
 }
 
 export function registerVttRoutes(app: Application, dependencies: VttDependencies): void {
-  const { database, requireAuth, getAccount, emitMapUpdate } = dependencies;
+  const { database, requireAuth, getAccount, emitMapUpdate, emitEconomyUpdate } = dependencies;
 
   database.exec(`
     CREATE TABLE IF NOT EXISTS campaign_vtt_maps (
@@ -193,6 +238,23 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     );
     CREATE INDEX IF NOT EXISTS idx_campaign_vtt_maps_campaign
       ON campaign_vtt_maps(campaign_id, created_at);
+    CREATE TABLE IF NOT EXISTS campaign_vtt_ground_items (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      map_id TEXT NOT NULL REFERENCES campaign_vtt_maps(id) ON DELETE CASCADE,
+      catalog_item_id TEXT NOT NULL REFERENCES campaign_item_catalog(id),
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      size INTEGER NOT NULL DEFAULT 48 CHECK (size BETWEEN 20 AND 240),
+      quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 9999),
+      visible_to_players INTEGER NOT NULL DEFAULT 0 CHECK (visible_to_players IN (0, 1)),
+      collected_by_player_id TEXT REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      collected_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS campaign_vtt_ground_items_map_idx
+      ON campaign_vtt_ground_items(map_id, visible_to_players, collected_by_player_id);
     CREATE TABLE IF NOT EXISTS campaign_vtt_exploration (
       map_id TEXT NOT NULL REFERENCES campaign_vtt_maps(id) ON DELETE CASCADE,
       player_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -201,6 +263,220 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       PRIMARY KEY (map_id, player_user_id)
     );
   `);
+
+  function getGroundItems(mapId: string, campaignId: string, includeHidden: boolean) {
+    const rows = database.prepare(
+      "SELECT gi.*, ci.name, ci.description, ci.category, ci.inventory_image_asset_id, ci.map_image_asset_id " +
+      "FROM campaign_vtt_ground_items gi INNER JOIN campaign_item_catalog ci ON ci.id = gi.catalog_item_id " +
+      "WHERE gi.map_id = ? AND gi.campaign_id = ? AND gi.collected_by_player_id IS NULL " +
+      (includeHidden ? "" : "AND gi.visible_to_players = 1 ") + "ORDER BY gi.created_at ASC",
+    ).all(mapId, campaignId) as GroundItemRow[];
+    return rows.map((row) => groundItemToApi(row, campaignId));
+  }
+
+  app.get("/api/campaigns/:campaignId/vtt/maps/:mapId/ground-items", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || (account.role !== "master" && account.role !== "player")) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    if (account.role === "master" && campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const map = database.prepare(
+      "SELECT id, is_published FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?",
+    ).get(mapId, campaignId) as { id: string; is_published: number } | undefined;
+    if (!map || (account.role === "player" && map.is_published !== 1)) {
+      response.status(404).json({ error: "Mapa não encontrado ou não publicado." });
+      return;
+    }
+    response.json({ items: getGroundItems(mapId, campaignId, account.role === "master") });
+  });
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/ground-items", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+    const map = database.prepare(
+      "SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?",
+    ).get(mapId, campaignId) as VttMapRow | undefined;
+    const catalogItemId = typeof request.body?.catalogItemId === "string" ? request.body.catalogItemId : "";
+    const catalogItem = database.prepare(
+      "SELECT id FROM campaign_item_catalog WHERE id = ? AND campaign_id = ?",
+    ).get(catalogItemId, campaignId);
+    const x = Number(request.body?.x);
+    const y = Number(request.body?.y);
+    const size = Number(request.body?.size ?? 56);
+    const quantity = Number(request.body?.quantity ?? 1);
+    const visibleToPlayers = request.body?.visibleToPlayers === true;
+    if (!map || !catalogItem) {
+      response.status(404).json({ error: "Mapa ou item do catálogo não encontrado." });
+      return;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > map.width || y < 0 || y > map.height ||
+        !Number.isInteger(size) || size < 20 || size > 240 ||
+        !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+      response.status(400).json({ error: "Posição, tamanho ou quantidade do item inválidos." });
+      return;
+    }
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    database.prepare(
+      "INSERT INTO campaign_vtt_ground_items (id, campaign_id, map_id, catalog_item_id, x, y, size, quantity, visible_to_players, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, campaignId, mapId, catalogItemId, x, y, size, quantity, visibleToPlayers ? 1 : 0, now, now);
+    emitMapUpdate(campaignId, mapId);
+    response.status(201).json({ ok: true, item: getGroundItems(mapId, campaignId, true).find((item) => item.id === id) });
+  });
+
+  app.patch("/api/campaigns/:campaignId/vtt/maps/:mapId/ground-items/:groundItemId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const groundItemId = String(request.params.groundItemId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Item do mapa não encontrado." });
+      return;
+    }
+    const existing = database.prepare(
+      "SELECT gi.*, m.width, m.height FROM campaign_vtt_ground_items gi " +
+      "INNER JOIN campaign_vtt_maps m ON m.id = gi.map_id " +
+      "WHERE gi.id = ? AND gi.map_id = ? AND gi.campaign_id = ?",
+    ).get(groundItemId, mapId, campaignId) as (GroundItemRow & { width: number; height: number }) | undefined;
+    if (!existing || existing.collected_by_player_id) {
+      response.status(404).json({ error: "Item do mapa não encontrado." });
+      return;
+    }
+    const x = request.body?.x === undefined ? existing.x : Number(request.body.x);
+    const y = request.body?.y === undefined ? existing.y : Number(request.body.y);
+    const size = request.body?.size === undefined ? existing.size : Number(request.body.size);
+    const quantity = request.body?.quantity === undefined ? existing.quantity : Number(request.body.quantity);
+    const visibleToPlayers = request.body?.visibleToPlayers === undefined ? existing.visible_to_players === 1 : request.body.visibleToPlayers;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > existing.width || y < 0 || y > existing.height ||
+        !Number.isInteger(size) || size < 20 || size > 240 ||
+        !Number.isInteger(quantity) || quantity < 1 || quantity > 9999 ||
+        typeof visibleToPlayers !== "boolean") {
+      response.status(400).json({ error: "Posição, tamanho, quantidade ou visibilidade inválidos." });
+      return;
+    }
+    const now = new Date().toISOString();
+    database.prepare(
+      "UPDATE campaign_vtt_ground_items SET x = ?, y = ?, size = ?, quantity = ?, visible_to_players = ?, updated_at = ? " +
+      "WHERE id = ? AND map_id = ? AND campaign_id = ?",
+    ).run(x, y, size, quantity, visibleToPlayers ? 1 : 0, now, groundItemId, mapId, campaignId);
+    emitMapUpdate(campaignId, mapId);
+    response.json({ ok: true, item: getGroundItems(mapId, campaignId, true).find((item) => item.id === groundItemId) });
+  });
+
+  app.delete("/api/campaigns/:campaignId/vtt/maps/:mapId/ground-items/:groundItemId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || account.role !== "master" || campaign.owner_user_id !== account.id) {
+      response.status(404).json({ error: "Item do mapa não encontrado." });
+      return;
+    }
+    const result = database.prepare(
+      "DELETE FROM campaign_vtt_ground_items WHERE id = ? AND map_id = ? AND campaign_id = ?",
+    ).run(String(request.params.groundItemId), mapId, campaignId);
+    if (!result.changes) {
+      response.status(404).json({ error: "Item do mapa não encontrado." });
+      return;
+    }
+    emitMapUpdate(campaignId, mapId);
+    response.json({ ok: true });
+  });
+
+  app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/ground-items/:groundItemId/collect", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    if (account.role !== "player") {
+      response.status(403).json({ error: "Somente jogadores podem recolher itens do cenário." });
+      return;
+    }
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign) {
+      response.status(404).json({ error: "Item não encontrado." });
+      return;
+    }
+    const map = database.prepare(
+      "SELECT id, is_published, state_json FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?",
+    ).get(mapId, campaignId) as { id: string; is_published: number; state_json: string } | undefined;
+    if (!map || map.is_published !== 1) {
+      response.status(404).json({ error: "Item não encontrado." });
+      return;
+    }
+    const state = JSON.parse(map.state_json) as Record<string, unknown>;
+    const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+    const playerToken = tokens.find((token) => token.playerId === account.id);
+    if (!playerToken) {
+      response.status(409).json({ error: "Seu personagem ainda não possui um token neste mapa." });
+      return;
+    }
+    const item = database.prepare(
+      "SELECT gi.id, gi.x, gi.y, gi.quantity, gi.visible_to_players, gi.collected_by_player_id, " +
+      "ci.name, ci.description, ci.category, ci.inventory_image_asset_id " +
+      "FROM campaign_vtt_ground_items gi INNER JOIN campaign_item_catalog ci ON ci.id = gi.catalog_item_id " +
+      "WHERE gi.id = ? AND gi.map_id = ? AND gi.campaign_id = ?",
+    ).get(String(request.params.groundItemId), mapId, campaignId) as {
+      id: string; x: number; y: number; quantity: number; visible_to_players: number; collected_by_player_id: string | null;
+      name: string; description: string; category: string; inventory_image_asset_id: string | null;
+    } | undefined;
+    if (!item || item.visible_to_players !== 1 || item.collected_by_player_id) {
+      response.status(404).json({ error: "Este item não está mais disponível no cenário." });
+      return;
+    }
+    const grid = state.grid && typeof state.grid === "object" ? state.grid as Record<string, unknown> : {};
+    const reach = grid.enabled === true ? gridSizeOf(state) * 1.5 : 100;
+    const distance = Math.hypot(Number(playerToken.x) - item.x, Number(playerToken.y) - item.y);
+    if (!Number.isFinite(distance) || distance > reach) {
+      response.status(409).json({ error: "Aproxime seu personagem para recolher este item." });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const inventoryItemId = randomUUID();
+    try {
+      database.exec("BEGIN IMMEDIATE");
+      const claim = database.prepare(
+        "UPDATE campaign_vtt_ground_items SET collected_by_player_id = ?, collected_at = ?, updated_at = ? " +
+        "WHERE id = ? AND campaign_id = ? AND map_id = ? AND visible_to_players = 1 AND collected_by_player_id IS NULL",
+      ).run(account.id, now, now, item.id, campaignId, mapId);
+      if (!claim.changes) {
+        database.exec("ROLLBACK");
+        response.status(409).json({ error: "Outro jogador já recolheu este item." });
+        return;
+      }
+      database.prepare(
+        "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, created_at, updated_at) " +
+        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(inventoryItemId, campaignId, account.id, item.name, item.description, item.category, item.inventory_image_asset_id, item.quantity, now, now);
+      database.prepare(
+        "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
+        "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
+      ).run(randomUUID(), campaignId, account.id, account.id, "Item recolhido no cenário: " + item.name + " ×" + item.quantity, now);
+      database.exec("COMMIT");
+    } catch (cause) {
+      try { database.exec("ROLLBACK"); } catch { /* The transaction may already have been rolled back. */ }
+      response.status(500).json({ error: cause instanceof Error ? cause.message : "Não foi possível recolher o item." });
+      return;
+    }
+    emitMapUpdate(campaignId, mapId);
+    emitEconomyUpdate(campaignId, account.id, campaign.owner_user_id);
+    response.json({ ok: true, inventoryItemId, name: item.name, quantity: item.quantity });
+  });
 
   app.get("/api/campaigns/:campaignId/vtt/maps", requireAuth, (request, response) => {
     const account = getAccount(request);
