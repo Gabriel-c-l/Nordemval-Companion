@@ -1,0 +1,204 @@
+import { randomUUID } from "node:crypto";
+import type { Application, Request, RequestHandler } from "express";
+import type { DatabaseSync } from "node:sqlite";
+import type { Account } from "../auth/auth.js";
+
+type VttMapRow = {
+  id: string;
+  campaign_id: string;
+  name: string;
+  width: number;
+  height: number;
+  background_asset_id: string | null;
+  state_json: string;
+  is_published: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type VttDependencies = {
+  database: DatabaseSync;
+  requireAuth: RequestHandler;
+  getAccount: (request: Request) => Account;
+  emitMapUpdate: (campaignId: string, mapId: string) => void;
+};
+
+function mapToApi(row: VttMapRow) {
+  return {
+    id: row.id,
+    campaignId: row.campaign_id,
+    name: row.name,
+    width: row.width,
+    height: row.height,
+    backgroundAssetId: row.background_asset_id,
+    state: JSON.parse(row.state_json) as Record<string, unknown>,
+    published: Boolean(row.is_published),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function campaignAccess(database: DatabaseSync, campaignId: string, account: Account) {
+  return database.prepare(`
+    SELECT c.id, c.owner_user_id
+    FROM campaigns c
+    INNER JOIN campaign_members m ON m.campaign_id = c.id
+    WHERE c.id = ? AND m.user_id = ?
+  `).get(campaignId, account.id) as { id: string; owner_user_id: string } | undefined;
+}
+
+export function registerVttRoutes(app: Application, dependencies: VttDependencies): void {
+  const { database, requireAuth, getAccount, emitMapUpdate } = dependencies;
+
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS campaign_vtt_maps (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      width INTEGER NOT NULL DEFAULT 2000 CHECK (width BETWEEN 320 AND 10000),
+      height INTEGER NOT NULL DEFAULT 1400 CHECK (height BETWEEN 240 AND 10000),
+      background_asset_id TEXT,
+      state_json TEXT NOT NULL DEFAULT '{}',
+      is_published INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
+      created_by_user_id TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_campaign_vtt_maps_campaign
+      ON campaign_vtt_maps(campaign_id, created_at);
+  `);
+
+  app.get("/api/campaigns/:campaignId/vtt/maps", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign) {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+
+    const rows = database.prepare(`
+      SELECT * FROM campaign_vtt_maps
+      WHERE campaign_id = ? AND (? = 1 OR is_published = 1)
+      ORDER BY created_at ASC
+    `).all(campaignId, account.role === "master" ? 1 : 0) as VttMapRow[];
+
+    response.json({ maps: rows.map(mapToApi) });
+  });
+
+  app.post("/api/campaigns/:campaignId/vtt/maps", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || campaign.owner_user_id !== account.id || account.role !== "master") {
+      response.status(404).json({ error: "Campanha não encontrada." });
+      return;
+    }
+
+    const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
+    const width = Number(request.body?.width ?? 2000);
+    const height = Number(request.body?.height ?? 1400);
+    if (name.length < 2 || name.length > 80) {
+      response.status(400).json({ error: "O nome do mapa deve ter entre 2 e 80 caracteres." });
+      return;
+    }
+    if (!Number.isInteger(width) || width < 320 || width > 10000 ||
+        !Number.isInteger(height) || height < 240 || height > 10000) {
+      response.status(400).json({ error: "As dimensões do mapa são inválidas." });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    database.prepare(`
+      INSERT INTO campaign_vtt_maps
+        (id, campaign_id, name, width, height, created_by_user_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, campaignId, name, width, height, account.id, now, now);
+
+    emitMapUpdate(campaignId, id);
+    const row = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(id) as VttMapRow;
+    response.status(201).json({ map: mapToApi(row) });
+  });
+
+  app.patch("/api/campaigns/:campaignId/vtt/maps/:mapId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || campaign.owner_user_id !== account.id || account.role !== "master") {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+
+    const existing = database.prepare(
+      "SELECT * FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?",
+    ).get(mapId, campaignId) as VttMapRow | undefined;
+    if (!existing) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+
+    const name = request.body?.name === undefined ? existing.name :
+      typeof request.body.name === "string" ? request.body.name.trim() : "";
+    const published = request.body?.published === undefined ? Boolean(existing.is_published) :
+      request.body.published;
+    const backgroundAssetId = request.body?.backgroundAssetId === undefined
+      ? existing.background_asset_id
+      : request.body.backgroundAssetId;
+    const state = request.body?.state === undefined
+      ? JSON.parse(existing.state_json) as Record<string, unknown>
+      : request.body.state;
+
+    if (name.length < 2 || name.length > 80) {
+      response.status(400).json({ error: "O nome do mapa deve ter entre 2 e 80 caracteres." });
+      return;
+    }
+    if (typeof published !== "boolean") {
+      response.status(400).json({ error: "O estado de publicação é inválido." });
+      return;
+    }
+    if (backgroundAssetId !== null && typeof backgroundAssetId !== "string") {
+      response.status(400).json({ error: "A imagem de fundo é inválida." });
+      return;
+    }
+    if (!state || typeof state !== "object" || Array.isArray(state) ||
+        JSON.stringify(state).length > 2_000_000) {
+      response.status(400).json({ error: "O estado do mapa é inválido ou excede 2 MB." });
+      return;
+    }
+
+    const updatedAt = new Date().toISOString();
+    database.prepare(`
+      UPDATE campaign_vtt_maps
+      SET name = ?, background_asset_id = ?, state_json = ?, is_published = ?, updated_at = ?
+      WHERE id = ? AND campaign_id = ?
+    `).run(name, backgroundAssetId, JSON.stringify(state), published ? 1 : 0, updatedAt, mapId, campaignId);
+
+    emitMapUpdate(campaignId, mapId);
+    const row = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(mapId) as VttMapRow;
+    response.json({ map: mapToApi(row) });
+  });
+
+  app.delete("/api/campaigns/:campaignId/vtt/maps/:mapId", requireAuth, (request, response) => {
+    const account = getAccount(request);
+    const campaignId = String(request.params.campaignId);
+    const mapId = String(request.params.mapId);
+    const campaign = campaignAccess(database, campaignId, account);
+    if (!campaign || campaign.owner_user_id !== account.id || account.role !== "master") {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+
+    const result = database.prepare(
+      "DELETE FROM campaign_vtt_maps WHERE id = ? AND campaign_id = ?",
+    ).run(mapId, campaignId);
+    if (Number(result.changes) === 0) {
+      response.status(404).json({ error: "Mapa não encontrado." });
+      return;
+    }
+
+    emitMapUpdate(campaignId, mapId);
+    response.json({ ok: true });
+  });
+}
