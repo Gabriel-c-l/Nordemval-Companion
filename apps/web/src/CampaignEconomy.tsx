@@ -26,6 +26,7 @@ type ShopItem = {
   imageAssetId: string | null;
   imageUrl: string | null;
   priceCp: number;
+  weightKg: number;
   enabled: boolean;
   storeId: string | null;
   storeName: string | null;
@@ -163,11 +164,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   const [grantCategory, setGrantCategory] = useState("equipment");
   const [grantQuantity, setGrantQuantity] = useState("1");
   const [grantImageId, setGrantImageId] = useState<string | null>(null);
+  const [grantWeightKg, setGrantWeightKg] = useState("0");
   const [shopName, setShopName] = useState("");
   const [shopDescription, setShopDescription] = useState("");
   const [shopCategory, setShopCategory] = useState("equipment");
   const [shopPriceGp, setShopPriceGp] = useState("1");
   const [shopImageId, setShopImageId] = useState<string | null>(null);
+  const [shopWeightKg, setShopWeightKg] = useState("0");
   const [purchaseQuantities, setPurchaseQuantities] = useState<Record<string, string>>({});
   const [storeName, setStoreName] = useState("");
   const [storeRegion, setStoreRegion] = useState("");
@@ -340,12 +343,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + selectedPlayerId + "/inventory", {
       method: "POST",
-      body: JSON.stringify({ name: grantName, description: grantDescription, category: grantCategory, quantity, imageAssetId: grantImageId }),
+      body: JSON.stringify({ name: grantName, description: grantDescription, category: grantCategory, quantity, imageAssetId: grantImageId, weightKg: Number(grantWeightKg) }),
     }), "Item enviado para o inventário do jogador.");
     setGrantName("");
     setGrantDescription("");
     setGrantQuantity("1");
     setGrantImageId(null);
+    setGrantWeightKg("0");
   }
 
   function saveCatalogItem(event: FormEvent<HTMLFormElement>) {
@@ -446,12 +450,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/shop", {
       method: "POST",
-      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId, storeId: selectedStoreId || null }),
+      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId, storeId: selectedStoreId || null, weightKg: Number(shopWeightKg) }),
     }), "Item adicionado ao catálogo da loja.");
     setShopName("");
     setShopDescription("");
     setShopPriceGp("1");
     setShopImageId(null);
+    setShopWeightKg("0");
   }
 
   function toggleShopItem(item: ShopItem) {
@@ -578,6 +583,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                         {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
                       </select></label>
                       <label>Quantidade<input type="number" min="1" max="9999" value={grantQuantity} onChange={(event) => setGrantQuantity(event.target.value)} required /></label>
+                      <label>Peso unitário (kg)<input type="number" min="0" max="10000" step="0.01" value={grantWeightKg} onChange={(event) => setGrantWeightKg(event.target.value)} /></label>
                     </div>
                     <label>Descrição (opcional)<textarea rows={2} value={grantDescription} onChange={(event) => setGrantDescription(event.target.value)} maxLength={1000} placeholder="Detalhes ou observações do item" /></label>
                     <CampaignImageField campaignId={campaignId} imageId={grantImageId} onChange={setGrantImageId} label="Imagem do item" />
@@ -687,6 +693,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
               <label>Nome<input value={shopName} onChange={(event) => setShopName(event.target.value)} maxLength={100} placeholder="Nome do item" required /></label>
               <label>Categoria<select value={shopCategory} onChange={(event) => setShopCategory(event.target.value)}>{categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
               <label>Preço (PO)<input type="number" min="0.01" max="1000000" step="0.01" value={shopPriceGp} onChange={(event) => setShopPriceGp(event.target.value)} required /></label>
+              <label>Peso unitário (kg)<input type="number" min="0" max="10000" step="0.01" value={shopWeightKg} onChange={(event) => setShopWeightKg(event.target.value)} /></label>
               <label className="economy-description-field">Descrição<textarea rows={2} value={shopDescription} onChange={(event) => setShopDescription(event.target.value)} maxLength={1000} placeholder="Descrição do item" /></label>
               <CampaignImageField campaignId={campaignId} imageId={shopImageId} onChange={setShopImageId} label="Imagem do item" />
               <button className="primary-button" type="submit" disabled={busy}>Adicionar à loja</button>
@@ -696,7 +703,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 data.shopItems.map((item) => (
                   <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : "Estoque geral · "}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
+                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : "Estoque geral · "}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO · {formatWeight(item.weightKg || 0)}</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-actions">
                       <span className={item.enabled ? "economy-availability available" : "economy-availability"}>{item.enabled ? "Disponível" : "Indisponível"}</span>
                       <button className="secondary-button compact-button" type="button" onClick={() => toggleShopItem(item)} disabled={busy}>{item.enabled ? "Ocultar" : "Disponibilizar"}</button>
@@ -757,7 +764,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 {data.shopItems.map((item) => (
                   <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : ""}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO</span>{item.description && <p>{item.description}</p>}</div>
+                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : ""}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO · {formatWeight(item.weightKg || 0)}</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-buy">
                       <label>Quantidade<input type="number" min="1" max="99" value={purchaseQuantities[item.id] || "1"} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
                       <button className="primary-button" type="button" onClick={() => purchase(item)} disabled={busy}>Comprar</button>
