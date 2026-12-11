@@ -71,6 +71,11 @@ function groundItemToApi(row: GroundItemRow, campaignId: string) {
 function mapToApi(row: VttMapRow, viewerIsMaster = true) {
   const state = JSON.parse(row.state_json) as Record<string, unknown>;
   if (!viewerIsMaster) {
+    const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
+    state.tokens = tokens.map((token) => {
+      const { hitPoints: _hitPoints, resource: _resource, inventoryText: _inventoryText, ...publicToken } = token;
+      return publicToken;
+    });
     const objects = Array.isArray(state.objects) ? state.objects as Array<Record<string, unknown>> : [];
     state.objects = objects
       .filter((object) => object.hidden !== true || object.revealed === true)
