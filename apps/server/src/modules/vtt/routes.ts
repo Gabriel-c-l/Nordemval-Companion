@@ -53,7 +53,7 @@ function snapToGrid(value: number, limit: number, size: number): number {
   return Math.max(Math.min(half, limit / 2), Math.min(Math.max(half, limit - half), snapped));
 }
 
-function normalizeVttState(input: VttStateObject): VttStateObject {
+function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: number): VttStateObject {
   const grid = input.grid && typeof input.grid === "object" ? input.grid as Record<string, unknown> : {};
   const enabled = grid.enabled === true;
   const size = gridSizeOf(input);
@@ -65,8 +65,8 @@ function normalizeVttState(input: VttStateObject): VttStateObject {
       const point = item as Record<string, unknown>;
       return {
         ...point,
-        ...(typeof point.x === "number" && Number.isFinite(point.x) ? { x: snapToGrid(point.x, 10000, size) } : {}),
-        ...(typeof point.y === "number" && Number.isFinite(point.y) ? { y: snapToGrid(point.y, 10000, size) } : {}),
+        ...(typeof point.x === "number" && Number.isFinite(point.x) ? { x: snapToGrid(point.x, mapWidth, size) } : {}),
+        ...(typeof point.y === "number" && Number.isFinite(point.y) ? { y: snapToGrid(point.y, mapHeight, size) } : {}),
       };
     })
     : items;
@@ -187,7 +187,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       ? JSON.parse(existing.state_json) as Record<string, unknown>
       : request.body.state;
     const state = rawState && typeof rawState === "object" && !Array.isArray(rawState)
-      ? normalizeVttState(rawState as Record<string, unknown>)
+      ? normalizeVttState(rawState as Record<string, unknown>, width, height)
       : rawState;
 
     if (name.length < 2 || name.length > 80) {
@@ -262,12 +262,14 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       y: map.height / 2,
       color: "#8d9c79",
     };
-    const nextState = { ...state, tokens: [...tokens, token] };
+    const nextState = normalizeVttState({ ...state, tokens: [...tokens, token] }, map.width, map.height);
+    const savedTokens = Array.isArray(nextState.tokens) ? nextState.tokens as Array<Record<string, unknown>> : [];
+    const savedToken = savedTokens.find((item) => item.id === token.id) ?? token;
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(nextState), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
     const updated = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(mapId) as VttMapRow;
-    response.status(201).json({ map: mapToApi(updated), token });
+    response.status(201).json({ map: mapToApi(updated), token: savedToken });
   });
 
   app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/tokens/:tokenId/move", requireAuth, (request, response) => {
@@ -354,12 +356,14 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       y: Math.round(map.height / 2) + (objects.length % 7) * 56,
       active: false,
     };
-    const nextState = normalizeVttState({ ...state, objects: [...objects, object] });
+    const nextState = normalizeVttState({ ...state, objects: [...objects, object] }, map.width, map.height);
+    const savedObjects = Array.isArray(nextState.objects) ? nextState.objects as Array<Record<string, unknown>> : [];
+    const savedObject = savedObjects.find((item) => item.id === object.id) ?? object;
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(nextState), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
     const updated = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(mapId) as VttMapRow;
-    response.status(201).json({ map: mapToApi(updated), object });
+    response.status(201).json({ map: mapToApi(updated), object: savedObject });
   });
 
   app.post("/api/campaigns/:campaignId/vtt/maps/:mapId/objects/:objectId/interact", requireAuth, (request, response) => {
