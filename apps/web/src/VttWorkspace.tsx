@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
@@ -83,7 +83,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
 
-  async function createMap(event: React.FormEvent<HTMLFormElement>) {
+  async function createMap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!newMapName.trim()) return;
     setBusy(true);
