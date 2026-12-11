@@ -976,6 +976,14 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
   ).get(campaignId, imageId, account.id)) return true;
 
   if (database.prepare(
+    "SELECT 1 AS found FROM campaign_vtt_ground_items gi " +
+    "INNER JOIN campaign_vtt_maps m ON m.id = gi.map_id " +
+    "INNER JOIN campaign_item_catalog ci ON ci.id = gi.catalog_item_id " +
+    "WHERE gi.campaign_id = ? AND gi.visible_to_players = 1 AND gi.collected_by_player_id IS NULL " +
+    "AND m.is_published = 1 AND (ci.inventory_image_asset_id = ? OR ci.map_image_asset_id = ?)",
+  ).get(campaignId, imageId, imageId)) return true;
+
+  if (database.prepare(
     "SELECT 1 AS found FROM campaign_shop_items i WHERE i.campaign_id = ? AND i.image_asset_id = ? AND i.enabled = 1 " +
     "AND (i.store_id IS NULL OR EXISTS (SELECT 1 FROM campaign_stores s WHERE s.id = i.store_id AND s.campaign_id = i.campaign_id AND s.enabled = 1))",
   ).get(campaignId, imageId)) return true;
@@ -1012,6 +1020,9 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
     Boolean(database.prepare(
       "SELECT 1 FROM campaign_inventory_items WHERE campaign_id = ? AND image_asset_id = ?",
     ).get(campaignId, imageId)) ||
+    Boolean(database.prepare(
+      "SELECT 1 FROM campaign_item_catalog WHERE campaign_id = ? AND (inventory_image_asset_id = ? OR map_image_asset_id = ?)",
+    ).get(campaignId, imageId, imageId)) ||
     Boolean(database.prepare(
       "SELECT 1 FROM campaign_shop_items WHERE campaign_id = ? AND image_asset_id = ?",
     ).get(campaignId, imageId)) ||
@@ -2039,6 +2050,7 @@ registerVttRoutes(app, {
   database,
   requireAuth,
   getAccount,
+  emitEconomyUpdate,
   emitMapUpdate: (campaignId, mapId) => {
     const members = database.prepare(
       "SELECT user_id FROM campaign_members WHERE campaign_id = ?",
