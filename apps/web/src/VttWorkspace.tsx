@@ -82,6 +82,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [newObjectType, setNewObjectType] = useState<VttObject["type"]>("chest");
   const [drawMode, setDrawMode] = useState<DrawMode>("select");
   const [draftSegment, setDraftSegment] = useState<DraftSegment | null>(null);
+  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null);
   const [error, setError] = useState("");
   const [viewport, setViewport] = useState<Viewport>({ x: 28, y: 28, zoom: 0.45 });
   const [dragging, setDragging] = useState<DragState>(null);
@@ -374,6 +375,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
       const point = pointOnMap(event.clientX, event.clientY, false);
+      setEraserCursor(point);
       eraserPointerId.current = event.pointerId;
       lastEraserPoint.current = point;
       eraserChanged.current = false;
@@ -393,6 +395,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function moveStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (isMaster && drawMode === "erase") {
+      const point = pointOnMap(event.clientX, event.clientY, false);
+      setEraserCursor(point);
+      if (eraserPointerId.current === event.pointerId && lastEraserPoint.current) {
+        eraseAlongPath(lastEraserPoint.current, point);
+        lastEraserPoint.current = point;
+      }
+      return;
+    }
     if (eraserPointerId.current === event.pointerId && lastEraserPoint.current) {
       const point = pointOnMap(event.clientX, event.clientY, false);
       eraseAlongPath(lastEraserPoint.current, point);
@@ -411,6 +422,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     if (eraserPointerId.current === event.pointerId && selectedMap) {
       eraserPointerId.current = null;
       lastEraserPoint.current = null;
+      setEraserCursor(null);
       if (eraserChanged.current) {
         try {
           await persistMap(selectedMap, { state: latestMapState.current });
@@ -687,6 +699,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                 onPointerMove={moveStagePointer}
                 onPointerUp={finishStagePointer}
                 onPointerCancel={finishStagePointer}
+                onPointerLeave={() => { if (!eraserPointerId.current) setEraserCursor(null); }}
                 onWheelCapture={zoomAt}
               >
                 <div className="vtt-world" style={{ width: selectedMap.width, height: selectedMap.height, transform: "translate(" + viewport.x + "px, " + viewport.y + "px) scale(" + viewport.zoom + ")" }}>
@@ -720,6 +733,17 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       />
                     );
                   })}
+                  {eraserCursor && isMaster && drawMode === "erase" && (
+                    <div
+                      className="vtt-eraser-cursor"
+                      style={{
+                        left: eraserCursor.x,
+                        top: eraserCursor.y,
+                        width: (gridEnabled ? Math.max(12, gridSize * 0.32) : 16) * 2,
+                        height: (gridEnabled ? Math.max(12, gridSize * 0.32) : 16) * 2,
+                      }}
+                    />
+                  )}
                   {draftSegment && isMaster && (
                     <div
                       className={"vtt-segment vtt-segment-preview vtt-segment-" + draftSegment.type}
@@ -774,7 +798,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Clique em uma parede, porta ou janela para apagar" : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Arraste seu personagem para mover"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
+                <span className="vtt-canvas-hint">{isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar"  : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Arraste seu personagem para mover"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
               </div>
             </>
           ) : (
