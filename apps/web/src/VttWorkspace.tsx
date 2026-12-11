@@ -865,6 +865,94 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
+  async function placeCatalogItemOnMap() {
+    if (!selectedMap || !isBuilding || !selectedCatalogItemId) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await request<{ item: VttGroundItem }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/ground-items", {
+        method: "POST",
+        body: JSON.stringify({
+          catalogItemId: selectedCatalogItemId,
+          x: Math.round(selectedMap.width / 2),
+          y: Math.round(selectedMap.height / 2),
+          size: 58,
+          quantity: 1,
+          visibleToPlayers: false,
+        }),
+      });
+      const nextItems = [...latestGroundItems.current, result.item];
+      latestGroundItems.current = nextItems;
+      setGroundItems(nextItems);
+      setSelectedGroundItemId(result.item.id);
+      setSelectedObjectId(null);
+      setSelectedSegmentId(null);
+      setSelectedSecretDoorId(null);
+      setBuildFolder(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível colocar o item no mapa.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveSelectedGroundItem() {
+    if (!selectedMap || !isBuilding || !selectedGroundItem) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ item: VttGroundItem }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/ground-items/" + selectedGroundItem.id, {
+        method: "PATCH",
+        body: JSON.stringify({ size: groundItemSizeDraft, visibleToPlayers: groundItemVisibleDraft }),
+      });
+      const nextItems = latestGroundItems.current.map((item) => item.id === result.item.id ? result.item : item);
+      latestGroundItems.current = nextItems;
+      setGroundItems(nextItems);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar o item no mapa.");
+      await loadGroundItems(selectedMap.id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSelectedGroundItem() {
+    if (!selectedMap || !isBuilding || !selectedGroundItem) return;
+    if (!window.confirm("Remover " + selectedGroundItem.name + " deste mapa?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/ground-items/" + selectedGroundItem.id, { method: "DELETE" });
+      const nextItems = latestGroundItems.current.filter((item) => item.id !== selectedGroundItem.id);
+      latestGroundItems.current = nextItems;
+      setGroundItems(nextItems);
+      setSelectedGroundItemId(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível remover o item do mapa.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function collectGroundItem() {
+    if (!selectedMap || !pickupItem || isMaster) return;
+    setPickupBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await request<{ ok: true; name: string; quantity: number }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/ground-items/" + pickupItem.id + "/collect", { method: "POST" });
+      setPickupItemId(null);
+      setNotice(result.quantity > 1
+        ? result.name + " ×" + result.quantity + " foi guardado no seu inventário."
+        : result.name + " foi guardado no seu inventário.");
+      await loadGroundItems(selectedMap.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível recolher o item.");
+    } finally {
+      setPickupBusy(false);
+    }
+  }
 
   async function saveFogState(nextFog: FogState) {
     if (!selectedMap || !isMaster) return;
