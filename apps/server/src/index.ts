@@ -977,6 +977,10 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
   ).get(campaignId, imageId)) return true;
 
   if (database.prepare(
+    "SELECT 1 AS found FROM campaign_vtt_maps WHERE campaign_id = ? AND background_asset_id = ? AND is_published = 1",
+  ).get(campaignId, imageId)) return true;
+
+  if (database.prepare(
     "SELECT 1 AS found FROM campaign_investigation_cards c WHERE c.campaign_id = ? AND c.image_asset_id = ? " +
     "AND (c.board_type = 'general' OR (c.board_type = 'personal' AND c.owner_player_id = ?))",
   ).get(campaignId, imageId, account.id)) return true;
