@@ -224,17 +224,67 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
 
   function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
     const rows = database.prepare(
-      "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, created_at FROM campaign_inventory_items " +
+      "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at FROM campaign_inventory_items " +
       "WHERE campaign_id = ? AND player_user_id = ? ORDER BY name COLLATE NOCASE",
     ).all(campaignId, playerId) as Array<{
-      id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; equipment_slot: string | null; created_at: string;
+      id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; equipment_slot: string | null;
+      weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number; created_at: string;
     }>;
     return rows.map((row) => ({
       id: row.id, name: row.name, description: row.description, category: row.category,
-      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity, equipmentSlot: row.equipment_slot, createdAt: row.created_at,
+      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity,
+      equipmentSlot: row.equipment_slot, weightKg: row.weight_kg,
+      effectType: row.effect_type, effectValue: row.effect_value, effectDurationSeconds: row.effect_duration_seconds,
+      createdAt: row.created_at,
     }));
   }
   
+  function getActiveCharacterEffects(campaignId: string, playerId: string): Array<Record<string, unknown>> {
+    const now = new Date().toISOString();
+    const rows = database.prepare(
+      "SELECT id, effect_type, name, effect_value, expires_at, source_item_id, created_at " +
+      "FROM campaign_character_effects WHERE campaign_id = ? AND player_user_id = ? AND expires_at > ? ORDER BY expires_at ASC",
+    ).all(campaignId, playerId, now) as Array<{
+      id: string; effect_type: string; name: string; effect_value: number; expires_at: string; source_item_id: string | null; created_at: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id, effectType: row.effect_type, name: row.name, value: row.effect_value,
+      expiresAt: row.expires_at, remainingSeconds: Math.max(0, Math.ceil((Date.parse(row.expires_at) - Date.now()) / 1000)),
+      sourceItemId: row.source_item_id, createdAt: row.created_at,
+    }));
+  }
+
+  function getCarryingSummary(campaignId: string, playerId: string) {
+    const load = database.prepare(
+      "SELECT COALESCE(SUM(weight_kg * quantity), 0) AS inventory_weight FROM campaign_inventory_items WHERE campaign_id = ? AND player_user_id = ?",
+    ).get(campaignId, playerId) as { inventory_weight: number };
+    const wallet = database.prepare(
+      "SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?",
+    ).get(campaignId, playerId) as { balance_cp: number } | undefined;
+    const characterRow = database.prepare(
+      "SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?",
+    ).get(campaignId, playerId) as { data_json: string } | undefined;
+    let capacityKg = 30;
+    if (characterRow) {
+      try {
+        const character = JSON.parse(characterRow.data_json) as Record<string, unknown>;
+        const capacity = Number(character.carryingCapacityKg);
+        if (Number.isFinite(capacity)) capacityKg = Math.max(0, Math.min(10000, capacity));
+      } catch { /* Existing character data remains compatible. */ }
+    }
+    const coinWeightKg = Math.max(0, (wallet?.balance_cp ?? 0) / 100 * 0.01);
+    const inventoryWeightKg = Math.max(0, Number(load.inventory_weight) || 0);
+    const totalWeightKg = inventoryWeightKg + coinWeightKg;
+    return {
+      inventoryWeightKg: Math.round(inventoryWeightKg * 1000) / 1000,
+      coinWeightKg: Math.round(coinWeightKg * 1000) / 1000,
+      totalWeightKg: Math.round(totalWeightKg * 1000) / 1000,
+      capacityKg: Math.round(capacityKg * 100) / 100,
+      overloaded: totalWeightKg > capacityKg,
+      movementFactor: totalWeightKg > capacityKg ? 1 / 3 : 1,
+    };
+  }
+
   function getShopItems(campaignId: string, includeDisabled: boolean): Array<Record<string, unknown>> {
     const rows = database.prepare(
       "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
