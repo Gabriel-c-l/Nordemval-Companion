@@ -1215,6 +1215,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <defs>
                         <mask id={"vtt-fog-mask-" + selectedMap.id} x="0" y="0" width={selectedMap.width} height={selectedMap.height} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
                           <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="white" />
+                          {!isMaster && exploredPolygons.map((polygon, index) => (
+                            <path key={"explored-" + index} d={polygonPath(polygon)} fill="black" />
+                          ))}
                           {playerVisionPath && <path d={playerVisionPath} fill="black" />}
                           {fogPreviewStrokes.map((stroke) => (
                             stroke.points.length === 1 ? (
@@ -1232,7 +1235,32 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                             )
                           ))}
                         </mask>
+                        <mask id={"vtt-memory-mask-" + selectedMap.id} x="0" y="0" width={selectedMap.width} height={selectedMap.height} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
+                          <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="black" />
+                          {!isMaster && exploredPolygons.map((polygon, index) => (
+                            <path key={"memory-" + index} d={polygonPath(polygon)} fill="white" />
+                          ))}
+                          {playerVisionPath && <path d={playerVisionPath} fill="black" />}
+                          {fogPreviewStrokes.map((stroke) => (
+                            stroke.points.length === 1 ? (
+                              <circle key={"memory-" + stroke.id} cx={stroke.points[0].x} cy={stroke.points[0].y} r={stroke.radius} fill="black" />
+                            ) : (
+                              <polyline
+                                key={"memory-" + stroke.id}
+                                points={stroke.points.map((point) => point.x + "," + point.y).join(" ")}
+                                fill="none"
+                                stroke="black"
+                                strokeWidth={stroke.radius * 2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            )
+                          ))}
+                        </mask>
                       </defs>
+                      {!isMaster && (
+                        <rect x="0" y="0" width={selectedMap.width} height={selectedMap.height} fill="#080b0a" opacity="0.48" mask={"url(#vtt-memory-mask-" + selectedMap.id + ")"} />
+                      )}
                       <rect
                         x="0"
                         y="0"
