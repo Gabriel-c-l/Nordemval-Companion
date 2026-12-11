@@ -93,6 +93,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const draggedObjectId = useRef<string | null>(null);
   const objectDragMoved = useRef(false);
   const drawingPointerId = useRef<number | null>(null);
+  const eraserPointerId = useRef<number | null>(null);
+  const lastEraserPoint = useRef<{ x: number; y: number } | null>(null);
+  const eraserChanged = useRef(false);
 
   const loadMaps = useCallback(async () => {
     try {
@@ -275,14 +278,72 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
-  async function removeSegment(segmentId: string) {
-    if (!selectedMap || !isMaster) return;
-    const nextSegments = segments.filter((segment) => segment.id !== segmentId);
-    try {
-      await persistMap(selectedMap, { state: { ...selectedMap.state, segments: nextSegments } });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível apagar o segmento.");
-      void loadMaps();
+  function eraseAtPoint(point: { x: number; y: number }, radius: number) {
+    const state = latestMapState.current;
+    const currentSegments = Array.isArray(state.segments) ? state.segments as VttSegment[] : segments;
+    const nextSegments: VttSegment[] = [];
+    let changed = false;
+
+    for (const segment of currentSegments) {
+      const dx = segment.x2 - segment.x1;
+      const dy = segment.y2 - segment.y1;
+      const lengthSquared = dx * dx + dy * dy;
+      const length = Math.sqrt(lengthSquared);
+      if (length < 1) {
+        nextSegments.push(segment);
+        continue;
+      }
+
+      const t = Math.max(0, Math.min(1, ((point.x - segment.x1) * dx + (point.y - segment.y1) * dy) / lengthSquared));
+      const nearestX = segment.x1 + t * dx;
+      const nearestY = segment.y1 + t * dy;
+      const distance = Math.hypot(point.x - nearestX, point.y - nearestY);
+      if (distance > radius) {
+        nextSegments.push(segment);
+        continue;
+      }
+
+      const halfCut = Math.sqrt(Math.max(0, radius * radius - distance * distance)) / length;
+      const startT = Math.max(0, t - halfCut);
+      const endT = Math.min(1, t + halfCut);
+      const leftLength = startT * length;
+      const rightLength = (1 - endT) * length;
+      changed = true;
+
+      if (leftLength >= 6) {
+        nextSegments.push({
+          ...segment,
+          x2: segment.x1 + dx * startT,
+          y2: segment.y1 + dy * startT,
+        });
+      }
+      if (rightLength >= 6) {
+        nextSegments.push({
+          ...segment,
+          id: leftLength >= 6
+            ? "segment-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8)
+            : segment.id,
+          x1: segment.x1 + dx * endT,
+          y1: segment.y1 + dy * endT,
+        });
+      }
+    }
+
+    if (changed) {
+      const nextState = { ...state, segments: nextSegments };
+      latestMapState.current = nextState;
+      eraserChanged.current = true;
+      setMaps((current) => current.map((map) => map.id === selectedMap?.id ? { ...map, state: nextState } : map));
+    }
+  }
+
+  function eraseAlongPath(from: { x: number; y: number }, to: { x: number; y: number }) {
+    const radius = gridEnabled ? Math.max(12, gridSize * 0.32) : 16;
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    const steps = Math.max(1, Math.ceil(distance / (radius * 0.45)));
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      eraseAtPoint({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }, radius);
     }
   }
 
@@ -296,18 +357,29 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
-  function pointOnMap(clientX: number, clientY: number) {
+  function pointOnMap(clientX: number, clientY: number, snap = true) {
     if (!stageRef.current || !selectedMap) return { x: 0, y: 0 };
     const rect = stageRef.current.getBoundingClientRect();
     const x = Math.max(0, Math.min(selectedMap.width, (clientX - rect.left - viewport.x) / viewport.zoom));
     const y = Math.max(0, Math.min(selectedMap.height, (clientY - rect.top - viewport.y) / viewport.zoom));
     return {
-      x: gridEnabled ? snapMapLineCoordinate(x, selectedMap.width, gridSize) : x,
-      y: gridEnabled ? snapMapLineCoordinate(y, selectedMap.height, gridSize) : y,
+      x: gridEnabled && snap ? snapMapLineCoordinate(x, selectedMap.width, gridSize) : x,
+      y: gridEnabled && snap ? snapMapLineCoordinate(y, selectedMap.height, gridSize) : y,
     };
   }
 
   function beginStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (isMaster && drawMode === "erase") {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const point = pointOnMap(event.clientX, event.clientY, false);
+      eraserPointerId.current = event.pointerId;
+      lastEraserPoint.current = point;
+      eraserChanged.current = false;
+      eraseAtPoint(point, gridEnabled ? Math.max(12, gridSize * 0.32) : 16);
+      return;
+    }
     if (isMaster && (drawMode === "wall" || drawMode === "door" || drawMode === "window")) {
       event.preventDefault();
       event.stopPropagation();
@@ -321,6 +393,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   function moveStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (eraserPointerId.current === event.pointerId && lastEraserPoint.current) {
+      const point = pointOnMap(event.clientX, event.clientY, false);
+      eraseAlongPath(lastEraserPoint.current, point);
+      lastEraserPoint.current = point;
+      return;
+    }
     if (drawingPointerId.current === event.pointerId && draftSegment) {
       const point = pointOnMap(event.clientX, event.clientY);
       setDraftSegment({ ...draftSegment, x2: point.x, y2: point.y });
@@ -330,6 +408,20 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }
 
   async function finishStagePointer(event: PointerEvent<HTMLDivElement>) {
+    if (eraserPointerId.current === event.pointerId && selectedMap) {
+      eraserPointerId.current = null;
+      lastEraserPoint.current = null;
+      if (eraserChanged.current) {
+        try {
+          await persistMap(selectedMap, { state: latestMapState.current });
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : "Não foi possível apagar o trecho da parede.";
+          await loadMaps();
+          setError(message);
+        }
+      }
+      return;
+    }
     if (drawingPointerId.current === event.pointerId && draftSegment && selectedMap) {
       drawingPointerId.current = null;
       setDraftSegment(null);
@@ -469,8 +561,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         if (moved) await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/tokens/" + tokenId + "/move", { method: "POST", body: JSON.stringify({ x: moved.x, y: moved.y }) });
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do token.");
-      void loadMaps();
+      const message = cause instanceof Error ? cause.message : "Não foi possível salvar a posição do token.";
+      await loadMaps();
+      setError(message);
     }
   }
 
@@ -618,12 +711,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         className={"vtt-segment vtt-segment-" + segment.type + (segment.type === "door" && segment.open ? " open" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
                         onPointerDown={(event) => {
-                          if (!isMaster || drawMode === "select" || drawMode === "erase") event.stopPropagation();
+                          if (!isMaster || drawMode === "select") event.stopPropagation();
                         }}
                         onClick={(event) => {
                           event.stopPropagation();
-                          if (isMaster && drawMode === "erase") void removeSegment(segment.id);
-                          else if (segment.type === "door" && drawMode === "select") void interactWithSegment(segment);
+                          if (segment.type === "door" && drawMode === "select") void interactWithSegment(segment);
                         }}
                       />
                     );
