@@ -3,7 +3,8 @@ import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
 import "./VttWorkspace.css";
 
-type VttToken = { id: string; name: string; x: number; y: number; color: string };
+type VttToken = { id: string; name: string; x: number; y: number; color: string; playerId?: string; portraitImageId?: string | null };
+type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null } | null };
 type VttMap = {
   id: string;
   campaignId: string;
@@ -19,7 +20,7 @@ type VttMap = {
 type VttEvents = {
   "campaign:vtt:update": (payload: { campaignId: string; mapId: string }) => void;
 };
-type Props = { campaignId: string; campaignName: string; isMaster: boolean };
+type Props = { campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
 type Viewport = { x: number; y: number; zoom: number };
 type DragState = { pointerId: number; startX: number; startY: number; originX: number; originY: number } | null;
 
@@ -43,8 +44,10 @@ function mapTokens(map: VttMap): VttToken[] {
   return Array.isArray(tokens) ? tokens as VttToken[] : [];
 }
 
-export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
+export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
+  const [characters, setCharacters] = useState<VttCharacter[]>([]);
+  const [selectedCharacterId, setSelectedCharacterId] = useState("");
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [newMapName, setNewMapName] = useState("");
   const [loading, setLoading] = useState(true);
@@ -57,6 +60,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const latestMapState = useRef<Record<string, unknown>>({});
+  const draggedTokenId = useRef<string | null>(null);
 
   const loadMaps = useCallback(async () => {
     try {
@@ -75,15 +79,26 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     }
   }, [campaignId]);
 
+  const loadCharacters = useCallback(async () => {
+    try {
+      const result = await request<{ characters: VttCharacter[] }>("/api/campaigns/" + campaignId + "/characters");
+      setCharacters(result.characters.filter((item) => item.character));
+      setSelectedCharacterId((current) => current || result.characters.find((item) => item.character)?.playerId || "");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível carregar as fichas.");
+    }
+  }, [campaignId]);
+
   useEffect(() => {
     void loadMaps();
+    void loadCharacters();
     const socket = campaignSocket as unknown as Socket<VttEvents>;
     const handleUpdate = (payload: { campaignId: string }) => {
       if (payload.campaignId === campaignId) void loadMaps();
     };
     socket.on("campaign:vtt:update", handleUpdate);
     return () => { socket.off("campaign:vtt:update", handleUpdate); };
-  }, [campaignId, loadMaps]);
+  }, [campaignId, loadMaps, loadCharacters]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
@@ -207,6 +222,23 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   }
 
 
+  async function addCharacterToken() {
+    if (!selectedMap || !isMaster || !selectedCharacterId) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ map: VttMap }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/tokens", {
+        method: "POST",
+        body: JSON.stringify({ playerId: selectedCharacterId }),
+      });
+      setMaps((current) => current.map((map) => map.id === selectedMap.id ? result.map : map));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível criar o token do personagem.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if ((event.target as HTMLElement).closest("[data-vtt-token], .vtt-zoom-controls")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -224,7 +256,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
   }
 
   function startTokenDrag(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
-    if (!isMaster || !selectedMap) return;
+    if (!selectedMap || (!isMaster && token.playerId !== currentUserId)) return;
+    draggedTokenId.current = token.id;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: token.x, originY: token.y });
@@ -246,7 +279,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
     if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
     setDragging(null);
     try {
-      await persistMap(selectedMap, { state: latestMapState.current });
+      const tokenId = draggedTokenId.current;
+      draggedTokenId.current = null;
+      if (isMaster) {
+        await persistMap(selectedMap, { state: latestMapState.current });
+      } else if (tokenId) {
+        const moved = tokens.find((token) => token.id === tokenId);
+        if (moved) await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/tokens/" + tokenId + "/move", { method: "POST", body: JSON.stringify({ x: moved.x, y: moved.y }) });
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do token.");
       void loadMaps();
@@ -313,7 +353,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
                     <>
                       <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
                       <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => fileRef.current?.click()}>Importar mapa</button>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void addToken()}>Adicionar token</button>
+                      <select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)} aria-label="Personagem para adicionar ao mapa">
+                        <option value="">Selecionar ficha…</option>
+                        {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
+                      </select>
+                      <button type="button" className="secondary-button compact-button" disabled={busy || !selectedCharacterId} onClick={() => void addCharacterToken()}>Adicionar personagem</button>
                     </>
                   )}
                   <button type="button" className="secondary-button compact-button" onClick={() => setShowGrid((value) => !value)}>{showGrid ? "Ocultar grade" : "Mostrar grade"}</button>
@@ -347,7 +391,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
                       type="button"
                       key={token.id}
                       data-vtt-token
-                      className={"vtt-token" + (isMaster ? " editable" : "")}
+                      className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "")}
                       style={{ left: token.x, top: token.y, background: token.color }}
                       title={token.name}
                       onPointerDown={(event) => startTokenDrag(event, token)}
@@ -355,7 +399,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster }: Props) {
                       onPointerUp={(event) => void finishTokenDrag(event)}
                       onPointerCancel={(event) => void finishTokenDrag(event)}
                       onClick={(event) => event.stopPropagation()}
-                    ><span>{token.name.slice(0, 1).toUpperCase()}</span><small>{token.name}</small></button>
+                    >{token.portraitImageId ? <img src={"/api/campaigns/" + campaignId + "/images/" + token.portraitImageId} alt="" /> : <span>{token.name.slice(0, 1).toUpperCase()}</span>}<small>{token.name}</small></button>
                   ))}
                 </div>
                 <div className="vtt-zoom-controls">
