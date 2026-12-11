@@ -921,7 +921,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       type="button"
                       key={token.id}
                       data-vtt-token
-                      className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "")}
+                      className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
                       style={{ left: token.x, top: token.y, background: token.color }}
                       title={token.name}
                       onPointerDown={(event) => startTokenDrag(event, token)}
@@ -937,7 +937,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar"  : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Arraste seu personagem para mover"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
+                <span className="vtt-canvas-hint">{isMaster && drawMode !== "select" ? (drawMode === "erase" ? "Arraste a borracha sobre o trecho que deseja apagar"  : "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede" : drawMode === "door" ? "uma porta" : "uma janela")) : isMaster ? "Arraste personagens e objetos para reposicionar" : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem"} · {gridEnabled ? "Movimento alinhado à grade" : "Movimento livre"} · {isMaster && drawMode === "select" ? "Clique em uma porta para abrir ou fechar" : "Portas abertas permitem passagem"}</span>
               </div>
             </>
           ) : (
