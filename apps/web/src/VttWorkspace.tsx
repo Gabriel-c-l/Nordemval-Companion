@@ -302,6 +302,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   function startTokenDrag(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
     if (!selectedMap || (!isMaster && token.playerId !== currentUserId)) return;
+    draggedObjectId.current = null;
     draggedTokenId.current = token.id;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -324,6 +325,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   function startObjectDrag(event: PointerEvent<HTMLButtonElement>, object: VttObject) {
     if (!isMaster || !selectedMap) return;
+    draggedTokenId.current = null;
     draggedObjectId.current = object.id;
     objectDragMoved.current = false;
     event.stopPropagation();
@@ -350,8 +352,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     if (!draggedObjectId.current || !dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
     setDragging(null);
     draggedObjectId.current = null;
+    const didMove = objectDragMoved.current;
     try {
-      await persistMap(selectedMap, { state: latestMapState.current });
+      if (didMove) await persistMap(selectedMap, { state: latestMapState.current });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível salvar a posição do objeto.");
       void loadMaps();
@@ -467,7 +470,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
               </div>
               <div
                 ref={stageRef}
-                className={"vtt-map-stage vtt-editor-viewport" + (gridEnabled ? " with-grid" : "")}
+                className="vtt-map-stage vtt-editor-viewport"
                 onPointerDown={startPan}
                 onPointerMove={movePan}
                 onPointerUp={finishPan}
