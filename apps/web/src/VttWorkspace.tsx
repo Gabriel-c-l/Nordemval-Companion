@@ -12,6 +12,7 @@ type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1
 type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: Array<{ x: number; y: number }> };
 type FogState = { enabled: boolean; strokes: FogStroke[] };
 type DrawMode = "select" | "wall" | "door" | "window" | "erase" | "fog-reveal" | "fog-hide";
+type VttWorkspaceMode = "build" | "preview" | "play";
 type DraftSegment = { type: VttSegment["type"]; x1: number; y1: number; x2: number; y2: number };
 type VttGridConfig = { enabled?: boolean; size?: number; tokenSize?: number };
 type VttMap = {
@@ -277,6 +278,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [newObjectType, setNewObjectType] = useState<VttObject["type"]>("chest");
+  const [workspaceMode, setWorkspaceMode] = useState<VttWorkspaceMode>(isMaster ? "build" : "play");
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [drawMode, setDrawMode] = useState<DrawMode>("select");
   const [draftSegment, setDraftSegment] = useState<DraftSegment | null>(null);
   const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null);
@@ -287,6 +290,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
+  const [objectNameDraft, setObjectNameDraft] = useState("");
   const [leverDoorDraft, setLeverDoorDraft] = useState("");
   const [leverRevealedDraft, setLeverRevealedDraft] = useState(false);
   const [selectedSecretDoorId, setSelectedSecretDoorId] = useState<string | null>(null);
@@ -299,6 +304,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [dragging, setDragging] = useState<DragState>(null);
   const [pan, setPan] = useState<DragState>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const latestMapState = useRef<Record<string, unknown>>({});
   const draggedTokenId = useRef<string | null>(null);
@@ -344,6 +350,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }, [campaignId]);
 
   useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === workspaceRef.current);
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+
+  useEffect(() => {
     void loadMaps();
     void loadCharacters();
     const socket = campaignSocket as unknown as Socket<VttEvents>;
@@ -362,6 +374,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }, [campaignId, loadMaps, loadCharacters]);
 
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
+  const isBuilding = isMaster && workspaceMode === "build";
+  const isPreviewing = isMaster && workspaceMode === "preview";
+  const playerPerspective = !isMaster || isPreviewing;
   selectedMapIdRef.current = selectedMapId;
   const tokens = useMemo(() => selectedMap ? mapTokens(selectedMap) : [], [selectedMap]);
   const objects = useMemo(() => selectedMap ? mapObjects(selectedMap) : [], [selectedMap]);
@@ -386,24 +401,30 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const selectedTokenSize = selectedToken?.size ?? defaultTokenSize;
   const selectedLever = objects.find((object) => object.id === selectedObjectId && object.type === "lever") ?? null;
   const selectedSecretDoor = segments.find((segment) => segment.id === selectedSecretDoorId && segment.type === "door" && segment.secret === true) ?? null;
+  const selectedObject = objects.find((object) => object.id === selectedObjectId) ?? null;
+  const selectedSegment = segments.find((segment) => segment.id === selectedSegmentId) ?? null;
   const secretDoors = segments.filter((segment) => segment.type === "door" && segment.secret === true);
   const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
   const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
   const playerToken = tokens.find((token) => token.playerId === currentUserId) ?? null;
+  const previewCharacter = characters.find((item) => item.playerId === selectedCharacterId)?.character ?? null;
+  const previewToken = tokens.find((token) => token.playerId === selectedCharacterId) ?? tokens[0] ?? null;
+  const activeViewToken = isPreviewing ? previewToken : playerToken;
+  const activeVisionRange = isPreviewing ? Math.max(1, Math.min(20, previewCharacter?.visionRange ?? 4)) : visionRange;
   const visionBlockers = useMemo(() => segments.filter((segment) =>
     segment.type === "wall" || (segment.type === "door" && segment.open !== true),
   ), [segments]);
   const visionConfigurationKey = useMemo(() => JSON.stringify({
-    range: visionRange,
+    range: activeVisionRange,
     unit: gridSize,
     blockers: visionBlockers.map((segment) => [segment.id, segment.x1, segment.y1, segment.x2, segment.y2, segment.open]),
   }), [visionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPolygon = useMemo(() => {
-    if (isMaster || !fogEnabled || !playerToken) return [];
-    const radius = gridSize * visionRange;
-    return visibilityPolygonPoints({ x: playerToken.x, y: playerToken.y }, radius, visionBlockers);
-  }, [isMaster, fogEnabled, playerToken, visionRange, gridEnabled, gridSize, visionBlockers]);
+    if (!playerPerspective || !fogEnabled || !activeViewToken) return [];
+    const radius = gridSize * activeVisionRange;
+    return visibilityPolygonPoints({ x: activeViewToken.x, y: activeViewToken.y }, radius, visionBlockers);
+  }, [playerPerspective, fogEnabled, activeViewToken, activeVisionRange, gridEnabled, gridSize, visionBlockers]);
   const playerVisionPath = useMemo(() => polygonPath(playerVisionPolygon), [playerVisionPolygon]);
   latestMapState.current = selectedMap?.state ?? {};
 
@@ -414,8 +435,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   useEffect(() => {
     setSelectedTokenId(null);
     setSelectedObjectId(null);
+    setSelectedSegmentId(null);
     setSelectedSecretDoorId(null);
   }, [selectedMapId]);
+
+  useEffect(() => {
+    setObjectNameDraft(selectedObject?.name ?? "");
+  }, [selectedMapId, selectedObjectId, selectedObject?.name]);
 
   useEffect(() => {
     setLeverDoorDraft(selectedLever?.linkedSegmentId ?? "");
@@ -484,6 +510,29 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   useEffect(() => {
     setViewport({ x: 28, y: 28, zoom: 0.45 });
   }, [selectedMapId]);
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === workspaceRef.current) {
+        await document.exitFullscreen();
+      } else {
+        await workspaceRef.current?.requestFullscreen();
+      }
+    } catch {
+      setError("Não foi possível abrir o VTT em tela cheia neste navegador.");
+    }
+  }
+
+  function changeWorkspaceMode(mode: VttWorkspaceMode) {
+    if (!isMaster) return;
+    setWorkspaceMode(mode);
+    setDrawMode("select");
+    setDraftSegment(null);
+    setSelectedObjectId(null);
+    setSelectedSegmentId(null);
+    setSelectedSecretDoorId(null);
+    setSelectedTokenId(null);
+  }
 
   async function createMap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
