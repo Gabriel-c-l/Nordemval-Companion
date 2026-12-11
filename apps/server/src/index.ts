@@ -16,6 +16,7 @@ import { registerJournalRoutes } from "./modules/journal/routes.js";
 import { registerNpcRoutes } from "./modules/npcs/routes.js";
 import { registerPlanningRoutes } from "./modules/planning/routes.js";
 import { registerBackupRoutes } from "./modules/backups/routes.js";
+import { registerVttRoutes } from "./modules/vtt/routes.js";
 
 type PresenceStatus = "online" | "reconnecting";
 type Activity = "idle" | "reading" | "investigating" | "editing-character" | "managing-inventory" | "browsing-content";
@@ -64,6 +65,7 @@ type ServerToClientEvents = {
   "campaign:journal:update": (payload: { campaignId: string; playerId: string; entryId: string }) => void;
   "campaign:quests:update": (payload: { campaignId: string }) => void;
   "campaign:investigation:update": (payload: { campaignId: string }) => void;
+  "campaign:vtt:update": (payload: { campaignId: string; mapId: string }) => void;
   "campaign:npcs:update": (payload: { campaignId: string }) => void;
   "campaign:deleted": (campaignId: string) => void;
   "system:restored": (payload: { restoredAt: string }) => void;
@@ -2021,6 +2023,20 @@ registerCampaignRoutes(app, {
   broadcastPresence,
   emitInvitation: (userId, invitation) => io.to("account:" + userId).emit("campaign:invitation", invitation),
   emitCampaignDeleted: (userId, campaignId) => io.to("account:" + userId).emit("campaign:deleted", campaignId),
+});
+
+registerVttRoutes(app, {
+  database,
+  requireAuth,
+  getAccount,
+  emitMapUpdate: (campaignId, mapId) => {
+    const members = database.prepare(
+      "SELECT user_id FROM campaign_members WHERE campaign_id = ?",
+    ).all(campaignId) as Array<{ user_id: string }>;
+    for (const member of members) {
+      io.to("account:" + member.user_id).emit("campaign:vtt:update", { campaignId, mapId });
+    }
+  },
 });
 
 type InvestigationCardKind = "clue" | "theory" | "person" | "place" | "event" | "note";
