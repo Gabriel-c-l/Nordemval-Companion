@@ -13,6 +13,7 @@ type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: 
 type FogState = { enabled: boolean; strokes: FogStroke[] };
 type DrawMode = "select" | "wall" | "door" | "window" | "erase" | "fog-reveal" | "fog-hide";
 type VttWorkspaceMode = "build" | "preview" | "play";
+type BuildFolder = "geometry" | "objects" | "visibility" | "grid" | "map";
 type DraftSegment = { type: VttSegment["type"]; x1: number; y1: number; x2: number; y2: number };
 type VttGridConfig = { enabled?: boolean; size?: number; tokenSize?: number };
 type VttMap = {
@@ -279,6 +280,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [busy, setBusy] = useState(false);
   const [newObjectType, setNewObjectType] = useState<VttObject["type"]>("chest");
   const [workspaceMode, setWorkspaceMode] = useState<VttWorkspaceMode>(isMaster ? "build" : "play");
+  const [buildFolder, setBuildFolder] = useState<BuildFolder | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [drawMode, setDrawMode] = useState<DrawMode>("select");
   const [draftSegment, setDraftSegment] = useState<DraftSegment | null>(null);
@@ -523,11 +525,28 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
+  function centerOnToken(token: VttToken | null) {
+    if (!token || !stageRef.current) return;
+    const bounds = stageRef.current.getBoundingClientRect();
+    setViewport((current) => ({
+      ...current,
+      x: bounds.width / 2 - token.x * current.zoom,
+      y: bounds.height / 2 - token.y * current.zoom,
+    }));
+  }
+
+  function toggleBuildFolder(folder: BuildFolder) {
+    setBuildFolder((current) => current === folder ? null : folder);
+    setDrawMode("select");
+    setDraftSegment(null);
+  }
+
   function changeWorkspaceMode(mode: VttWorkspaceMode) {
     if (!isMaster) return;
     setWorkspaceMode(mode);
     setDrawMode("select");
     setDraftSegment(null);
+    setBuildFolder(null);
     drawingPointerId.current = null;
     eraserPointerId.current = null;
     lastEraserPoint.current = null;
@@ -1323,100 +1342,158 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         <section className="vtt-stage-panel">
           {selectedMap ? (
             <>
-              {isBuilding && (
-                <>
-                <div className="vtt-drawing-tools" role="toolbar" aria-label="Ferramentas de construção do cenário">
-                  <span className="vtt-tools-label">CONSTRUIR</span>
-                  {([
-                    ["select", "Selecionar"],
-                    ["wall", "Parede"],
-                    ["door", "Porta"],
-                    ["window", "Janela"],
-                    ["erase", "Borracha"],
-                  ] as Array<[DrawMode, string]>).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={"secondary-button compact-button" + (drawMode === mode ? " selected-tool" : "")}
-                      aria-pressed={drawMode === mode}
-                      onClick={() => {
-                        drawingPointerId.current = null;
-                        setDraftSegment(null);
-                        setDrawMode(mode);
-                      }}
-                    >{label}</button>
-                  ))}
-                  <label className="vtt-secret-door-toggle"><input type="checkbox" checked={secretDoorDraft} onChange={(event) => setSecretDoorDraft(event.target.checked)} /> Desenhar portas como secretas</label>
-                  {draftSegment && <button type="button" className="secondary-button compact-button" onClick={() => { drawingPointerId.current = null; setDraftSegment(null); }}>Cancelar desenho</button>}
-                </div>
-                <div className="vtt-drawing-tools vtt-fog-tools" role="toolbar" aria-label="Ferramentas de névoa de guerra">
-                  <span className="vtt-tools-label">NÉVOA DE GUERRA</span>
-                  <button type="button" className={"secondary-button compact-button" + (fogEnabled ? " selected-tool" : "")} disabled={busy} onClick={toggleFog}>{fogEnabled ? "Névoa ativada" : "Ativar névoa"}</button>
-                  {fogEnabled && (
-                    <>
-                      <button type="button" className={"secondary-button compact-button" + (drawMode === "fog-reveal" ? " selected-tool" : "")} aria-pressed={drawMode === "fog-reveal"} onClick={() => setDrawMode("fog-reveal")}>Revelar área</button>
-                      <button type="button" className={"secondary-button compact-button" + (drawMode === "fog-hide" ? " selected-tool" : "")} aria-pressed={drawMode === "fog-hide"} onClick={() => setDrawMode("fog-hide")}>Esconder área</button>
-                      <label className="vtt-fog-brush">Pincel <input type="range" min="40" max="300" step="10" value={fogBrushSize} onChange={(event) => setFogBrushSize(Number(event.target.value))} /> <span>{fogBrushSize}px</span></label>
-                      <button type="button" className="secondary-button compact-button" disabled={busy || fogStrokes.length === 0} onClick={undoFogStroke}>Desfazer</button>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={revealWholeMap}>Revelar tudo</button>
-                    </>
-                  )}
-                </div>
-                </>
-              )}
-              <div className="vtt-stage-toolbar">
+              <div className="vtt-stage-toolbar vtt-context-toolbar">
                 <div className="vtt-stage-title">
-                  <div className="vtt-stage-title-mark">✧</div>
+                  <div className="vtt-stage-title-mark">{isBuilding ? "⌘" : isPreviewing ? "◉" : "⚄"}</div>
                   <div>
                     <h2>{selectedMap.name}</h2>
                     <span>{selectedMap.width} × {selectedMap.height} · {selectedMap.published ? "Publicado para a campanha" : "Rascunho privado"}</span>
                   </div>
                 </div>
-                <div className="vtt-stage-actions">
-                  {isBuilding && (
-                    <>
-                      <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => fileRef.current?.click()}>Importar imagem</button>
-                      <select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)} aria-label="Ficha do personagem">
-                        <option value="">Adicionar personagem…</option>
-                        {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
-                      </select>
-                      <button type="button" className="secondary-button compact-button" disabled={busy || !selectedCharacterId} onClick={() => void addCharacterToken()}>Adicionar token</button>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void toggleGrid()}>{gridEnabled ? "Grade ligada" : "Ligar grade"}</button>
-                      <select className="vtt-character-select" value={newObjectType} onChange={(event) => setNewObjectType(event.target.value as VttObject["type"])} aria-label="Tipo de objeto">
-                        <option value="chest">Baú</option>
-                        <option value="mechanism">Mecanismo</option>
-                        <option value="lever">Alavanca secreta</option>
-                      </select>
-                      <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void addInteractiveObject()}>+ Adicionar objeto</button>
-                      <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void togglePublished(selectedMap)}>{selectedMap.published ? "Retirar publicação" : "Publicar mapa"}</button>
-                    </>
-                  )}
-                  {isPreviewing && (
-                    <label className="vtt-preview-character">
-                      <span>Visualizar como</span>
-                      <select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)}>
-                        <option value="">Escolher personagem…</option>
-                        {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  {!isBuilding && !isPreviewing && gridEnabled && <span className="vtt-grid-status">Grade · {gridSize}px</span>}
-                  <button type="button" className="secondary-button compact-button" onClick={() => setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / selectedMap.width, 480 / selectedMap.height) })}>Enquadrar mapa</button>
-                  {isBuilding && <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>Excluir mapa</button>}
-                </div>
-                {isBuilding && (
-                  <div className="vtt-scale-controls" aria-label="Ajustes da grade">
-                    <label className="vtt-scale-control">
-                      <span>Tamanho da célula</span>
-                      <input type="range" min="20" max="200" step="1" value={gridSizeDraft} onChange={(event) => setGridSizeDraft(Number(event.target.value))} />
-                      <output>{gridSizeDraft}px</output>
-                    </label>
-                    <button type="button" className="secondary-button compact-button" disabled={busy || gridSizeDraft === gridSize} onClick={() => void saveMapScale()}>Aplicar tamanho</button>
-                    <span className="vtt-scale-hint">A grade afeta somente o movimento dos tokens; paredes, portas e objetos mantêm a posição exata.</span>
-                  </div>
-                )}
+                <button type="button" className="vtt-fit-button" onClick={() => setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / selectedMap.width, 480 / selectedMap.height) })}>
+                  <span>⌗</span> Enquadrar mapa
+                </button>
               </div>
+
+              {isBuilding && (
+                <section className="vtt-build-dock" aria-label="Pastas de construção">
+                  <nav className="vtt-build-folders" aria-label="Pastas de ferramentas">
+                    <button type="button" className={buildFolder === "geometry" ? "active" : ""} aria-expanded={buildFolder === "geometry"} onClick={() => toggleBuildFolder("geometry")}>
+                      <span className="vtt-folder-icon">⌖</span><span><strong>Geometria</strong><small>Paredes e portas</small></span><span className="vtt-folder-chevron">⌄</span>
+                    </button>
+                    <button type="button" className={buildFolder === "objects" ? "active" : ""} aria-expanded={buildFolder === "objects"} onClick={() => toggleBuildFolder("objects")}>
+                      <span className="vtt-folder-icon">◈</span><span><strong>Objetos</strong><small>Tokens e mecanismos</small></span><span className="vtt-folder-chevron">⌄</span>
+                    </button>
+                    <button type="button" className={buildFolder === "visibility" ? "active" : ""} aria-expanded={buildFolder === "visibility"} onClick={() => toggleBuildFolder("visibility")}>
+                      <span className="vtt-folder-icon">◐</span><span><strong>Visibilidade</strong><small>Névoa e descoberta</small></span><span className="vtt-folder-chevron">⌄</span>
+                    </button>
+                    <button type="button" className={buildFolder === "grid" ? "active" : ""} aria-expanded={buildFolder === "grid"} onClick={() => toggleBuildFolder("grid")}>
+                      <span className="vtt-folder-icon">▦</span><span><strong>Grade</strong><small>Escala e movimento</small></span><span className="vtt-folder-chevron">⌄</span>
+                    </button>
+                    <button type="button" className={buildFolder === "map" ? "active" : ""} aria-expanded={buildFolder === "map"} onClick={() => toggleBuildFolder("map")}>
+                      <span className="vtt-folder-icon">▤</span><span><strong>Mapa</strong><small>Imagem e publicação</small></span><span className="vtt-folder-chevron">⌄</span>
+                    </button>
+                  </nav>
+
+                  {buildFolder && (
+                    <div className="vtt-folder-content">
+                      {buildFolder === "geometry" && (
+                        <>
+                          <div className="vtt-folder-intro"><strong>Desenhar cenário</strong><span>Escolha uma ferramenta e arraste sobre o mapa.</span></div>
+                          <div className="vtt-folder-controls" role="toolbar" aria-label="Ferramentas de geometria">
+                            {([
+                              ["select", "Selecionar"],
+                              ["wall", "Parede"],
+                              ["door", "Porta"],
+                              ["window", "Janela"],
+                              ["erase", "Borracha"],
+                            ] as Array<[DrawMode, string]>).map(([mode, label]) => (
+                              <button key={mode} type="button" className={"vtt-tool-chip" + (drawMode === mode ? " active" : "")} aria-pressed={drawMode === mode} onClick={() => {
+                                drawingPointerId.current = null;
+                                setDraftSegment(null);
+                                setDrawMode(mode);
+                                setBuildFolder(null);
+                              }}>{label}</button>
+                            ))}
+                            <label className="vtt-secret-door-toggle"><input type="checkbox" checked={secretDoorDraft} onChange={(event) => setSecretDoorDraft(event.target.checked)} /> Portas secretas</label>
+                            {draftSegment && <button type="button" className="vtt-tool-chip" onClick={() => { drawingPointerId.current = null; setDraftSegment(null); }}>Cancelar desenho</button>}
+                          </div>
+                        </>
+                      )}
+
+                      {buildFolder === "objects" && (
+                        <>
+                          <div className="vtt-folder-intro"><strong>Elementos do cenário</strong><span>Adicione personagens e objetos interativos.</span></div>
+                          <div className="vtt-folder-controls">
+                            <label className="vtt-folder-select"><span>Personagem</span><select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)}>
+                              <option value="">Escolher ficha…</option>
+                              {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
+                            </select></label>
+                            <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || !selectedCharacterId} onClick={() => void addCharacterToken()}>+ Adicionar token</button>
+                            <label className="vtt-folder-select"><span>Objeto</span><select className="vtt-character-select" value={newObjectType} onChange={(event) => setNewObjectType(event.target.value as VttObject["type"])}>
+                              <option value="chest">Baú</option><option value="mechanism">Mecanismo</option><option value="lever">Alavanca secreta</option>
+                            </select></label>
+                            <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy} onClick={() => void addInteractiveObject()}>+ Criar objeto</button>
+                          </div>
+                        </>
+                      )}
+
+                      {buildFolder === "visibility" && (
+                        <>
+                          <div className="vtt-folder-intro"><strong>Visibilidade e descoberta</strong><span>Controle o que os jogadores conseguem enxergar.</span></div>
+                          <div className="vtt-folder-controls">
+                            <button type="button" className={"vtt-tool-chip" + (fogEnabled ? " active" : "")} disabled={busy} onClick={toggleFog}>{fogEnabled ? "Névoa ligada" : "Ativar névoa"}</button>
+                            {fogEnabled && (
+                              <>
+                                <button type="button" className={"vtt-tool-chip" + (drawMode === "fog-reveal" ? " active" : "")} aria-pressed={drawMode === "fog-reveal"} onClick={() => setDrawMode("fog-reveal")}>Revelar área</button>
+                                <button type="button" className={"vtt-tool-chip" + (drawMode === "fog-hide" ? " active" : "")} aria-pressed={drawMode === "fog-hide"} onClick={() => setDrawMode("fog-hide")}>Ocultar área</button>
+                                <label className="vtt-fog-brush">Pincel <input type="range" min="40" max="300" step="10" value={fogBrushSize} onChange={(event) => setFogBrushSize(Number(event.target.value))} /><span>{fogBrushSize}px</span></label>
+                                <button type="button" className="vtt-tool-chip" disabled={busy || fogStrokes.length === 0} onClick={undoFogStroke}>Desfazer</button>
+                                <button type="button" className="vtt-tool-chip" disabled={busy} onClick={revealWholeMap}>Revelar tudo</button>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      {buildFolder === "grid" && (
+                        <>
+                          <div className="vtt-folder-intro"><strong>Grade do mapa</strong><span>Ajusta o movimento dos tokens sem deslocar paredes ou objetos.</span></div>
+                          <div className="vtt-folder-controls">
+                            <button type="button" className={"vtt-tool-chip" + (gridEnabled ? " active" : "")} disabled={busy} onClick={() => void toggleGrid()}>{gridEnabled ? "Desativar grade" : "Ativar grade"}</button>
+                            <label className="vtt-scale-control"><span>Tamanho da célula</span><input type="range" min="20" max="200" step="1" value={gridSizeDraft} onChange={(event) => setGridSizeDraft(Number(event.target.value))} /><output>{gridSizeDraft}px</output></label>
+                            <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || gridSizeDraft === gridSize} onClick={() => void saveMapScale()}>Aplicar tamanho</button>
+                          </div>
+                        </>
+                      )}
+
+                      {buildFolder === "map" && (
+                        <>
+                          <div className="vtt-folder-intro"><strong>Configurações do mapa</strong><span>Imagem de fundo, publicação e gerenciamento.</span></div>
+                          <div className="vtt-folder-controls">
+                            <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
+                            <button type="button" className="vtt-tool-chip" disabled={busy} onClick={() => fileRef.current?.click()}>Importar imagem</button>
+                            <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy} onClick={() => void togglePublished(selectedMap)}>{selectedMap.published ? "Retirar publicação" : "Publicar mapa"}</button>
+                            <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>Excluir mapa</button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {isPreviewing && (
+                <section className="vtt-preview-dock" aria-label="Pré-visualização do jogador">
+                  <div className="vtt-preview-mark">◉</div>
+                  <div className="vtt-preview-copy"><strong>Prévia do jogador</strong><span>Visão simulada · mapa bloqueado para edição</span></div>
+                  <label className="vtt-preview-character"><span>Personagem</span><select className="vtt-character-select" value={selectedCharacterId} onChange={(event) => setSelectedCharacterId(event.target.value)}>
+                    <option value="">Escolher personagem…</option>
+                    {characters.map((item) => <option key={item.playerId} value={item.playerId}>{item.character?.name || item.playerName}</option>)}
+                  </select></label>
+                  <button type="button" className="vtt-tool-chip" disabled={!previewToken} onClick={() => centerOnToken(previewToken)}>Centralizar visão</button>
+                  <span className="vtt-preview-lock"><span>●</span> Somente leitura</span>
+                </section>
+              )}
+
+              {isMaster && workspaceMode === "play" && (
+                <section className="vtt-live-dock" aria-label="Painel da sessão">
+                  <div className="vtt-live-heading">
+                    <span className="vtt-live-indicator" />
+                    <div><strong>Mesa ao vivo</strong><small>{selectedMap.published ? "Mapa publicado para os jogadores" : "Mapa privado · somente o mestre"}</small></div>
+                  </div>
+                  <div className="vtt-live-roster">
+                    <span className="vtt-live-roster-label">PERSONAGENS</span>
+                    {tokens.length === 0 ? <span className="vtt-live-empty">Nenhum token neste mapa</span> : tokens.map((token) => (
+                      <button key={token.id} type="button" className="vtt-live-player" onClick={() => centerOnToken(token)}>
+                        <span className="vtt-live-avatar" style={{ background: token.color }}>{token.portraitImageId ? <img src={"/api/campaigns/" + campaignId + "/images/" + token.portraitImageId} alt="" /> : token.name.slice(0, 1).toUpperCase()}</span>
+                        <span>{token.name}</span><small>Centralizar</small>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
                 {isBuilding && selectedLever && (
                   <div className="vtt-secret-controls" aria-label="Configuração da alavanca">
                     <div className="vtt-token-size-heading">
