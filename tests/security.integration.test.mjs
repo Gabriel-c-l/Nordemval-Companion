@@ -536,6 +536,47 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.deepEqual(playerMap.state.grid, mapScale, "players should receive the map's calibrated grid and token sizes");
   });
 
+  await t.test("keeps walls, doors, windows and objects in image coordinates when grid is enabled", async () => {
+    const mapId = "vtt-collision-map";
+    const mapsPath = "/api/campaigns/" + campaignA + "/vtt/maps";
+    const mapPath = mapsPath + "/" + mapId;
+    const masterMaps = await api.request(mapsPath, { cookie: master.cookie });
+    assert.equal(masterMaps.response.status, 200);
+    const map = masterMaps.data.maps.find((item) => item.id === mapId);
+    assert.ok(map);
+
+    const staticObject = { id: "vtt-grid-test-object", type: "mechanism", name: "Mecanismo", x: 137, y: 163, active: false };
+    const wall = { id: "vtt-grid-test-wall", type: "wall", x1: 149, y1: 13, x2: 237, y2: 101 };
+    const door = { id: "vtt-grid-test-door", type: "door", x1: 281, y1: 47, x2: 281, y2: 129, open: false };
+    const windowSegment = { id: "vtt-grid-test-window", type: "window", x1: 305, y1: 17, x2: 397, y2: 17 };
+    const configured = await api.request(mapPath, {
+      method: "PATCH",
+      cookie: master.cookie,
+      body: {
+        state: {
+          ...map.state,
+          grid: { enabled: true, size: 64, tokenSize: 42 },
+          objects: [...(map.state.objects ?? []), staticObject],
+          segments: [...(map.state.segments ?? []), wall, door, windowSegment],
+        },
+      },
+    });
+    assert.equal(configured.response.status, 200, configured.text);
+    const state = configured.data.map.state;
+    assert.deepEqual(
+      state.objects.find((item) => item.id === staticObject.id),
+      staticObject,
+      "placed objects must keep their exact image coordinates",
+    );
+    for (const segment of [wall, door, windowSegment]) {
+      assert.deepEqual(
+        state.segments.find((item) => item.id === segment.id),
+        segment,
+        "static segment coordinates must not be snapped to the grid",
+      );
+    }
+  });
+
   await t.test("keeps hidden levers and secret doors private until discovery", async () => {
     const mapId = "vtt-collision-map";
     const mapsPath = "/api/campaigns/" + campaignA + "/vtt/maps";
@@ -588,6 +629,7 @@ test("security integration: campaign isolation, private data, files and sessions
       "unrevealed levers must not be sent to players");
     let playerDoor = playerMap.state.segments.find((item) => item.id === secretDoor.id);
     assert.equal(playerDoor.type, "wall", "an undiscovered secret door should be represented as a normal wall");
+    assert.equal(playerDoor.displayAsWall, true, "the secret door should be sent with a wall-only appearance");
     assert.equal("secret" in playerDoor, false);
     assert.equal("revealed" in playerDoor, false);
     assert.equal("open" in playerDoor, false);
@@ -635,8 +677,9 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(discoveredMaps.response.status, 200);
     playerMap = discoveredMaps.data.maps.find((item) => item.id === mapId);
     playerDoor = playerMap.state.segments.find((item) => item.id === secretDoor.id);
-    assert.equal(playerDoor.type, "door", "activating the lever should reveal the secret door");
+    assert.equal(playerDoor.type, "door", "activating the lever should reveal the secret door to the game rules");
     assert.equal(playerDoor.open, true, "activating the lever should open the connected door");
+    assert.equal(playerDoor.displayAsWall, true, "the discovered secret door must keep the same gray wall appearance");
     assert.equal("secret" in playerDoor, false);
     assert.equal("revealed" in playerDoor, false);
   });
