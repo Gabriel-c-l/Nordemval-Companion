@@ -7,8 +7,8 @@ type VttToken = { id: string; name: string; x: number; y: number; color: string;
 type VttCharacter = { playerId: string; playerName: string; character: { name: string; portraitImageId: string | null; movementRange?: number; visionRange?: number } | null };
 type MapPoint = { x: number; y: number };
 type ExplorationPolygon = MapPoint[];
-type VttObject = { id: string; type: "chest" | "mechanism"; name: string; x: number; y: number; active: boolean };
-type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean };
+type VttObject = { id: string; type: "chest" | "mechanism" | "lever"; name: string; x: number; y: number; active: boolean; hidden?: boolean; revealed?: boolean; linkedSegmentId?: string | null };
+type VttSegment = { id: string; type: "wall" | "door" | "window"; x1: number; y1: number; x2: number; y2: number; open?: boolean; secret?: boolean; revealed?: boolean };
 type FogStroke = { id: string; mode: "reveal" | "hide"; radius: number; points: Array<{ x: number; y: number }> };
 type FogState = { enabled: boolean; strokes: FogStroke[] };
 type DrawMode = "select" | "wall" | "door" | "window" | "erase" | "fog-reveal" | "fog-hide";
@@ -58,7 +58,7 @@ function mapObjects(map: VttMap): VttObject[] {
   const objects = map.state.objects;
   return Array.isArray(objects) ? objects.filter((item) => {
     const object = item as VttObject;
-    return object.type === "chest" || object.type === "mechanism";
+    return object.type === "chest" || object.type === "mechanism" || object.type === "lever";
   }) as VttObject[] : [];
 }
 
@@ -286,6 +286,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [gridSizeDraft, setGridSizeDraft] = useState(50);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
+  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [leverDoorDraft, setLeverDoorDraft] = useState("");
+  const [leverRevealedDraft, setLeverRevealedDraft] = useState(false);
+  const [selectedSecretDoorId, setSelectedSecretDoorId] = useState<string | null>(null);
+  const [secretDoorDraft, setSecretDoorDraft] = useState(false);
   const [exploredPolygons, setExploredPolygons] = useState<ExplorationPolygon[]>([]);
   const [explorationReady, setExplorationReady] = useState(false);
   const [error, setError] = useState("");
@@ -379,6 +384,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     : 42;
   const selectedToken = tokens.find((token) => token.id === selectedTokenId) ?? null;
   const selectedTokenSize = selectedToken?.size ?? defaultTokenSize;
+  const selectedLever = objects.find((object) => object.id === selectedObjectId && object.type === "lever") ?? null;
+  const selectedSecretDoor = segments.find((segment) => segment.id === selectedSecretDoorId && segment.type === "door" && segment.secret === true) ?? null;
+  const secretDoors = segments.filter((segment) => segment.type === "door" && segment.secret === true);
   const currentCharacter = characters.find((item) => item.playerId === currentUserId)?.character ?? null;
   const movementRange = Math.max(1, Math.min(20, currentCharacter?.movementRange ?? 6));
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
@@ -405,7 +413,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   useEffect(() => {
     setSelectedTokenId(null);
+    setSelectedObjectId(null);
+    setSelectedSecretDoorId(null);
   }, [selectedMapId]);
+
+  useEffect(() => {
+    setLeverDoorDraft(selectedLever?.linkedSegmentId ?? "");
+    setLeverRevealedDraft(selectedLever?.revealed === true);
+  }, [selectedMapId, selectedObjectId, selectedLever?.linkedSegmentId, selectedLever?.revealed]);
 
   useEffect(() => {
     setTokenSizeDraft(selectedTokenSize);
@@ -605,6 +620,64 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }
 
+  async function saveSelectedLeverSettings() {
+    if (!selectedMap || !isMaster || !selectedLever) return;
+    setBusy(true);
+    setError("");
+    try {
+      const currentObjects = Array.isArray(latestMapState.current.objects)
+        ? latestMapState.current.objects as VttObject[]
+        : objects;
+      const nextObjects = currentObjects.map((object) => object.id === selectedLever.id
+        ? { ...object, hidden: true, revealed: leverRevealedDraft, linkedSegmentId: leverDoorDraft || null }
+        : object);
+      const nextState = { ...latestMapState.current, objects: nextObjects };
+      latestMapState.current = nextState;
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível salvar a configuração da alavanca.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveSelectedSecretDoorVisibility() {
+    if (!selectedMap || !isMaster || !selectedSecretDoor) return;
+    setBusy(true);
+    setError("");
+    try {
+      const currentSegments = Array.isArray(latestMapState.current.segments)
+        ? latestMapState.current.segments as VttSegment[]
+        : segments;
+      const nextSegments = currentSegments.map((segment) => segment.id === selectedSecretDoor.id
+        ? { ...segment, secret: true, revealed: !selectedSecretDoor.revealed }
+        : segment);
+      const nextState = { ...latestMapState.current, segments: nextSegments };
+      latestMapState.current = nextState;
+      await persistMap(selectedMap, { state: nextState });
+    } catch (cause) {
+      await loadMaps();
+      setError(cause instanceof Error ? cause.message : "Não foi possível atualizar a porta secreta.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function activateSelectedLever() {
+    if (!selectedMap || !selectedLever) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/objects/" + selectedLever.id + "/interact", { method: "POST" });
+      await loadMaps();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível acionar a alavanca.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleGrid() {
     if (!selectedMap || !isMaster) return;
     setBusy(true);
@@ -741,6 +814,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   async function interactWithSegment(segment: VttSegment) {
     if (!selectedMap || segment.type !== "door") return;
+    if (isMaster && segment.secret === true) {
+      setSelectedSecretDoorId(segment.id);
+      setSelectedObjectId(null);
+      return;
+    }
     setError("");
     try {
       await request<{ ok: true }>("/api/campaigns/" + campaignId + "/vtt/maps/" + selectedMap.id + "/segments/" + segment.id + "/interact", { method: "POST" });
@@ -895,6 +973,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         id: "segment-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
         ...draftSegment,
         open: draftSegment.type === "door" ? false : undefined,
+        ...(draftSegment.type === "door" && secretDoorDraft ? { secret: true, revealed: false } : {}),
       };
       try {
         await persistMap(selectedMap, { state: { ...selectedMap.state, segments: [...segments, segment] } });
@@ -1169,6 +1248,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       }}
                     >{label}</button>
                   ))}
+                  <label className="vtt-secret-door-toggle"><input type="checkbox" checked={secretDoorDraft} onChange={(event) => setSecretDoorDraft(event.target.checked)} /> Criar próxima porta como secreta</label>
                   {draftSegment && <button type="button" className="secondary-button compact-button" onClick={() => { drawingPointerId.current = null; setDraftSegment(null); }}>Cancelar desenho</button>}
                 </div>
                 <div className="vtt-drawing-tools vtt-fog-tools" role="toolbar" aria-label="Ferramentas de névoa de guerra">
@@ -1208,6 +1288,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <select className="vtt-character-select" value={newObjectType} onChange={(event) => setNewObjectType(event.target.value as VttObject["type"])} aria-label="Tipo de objeto">
                         <option value="chest">Baú</option>
                         <option value="mechanism">Mecanismo</option>
+                        <option value="lever">Alavanca secreta</option>
                       </select>
                       <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void addInteractiveObject()}>Adicionar objeto</button>
                     </>
@@ -1246,6 +1327,41 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   </div>
                 )}
               </div>
+                {isMaster && selectedLever && (
+                  <div className="vtt-secret-controls" aria-label="Configuração da alavanca">
+                    <div className="vtt-token-size-heading">
+                      <strong>⚙ {selectedLever.name}</strong>
+                      <span>Alavanca · escolha quando os jogadores podem encontrá-la e qual porta ela controla.</span>
+                    </div>
+                    <label className="vtt-secret-visibility">
+                      <input type="checkbox" checked={leverRevealedDraft} onChange={(event) => setLeverRevealedDraft(event.target.checked)} />
+                      Revelada aos jogadores
+                    </label>
+                    <label className="vtt-secret-link">
+                      <span>Porta secreta conectada</span>
+                      <select value={leverDoorDraft} onChange={(event) => setLeverDoorDraft(event.target.value)}>
+                        <option value="">Sem porta conectada</option>
+                        {secretDoors.map((door) => <option key={door.id} value={door.id}>Porta secreta · {Math.round(door.x1)}, {Math.round(door.y1)}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void saveSelectedLeverSettings()}>Salvar alavanca</button>
+                    <button type="button" className="secondary-button compact-button" disabled={busy || !selectedLever.linkedSegmentId} onClick={() => void activateSelectedLever()}>Acionar alavanca</button>
+                    <button type="button" className="secondary-button compact-button" onClick={() => setSelectedObjectId(null)}>Fechar</button>
+                  </div>
+                )}
+                {isMaster && selectedSecretDoor && (
+                  <div className="vtt-secret-controls" aria-label="Configuração da porta secreta">
+                    <div className="vtt-token-size-heading">
+                      <strong>Porta secreta</strong>
+                      <span>Os jogadores veem este trecho como parte da parede até ser revelado.</span>
+                    </div>
+                    <span className="vtt-secret-status">{selectedSecretDoor.revealed ? "Revelada aos jogadores" : "Oculta dos jogadores"}</span>
+                    <button type="button" className="secondary-button compact-button" disabled={busy} onClick={() => void saveSelectedSecretDoorVisibility()}>
+                      {selectedSecretDoor.revealed ? "Ocultar novamente" : "Revelar porta"}
+                    </button>
+                    <button type="button" className="secondary-button compact-button" onClick={() => setSelectedSecretDoorId(null)}>Fechar</button>
+                  </div>
+                )}
                 {isMaster && selectedToken && (
                   <div className="vtt-token-size-controls" aria-label="Tamanho individual do token selecionado">
                     <div className="vtt-token-size-heading">
@@ -1313,8 +1429,8 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         key={segment.id}
                         data-vtt-segment
                         aria-label={segment.type === "door" ? (segment.open ? "Porta aberta" : "Porta fechada") : segment.type === "window" ? "Janela" : "Parede"}
-                        title={segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
-                        className={"vtt-segment vtt-segment-" + segment.type + (segment.type === "door" && segment.open ? " open" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
+                        title={segment.secret ? "Porta secreta · clique para configurar" : segment.type === "door" ? (segment.open ? "Porta aberta · clique para fechar" : "Porta fechada · clique para abrir") : segment.type === "window" ? "Janela" : "Parede"}
+                        className={"vtt-segment vtt-segment-" + segment.type + (segment.type === "door" && segment.open ? " open" : "") + (segment.secret ? " secret" : "") + (isMaster && selectedSecretDoorId === segment.id ? " selected" : "") + (drawMode === "erase" && isMaster ? " erase-target" : "")}
                         style={{ left: segment.x1, top: segment.y1, width: Math.max(8, length), transform: "rotate(" + angle + "deg)" }}
                         onPointerDown={(event) => {
                           if (!isMaster || drawMode === "select") event.stopPropagation();
@@ -1434,11 +1550,16 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       onClick={() => {
                         if (drawMode !== "select") return;
                         if (objectDragMoved.current) { objectDragMoved.current = false; return; }
+                        if (isMaster && object.type === "lever") {
+                          setSelectedObjectId(object.id);
+                          setSelectedSecretDoorId(null);
+                          return;
+                        }
                         void interactWithObject(object);
                       }}
                     >
-                      <span>{object.type === "chest" ? "📦" : "⚙️"}</span>
-                      <small>{object.name} · {object.active ? (object.type === "mechanism" ? "Ativado" : "Aberto") : (object.type === "mechanism" ? "Desativado" : "Fechado")}</small>
+                      <span>{object.type === "chest" ? "📦" : object.type === "lever" ? "🕹️" : "⚙️"}</span>
+                      <small>{object.name} · {object.active ? (object.type === "mechanism" || object.type === "lever" ? "Ativado" : "Aberto") : (object.type === "mechanism" || object.type === "lever" ? "Desativado" : "Fechado")}</small>
                     </button>
                   ))}
                   {tokens.map((token) => {
