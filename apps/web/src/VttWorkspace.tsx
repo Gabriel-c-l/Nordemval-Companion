@@ -694,6 +694,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
               </div>
               <div
                 ref={stageRef}
+                data-draw-mode={drawMode}
                 className="vtt-map-stage vtt-editor-viewport"
                 onPointerDown={beginStagePointer}
                 onPointerMove={moveStagePointer}
