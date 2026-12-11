@@ -401,8 +401,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
 
   useEffect(() => {
     setGridSizeDraft(gridSize);
-    setSelectedTokenId(null);
   }, [selectedMapId, gridSize]);
+
+  useEffect(() => {
+    setSelectedTokenId(null);
+  }, [selectedMapId]);
 
   useEffect(() => {
     setTokenSizeDraft(selectedTokenSize);
