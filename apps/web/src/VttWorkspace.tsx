@@ -1248,7 +1248,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       }}
                     >{label}</button>
                   ))}
-                  <label className="vtt-secret-door-toggle"><input type="checkbox" checked={secretDoorDraft} onChange={(event) => setSecretDoorDraft(event.target.checked)} /> Criar próxima porta como secreta</label>
+                  <label className="vtt-secret-door-toggle"><input type="checkbox" checked={secretDoorDraft} onChange={(event) => setSecretDoorDraft(event.target.checked)} /> Desenhar portas como secretas</label>
                   {draftSegment && <button type="button" className="secondary-button compact-button" onClick={() => { drawingPointerId.current = null; setDraftSegment(null); }}>Cancelar desenho</button>}
                 </div>
                 <div className="vtt-drawing-tools vtt-fog-tools" role="toolbar" aria-label="Ferramentas de névoa de guerra">
