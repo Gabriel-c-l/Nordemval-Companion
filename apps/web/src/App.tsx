@@ -48,11 +48,12 @@ type CharacterSheet = {
   resource: { name: string; current: number; maximum: number };
   movementRange: number;
   visionRange: number;
+  carryingCapacityKg: number;
   abilities: { strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number };
   entries: CharacterEntry[];
 };
 type CampaignCharacter = { campaignId: string; playerId: string; playerName: string; character: CharacterSheet | null; updatedAt: string | null; levelUpRequested: boolean };
-type CharacterAdminDraft = { level: number; experience: number; currentHitPoints: number; maximumHitPoints: number; temporaryHitPoints: number; currentResource: number; maximumResource: number; movementRange: number; visionRange: number };
+type CharacterAdminDraft = { level: number; experience: number; currentHitPoints: number; maximumHitPoints: number; temporaryHitPoints: number; currentResource: number; maximumResource: number; movementRange: number; visionRange: number; carryingCapacityKg: number };
 type Invitation = { id: string; campaignId: string; campaignName: string; invitedByName: string; createdAt: string };
 type ServerToClientEvents = {
   "presence:update": (participants: Participant[]) => void;
@@ -168,6 +169,7 @@ function createAdminDraft(character: CharacterSheet): CharacterAdminDraft {
     maximumResource: character.resource.maximum,
     movementRange: character.movementRange,
     visionRange: character.visionRange,
+    carryingCapacityKg: character.carryingCapacityKg,
   };
 }
 
@@ -183,7 +185,7 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
   const [draft, setDraft] = useState<CharacterAdminDraft>(() => character ? createAdminDraft(character) : {
     level: 1, experience: 0, currentHitPoints: 0, maximumHitPoints: 0,
     temporaryHitPoints: 0, currentResource: 0, maximumResource: 0,
-    movementRange: 6, visionRange: 4,
+    movementRange: 6, visionRange: 4, carryingCapacityKg: 30,
   });
 
   useEffect(() => {
@@ -245,6 +247,9 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
             <NumericInput label="Recurso máximo" value={draft.maximumResource} max={9999} onCommit={(value) => updateDraft("maximumResource", value)} />
             <NumericInput label="Deslocamento (casas)" value={draft.movementRange} min={1} max={20} onCommit={(value) => updateDraft("movementRange", value)} />
             <NumericInput label="Alcance de visão (casas)" value={draft.visionRange} min={1} max={20} onCommit={(value) => updateDraft("visionRange", value)} />
+            <label className="character-field">Capacidade de carga (kg)
+              <input type="number" min="0" max="10000" step="0.5" value={draft.carryingCapacityKg} onChange={(event) => updateDraft("carryingCapacityKg", Math.max(0, Math.min(10000, Number(event.target.value) || 0)))} />
+            </label>
           </div>
           <p className="help-text">O recurso usa o nome escolhido na criação da ficha ({character.resource.name || "sem nome"}).</p>
           <div className="master-character-actions">
@@ -291,6 +296,7 @@ function emptyCharacterSheet(name = ""): CharacterSheet {
     resource: { name: "", current: 0, maximum: 0 },
     movementRange: 6,
     visionRange: 4,
+    carryingCapacityKg: 30,
     abilities: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
     entries: [],
   };
@@ -1353,6 +1359,7 @@ export default function App() {
                   <div className="character-progress-summary">
                     <div><span>Deslocamento por movimento</span><strong>{characterSheet.movementRange} casas</strong></div>
                     <div><span>Alcance de visão</span><strong>{characterSheet.visionRange} casas</strong></div>
+                    <div><span>Capacidade de carga</span><strong>{characterSheet.carryingCapacityKg.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</strong></div>
                   </div>
                 </section>
 
