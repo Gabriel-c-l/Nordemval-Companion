@@ -1416,7 +1416,7 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "vtt" && (
         <Suspense fallback={<section className="panel"><p>Carregando mesa virtual…</p></section>}>
-          <VttWorkspace campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+          <VttWorkspace campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} currentUserId={account?.id ?? ""} />
         </Suspense>
       )}
 
