@@ -329,6 +329,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [pickupItemId, setPickupItemId] = useState<string | null>(null);
   const [pickupBusy, setPickupBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [effectClock, setEffectClock] = useState(Date.now());
   const [selectedCharacterId, setSelectedCharacterId] = useState("");
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [newMapName, setNewMapName] = useState("");
@@ -475,6 +476,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       setError(cause instanceof Error ? cause.message : "Não foi possível carregar as fichas e o inventário.");
     }
   }, [campaignId, isMaster]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setEffectClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === workspaceRef.current);
@@ -2035,6 +2041,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                         <span>{(selectedCombatCharacter.carrying?.totalWeightKg ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} / {(selectedCombatCharacter.carrying?.capacityKg ?? selectedCombatCharacter.character.carryingCapacityKg ?? 30).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</span>
                         {selectedCombatCharacter.carrying?.overloaded && <badge color="warning">SOBRECARREGADO · 1/3 MOVIMENTO</badge>}
                       </div>
+                      {(() => {
+                        const baseStrength = selectedCombatCharacter.character.abilities?.strength ?? 10;
+                        const bonus = (selectedCombatCharacter.activeEffects ?? []).filter((effect) => effect.effectType === "strength" && Date.parse(effect.expiresAt) > effectClock).reduce((total, effect) => total + effect.value, 0);
+                        return <div className="vtt-combat-attribute"><span>FORÇA</span><strong>{baseStrength}{bonus > 0 ? " → " + (baseStrength + bonus) + " (+" + bonus + ")" : ""}</strong></div>;
+                      })()}
                       <div className="vtt-combat-effects">
                         <strong>Efeitos ativos</strong>
                         {(selectedCombatCharacter.activeEffects ?? []).length === 0
@@ -2042,7 +2053,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                           : selectedCombatCharacter.activeEffects?.map((effect) => (
                             <span key={effect.id} className={"vtt-combat-effect " + effect.effectType}>
                               {effect.name} · {effect.effectType === "speed" ? "+" + effect.value + " casas" : effect.effectType === "celerity" ? "+" + effect.value + "%" : effect.effectType === "strength" ? "+" + effect.value + " força" : "Cura"}
-                              <small>{Math.max(1, Math.ceil(effect.remainingSeconds / 60))} min</small>
+                              <small>{Math.max(0, Math.ceil((Date.parse(effect.expiresAt) - effectClock) / 1000))} s</small>
                             </span>
                           ))}
                       </div>
@@ -2323,12 +2334,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                     const visualSize = Number.isInteger(token.size) && Number(token.size) >= 20 && Number(token.size) <= 200
                       ? Number(token.size)
                       : defaultTokenSize;
+                    const tokenCharacter = token.playerId ? characters.find((item) => item.playerId === token.playerId) : null;
+                    const healingGlow = tokenCharacter?.activeEffects?.some((effect) => effect.effectType === "healing" && Date.parse(effect.expiresAt) > effectClock) === true;
                     return (
                       <button
                         type="button"
                         key={token.id}
                         data-vtt-token
-                        className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (isMaster && selectedCombatTokenId === token.id ? " combat-selected" : "") + (token.entityType === "enemy" ? " enemy-token" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
+                        className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (isMaster && selectedCombatTokenId === token.id ? " combat-selected" : "") + (token.entityType === "enemy" ? " enemy-token" : "") + (healingGlow ? " healing-glow" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
                         style={{ left: token.x, top: token.y, background: token.color, width: visualSize, height: visualSize, borderWidth: Math.max(1, visualSize / 21) }}
                         title={token.name}
                         onPointerDown={(event) => startTokenDrag(event, token)}
