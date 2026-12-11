@@ -53,6 +53,19 @@ function snapToGrid(value: number, limit: number, size: number): number {
   return Math.max(Math.min(half, limit / 2), Math.min(Math.max(half, limit - half), snapped));
 }
 
+function snapToGridLine(value: number, limit: number, size: number): number {
+  return Math.max(0, Math.min(limit, Math.round(value / size) * size));
+}
+
+function pointToSegmentDistance(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lengthSquared));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: number): VttStateObject {
   const grid = input.grid && typeof input.grid === "object" ? input.grid as Record<string, unknown> : {};
   const enabled = grid.enabled === true;
@@ -76,10 +89,10 @@ function normalizeVttState(input: VttStateObject, mapWidth: number, mapHeight: n
       const segment = item as Record<string, unknown>;
       return {
         ...segment,
-        ...(typeof segment.x1 === "number" && Number.isFinite(segment.x1) ? { x1: snapToGrid(segment.x1, mapWidth, size) } : {}),
-        ...(typeof segment.y1 === "number" && Number.isFinite(segment.y1) ? { y1: snapToGrid(segment.y1, mapHeight, size) } : {}),
-        ...(typeof segment.x2 === "number" && Number.isFinite(segment.x2) ? { x2: snapToGrid(segment.x2, mapWidth, size) } : {}),
-        ...(typeof segment.y2 === "number" && Number.isFinite(segment.y2) ? { y2: snapToGrid(segment.y2, mapHeight, size) } : {}),
+        ...(typeof segment.x1 === "number" && Number.isFinite(segment.x1) ? { x1: snapToGridLine(segment.x1, mapWidth, size) } : {}),
+        ...(typeof segment.y1 === "number" && Number.isFinite(segment.y1) ? { y1: snapToGridLine(segment.y1, mapHeight, size) } : {}),
+        ...(typeof segment.x2 === "number" && Number.isFinite(segment.x2) ? { x2: snapToGridLine(segment.x2, mapWidth, size) } : {}),
+        ...(typeof segment.y2 === "number" && Number.isFinite(segment.y2) ? { y2: snapToGridLine(segment.y2, mapHeight, size) } : {}),
       };
     })
     : input.segments;
@@ -503,11 +516,12 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
         response.status(403).json({ error: "Seu personagem ainda não está neste mapa." });
         return;
       }
-      const middleX = (Number(segment.x1) + Number(segment.x2)) / 2;
-      const middleY = (Number(segment.y1) + Number(segment.y2)) / 2;
       const reach = (state.grid && typeof state.grid === "object" && (state.grid as Record<string, unknown>).enabled === true)
         ? gridSizeOf(state) * 1.5 : 100;
-      if (Math.hypot(Number(playerToken.x) - middleX, Number(playerToken.y) - middleY) > reach) {
+      if (pointToSegmentDistance(
+        Number(playerToken.x), Number(playerToken.y),
+        Number(segment.x1), Number(segment.y1), Number(segment.x2), Number(segment.y2),
+      ) > reach) {
         response.status(409).json({ error: "Aproxime seu personagem para abrir ou fechar esta porta." });
         return;
       }
