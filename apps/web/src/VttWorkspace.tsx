@@ -480,7 +480,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       }
     };
     const handleEconomyUpdate = (payload: { campaignId: string }) => {
-      if (payload.campaignId === campaignId && isMaster) void loadCatalogItems();
+      if (payload.campaignId === campaignId) {
+        void loadCharacters();
+        if (isMaster) void loadCatalogItems();
+      }
     };
     const handleCharacterUpdate = (payload: { campaignId: string }) => {
       if (payload.campaignId === campaignId) void loadCharacters();
@@ -533,10 +536,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const selectedSegment = segments.find((segment) => segment.id === selectedSegmentId) ?? null;
   const secretDoors = segments.filter((segment) => segment.type === "door" && segment.secret === true);
   const currentPlayerData = characters.find((item) => item.playerId === currentUserId) ?? null;
-  const currentCharacter = currentPlayerData?.character ?? null;
-  const activeMovementEffects = (isPreviewing
-    ? characters.find((item) => item.playerId === selectedCharacterId)?.activeEffects
-    : currentPlayerData?.activeEffects) ?? [];
+  const activeCharacterData = isPreviewing
+    ? characters.find((item) => item.playerId === selectedCharacterId) ?? null
+    : currentPlayerData;
+  const currentCharacter = activeCharacterData?.character ?? null;
+  const activeMovementEffects = activeCharacterData?.activeEffects ?? [];
   const movementSpeedBonus = activeMovementEffects
     .filter((effect) => effect.effectType === "speed")
     .reduce((total, effect) => total + Math.max(0, effect.value), 0);
@@ -545,7 +549,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     .reduce((total, effect) => total * (1 + Math.max(0, effect.value) / 100), 1);
   const activeBaseMovement = Math.max(1, Math.min(20, (currentCharacter?.movementRange ?? 6) + movementSpeedBonus));
   const activeMovement = Math.max(1, Math.floor(activeBaseMovement * celerityMultiplier));
-  const movementRange = currentPlayerData?.carrying?.overloaded
+  const movementRange = activeCharacterData?.carrying?.overloaded
     ? Math.max(1, Math.floor(activeMovement / 3))
     : activeMovement;
   const visionRange = Math.max(1, Math.min(20, currentCharacter?.visionRange ?? 4));
