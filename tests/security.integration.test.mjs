@@ -1307,6 +1307,22 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(createdSession.response.status, 201);
   });
 
+  await t.test("registration reports malformed requests and accepts ordinary player details", async () => {
+    const path = "/api/auth/register";
+    const response = await fetch(baseUrl + path, {
+      method: "POST", headers: { Origin: baseUrl, "Content-Type": "application/json" }, body: "{",
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.match((await response.json()).error, /incompletos/);
+    const body = { name: "Teste0", characterName: "NOX", role: "player", password: "test-123" };
+    const created = await api.request(path, { method: "POST", body });
+    assert.equal(created.response.status, 201);
+    const duplicate = await api.request(path, { method: "POST", body });
+    assert.equal(duplicate.response.status, 409);
+    assert.match(duplicate.data.error, /Já existe/);
+  });
+
   await t.test("lobby shares movement and persistent editor data only with campaign members", async () => {
     const clients=await Promise.all([master,playerOne,playerTwo].map(a=>connectSocket(baseUrl,a.cookie)));
     const [gm,one,two]=clients;

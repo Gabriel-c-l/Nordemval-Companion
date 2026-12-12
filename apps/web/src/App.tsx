@@ -266,17 +266,44 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
   );
 }
 
+function serviceFailure(response: Response): Error {
+  const status = response.status;
+  const code = " (HTTP " + status + ")";
+  if (response.redirected || response.type === "opaqueredirect") {
+    return new Error("O acesso foi redirecionado. Reabra o link atual da mesa e confirme o e-mail se solicitado.");
+  }
+  if (status === 401 || status === 403) {
+    return new Error("Acesso recusado antes da confirmação pelo jogo. Reabra o link da sessão no navegador e confirme o e-mail." + code);
+  }
+  if (status === 429) return new Error("Muitas tentativas. Aguarde um pouco antes de tentar novamente." + code);
+  if (status >= 500 || status === 404) {
+    return new Error("Não foi possível acessar o serviço do jogo. Confira com o mestre se o link ainda está ativo." + code);
+  }
+  return new Error("Resposta inesperada do servidor. Reabra o link da sessão." + code);
+}
+
 async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const authRequest = url.startsWith("/api/auth/") || url === "/api/setup";
   const response = await fetch(url, {
+    redirect: authRequest ? "manual" : "follow",
     ...options,
     headers,
     credentials: "same-origin",
     cache: "no-store",
+  }).catch(() => {
+    throw new Error("Conexão interrompida. Verifique sua internet e reabra o link atual da mesa.");
   });
-  const payload = await response.json().catch(() => ({})) as T & ApiError;
-  if (!response.ok) throw new Error(payload.error || "Não foi possível concluir a operação.");
+  if (response.type === "opaqueredirect" || (authRequest && !response.headers.get("content-type")?.includes("application/json"))) {
+    throw serviceFailure(response);
+  }
+  const payload = await response.json().catch(() => null) as (T & ApiError) | null;
+  if (!response.ok) {
+    if (typeof payload?.error === "string" && payload.error) throw new Error(payload.error);
+    throw serviceFailure(response);
+  }
+  if (payload === null) throw serviceFailure(response);
   return payload;
 }
 
@@ -315,6 +342,7 @@ export default function App() {
   const [characterName, setCharacterName] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<AccountRole>("master");
+  const [setupError, setSetupError] = useState("");
   const [authError, setAuthError] = useState("");
   const [operationMessage, setOperationMessage] = useState("");
   const [connected, setConnected] = useState(false);
@@ -370,7 +398,7 @@ export default function App() {
         if (auth) setAccount(auth.account);
       })
       .catch((error: unknown) => {
-        setOperationMessage(error instanceof Error ? error.message : "Não foi possível conectar ao servidor.");
+        setSetupError(error instanceof Error ? error.message : "Não foi possível conectar ao servidor.");
       })
       .finally(() => setBooting(false));
   }, []);
@@ -903,6 +931,14 @@ export default function App() {
     return <main className="dev-shell"><section className="auth-panel"><p className="eyebrow">NORDEMVAL COMPANION</p><h1>Iniciando servidor local…</h1></section></main>;
   }
 
+  if (setupError && !account) {
+    return <main className="dev-shell"><section className="auth-panel">
+      <h1>Conexão com a mesa</h1>
+      <p role="alert">{setupError}</p>
+      <button className="primary-button" onClick={()=>window.location.reload()}>Reconectar</button>
+    </section></main>;
+  }
+
   if (!account) {
     return (
       <main className="dev-shell auth-shell auth-journey">
@@ -960,13 +996,13 @@ export default function App() {
             <label htmlFor="account-password">Senha</label>
             <input id="account-password" type="password" autoComplete={authMode === "register" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={authMode === "register" ? 8 : 1} maxLength={128} placeholder={authMode === "register" ? "Mínimo de 8 caracteres" : "Sua senha"} required />
 
-            {authError && <p className="error-message">{authError}</p>}
+            {authError && <p role="alert" className="error-message">{authError}</p>}
             <button className="primary-button" type="submit" disabled={busy}>
               {busy ? "Preparando…" : authMode === "register" ? "Criar minha conta" : "Entrar"}
             </button>
           </form>
 
-          <p className="help-text auth-note">As contas e campanhas ficam salvas somente no computador que hospeda este servidor. Não é necessário e-mail.</p>
+          <p className="help-text auth-note">As contas e campanhas ficam salvas somente no computador que hospeda este servidor. O PIN do convite online é separado da senha do jogo.</p>
         </section>
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
       </main>

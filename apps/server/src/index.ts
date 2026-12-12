@@ -484,6 +484,20 @@ const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // Same-origin guard for cookie-authenticated mutations. The Vite proxy keeps
 // the browser's original Host header so LAN clients can use the same check.
 app.disable("x-powered-by");
+if (process.argv.includes("--online")) {
+  app.use((request, response, next) => {
+    const route = request.path;
+    if (request.method === "POST" && (route === "/api/auth/register" || route === "/api/auth/login")) {
+      const action = route.endsWith("/register") ? "Cadastro" : "Login";
+      console.log("[Mesa] " + action + " recebido.");
+      response.once("finish", () => console.log("[Mesa] " + action + " HTTP " + response.statusCode));
+      response.once("close", () => {
+        if (!response.writableFinished) console.warn("[Mesa] " + action + " interrompido antes da resposta.");
+      });
+    }
+    next();
+  });
+}
 app.use((_request, response, next) => {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
@@ -517,6 +531,18 @@ app.use((request, response, next) => {
 });
 
 app.use(express.json({ limit: "1mb" }));
+app.use((error: unknown, _request: Request, response: Response, next: express.NextFunction) => {
+  const type = (error as {type?:string} | null)?.type;
+  if (type === "entity.parse.failed" || type === "request.size.invalid") {
+    response.status(400).json({ error: "O servidor recebeu dados inválidos ou incompletos. Recarregue a página e tente novamente." });
+    return;
+  }
+  if (type === "entity.too.large") {
+    response.status(413).json({ error: "A quantidade de dados enviada excede o limite do servidor." });
+    return;
+  }
+  next(error);
+});
 
 const authentication = createAuthenticationService(database);
 const { requireAuth, getAccount, findSessionFromCookie } = authentication;
