@@ -39,6 +39,7 @@ export function KnownCharacters({ focusId,campaignId, campaignName, isMaster }: 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [formOpen,setFormOpen]=useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -78,6 +79,7 @@ export function KnownCharacters({ focusId,campaignId, campaignName, isMaster }: 
   }, [campaignId, isMaster]);
 
   function resetForm() {
+    setFormOpen(false);
     setEditingId(null);
     setName("");
     setDescription("");
@@ -87,6 +89,8 @@ export function KnownCharacters({ focusId,campaignId, campaignName, isMaster }: 
   }
 
   function edit(character: KnownCharacter) {
+    setFormOpen(true);
+    requestAnimationFrame(()=>document.getElementById("npc-edit")?.scrollIntoView({block:"start"}));
     setEditingId(character.id);
     setName(character.name);
     setDescription(character.description);
@@ -173,6 +177,7 @@ export function KnownCharacters({ focusId,campaignId, campaignName, isMaster }: 
       {status&&<p role="status">{status}</p>}
       {message && <p className="operation-message" role="status">{message}</p>}
       {isMaster && (
+        <details className="foldout" id="npc-edit" open={formOpen} onToggle={e=>setFormOpen(e.currentTarget.open)}><summary>{editingId?"Editar "+name:"Cadastrar NPC"}</summary>
         <form key={editingId||"new"} className="known-character-form" onSubmit={(event) => void saveCharacter(event)}>
           <div className="character-section-heading"><div><h3>{editingId ? "Editar personagem" : "Cadastrar personagem"}</h3><p>Escolha quais jogadores já conhecem este personagem.</p></div></div>
           <label>Nome<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required placeholder="Nome do NPC" /></label>
@@ -199,7 +204,7 @@ export function KnownCharacters({ focusId,campaignId, campaignName, isMaster }: 
             <button className="primary-button" type="submit" disabled={busy || !name.trim()}>{busy ? "Salvando…" : editingId ? "Salvar alterações" : "Cadastrar NPC"}</button>
             {editingId && <button className="secondary-button" type="button" onClick={resetForm}>Cancelar</button>}
           </div>
-        </form>
+        </form></details>
       )}
       {loading ? <div className="empty-state compact-empty"><p>Carregando personagens…</p></div> : characters.length === 0 ? (
         <div className="empty-state compact-empty"><strong>Nenhum personagem cadastrado</strong><p>O Mestre ainda não adicionou NPCs para esta campanha.</p></div>

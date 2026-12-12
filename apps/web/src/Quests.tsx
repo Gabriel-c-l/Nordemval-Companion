@@ -862,9 +862,10 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
         <div className="empty-state compact-empty"><p>Carregando missões…</p></div>
       ) : isMaster ? (
         <>
+          <details className="foldout"><summary>Criar missão</summary>
           <form className="quest-create-form" onSubmit={createQuest}>
             <div className="quest-create-heading">
-              <div><p className="eyebrow">NEW QUEST</p><h3>Nova missão</h3></div>
+              <h3>Nova missão</h3>
               <span>O rascunho fica visível apenas para você.</span>
             </div>
             <label>Título
@@ -909,7 +910,7 @@ export function Quests({ campaignId, campaignName, isMaster }: Props) {
             <button className="primary-button compact-button" type="submit" disabled={busy || newTitle.trim().length < 2 || (newAccessLevel === "selected" && newPlayerIds.length === 0)}>
               Criar missão
             </button>
-          </form>
+          </form></details>
 
           <div className="quest-list-heading"><strong>Missões da campanha</strong><span>{data.quests.length} no total</span></div>
           {data.quests.length === 0 ? (

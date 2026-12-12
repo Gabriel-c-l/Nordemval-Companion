@@ -1,3 +1,4 @@
+import { Sigil } from "./Sigil";
 import { Lobby } from "./Lobby";
 import { World } from "./World";
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
@@ -355,6 +356,7 @@ export default function App() {
   const [inLobby,setInLobby]=useState(false);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [focusId,setFocusId]=useState("");
+  const [partyMember,setPartyMember]=useState("");
   const [sheetPage,setSheetPage]=useState("sheet");
   const [activeSection, setActiveSection] = useState("home");
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -805,10 +807,12 @@ export default function App() {
   }
 
   function navigateSection(section: string, id = "") {
+    setOperationMessage("");
     setFocusId(id);
     setSheetPage(section==="inventory"?"pack":"sheet");
     if(section==="inventory") section="character";
     setActiveSection(section);
+    document.querySelector("main.lobby-panel")?.scrollTo(0,0);
     window.scrollTo({ top: 0, behavior: "instant" });
     const nextActivity: Activity = section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
     updateActivity(nextActivity);
@@ -944,7 +948,7 @@ export default function App() {
       <main className="dev-shell auth-shell auth-journey">
         <header className="topbar">
           <div>
-            <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
+            <p className="eyebrow">GRIMÓRIO DA COMPANHIA</p>
             <h1>Nordemval</h1>
           </div>
           <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Ativar sons"}</button>
@@ -1024,6 +1028,8 @@ export default function App() {
     ["Registros", "notes", "Caderno", "Diário, notas da sessão e pistas"],
     ...(isMaster ? [["Registros", "planning", "Ideias e sessões", "Planejamento privado do Mestre"]] : []),
   ];
+  const partySheets=campaignCharacters.filter(item=>item.campaignId===selectedCampaignId);
+  const currentSheet=partySheets.find(item=>item.playerId===partyMember)??partySheets[0];
   const lobby = selectedCampaignId && (inLobby || !isMaster);
   const campaignTitle = campaigns.find(c => c.id === selectedCampaignId)?.name;
   const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
@@ -1034,8 +1040,8 @@ export default function App() {
       exit={()=>{setInLobby(false); if(!isMaster) setSelectedCampaignId(null); navigateSection("home");}}/>}
     <main className={"dev-shell app-shell atlas"+(lobby?" lobby-panel":"")} data-campaign={!!selectedCampaignId} data-section={activeSection}>
       {lobby && activeSection!=="home" && <div className="lobby-return">
-        <span>✧ {activeSection==="journal"?"Diário":destinations.find(d=>d[1]===activeSection)?.[2]}</span>
-        <button type="button" onClick={()=>navigateSection("home")}>Voltar ao lobby ×</button>
+        <div><small>{campaignTitle} · {isMaster?"Mestre":account.characterName || account.name}</small><h1>{activeSection==="journal"?"Diário":destinations.find(d=>d[1]===activeSection)?.[2]}</h1></div>
+        <button type="button" title="Voltar ao lobby (Esc)" onClick={()=>navigateSection("home")}>Voltar ao lobby <Sigil name="close" size={16}/></button>
       </div>}
       <header className="topbar">
         <div>
@@ -1054,19 +1060,21 @@ export default function App() {
 
       {selectedCampaignId && <>
         <nav className="atlas-nav" aria-label="Campanha">
-          <button type="button" onClick={() => {setSelectedCampaignId(null); navigateSection("home");}}>← Campanhas</button>
-          <strong>{campaignTitle}</strong>
-          <button type="button" aria-current={activeSection === "home" ? "page" : undefined} onClick={() => navigateSection("home")}>Visão geral</button>
+          <div className="atlas-crest"><Sigil name="home" size={42}/><strong>Nordemval</strong></div>
+          {lobby ? <button type="button" onClick={()=>navigateSection("home")}>← Voltar ao lobby</button> : <>
+            <button type="button" onClick={() => {setSelectedCampaignId(null); navigateSection("home");}}>← Campanhas</button>
+            <button type="button" aria-current={activeSection === "home" ? "page" : undefined} onClick={() => navigateSection("home")}><Sigil name="home"/>Visão geral</button>
+          </>}
           {["Mesa", "Aventura", "Registros"].map(group => <div key={group}>
             <small>{group}</small>
             {destinations.filter(d => d[0] === group).map(([,id,label]) =>
-              <button type="button" key={id} aria-current={(activeSection === id || (activeSection==="journal"&&id==="notes")) ? "page" : undefined} onClick={() => navigateSection(id)}>{label}</button>)}
+              <button type="button" key={id} aria-current={(activeSection === id || (activeSection==="journal"&&id==="notes")) ? "page" : undefined} onClick={() => navigateSection(id)}><Sigil name={id}/>{label}</button>)}
           </div>)}
         </nav>
         <div className="atlas-switch">
-          <button type="button" onClick={() => {setSelectedCampaignId(null); navigateSection("home");}}>← Campanhas</button>
+          <button type="button" onClick={() => {if(!lobby)setSelectedCampaignId(null); navigateSection("home");}}>{lobby?"← Lobby":"← Campanhas"}</button>
           <select aria-label="Navegar na campanha" value={activeSection==="journal"?"notes":activeSection} onChange={e => navigateSection(e.target.value)}>
-            <option value="home">Visão geral</option>
+            <option value="home">{lobby?"Lobby":"Visão geral"}</option>
             {destinations.map(([,id,label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </div>
@@ -1078,11 +1086,11 @@ export default function App() {
       {selectedCampaignId && ["journal","notes"].includes(activeSection) && <div className="ledger-line sheet-tabs">
         <button className={activeSection==="notes"?"primary-button":"secondary-button"} onClick={()=>navigateSection("notes")}>Notas da sessão</button>
         <button className={activeSection==="journal"?"primary-button":"secondary-button"} onClick={()=>navigateSection("journal")}>Diário</button>
-        <button className="secondary-button" onClick={()=>navigateSection("investigation")}>Anotar sobre uma pista →</button>
+        <button className="secondary-button" onClick={()=>navigateSection("investigation")}>Investigação →</button>
       </div>}
       {selectedCampaignId && activeSection==="character" && <div className="ledger-line sheet-tabs">
-        <button className={sheetPage==="sheet"?"primary-button":"secondary-button"} onClick={()=>{setSheetPage("sheet");updateActivity("editing-character")}}>{isMaster?"Fichas dos jogadores":"Ficha"}</button>
-        <button className={sheetPage==="pack"?"primary-button":"secondary-button"} onClick={()=>{setSheetPage("pack");updateActivity("managing-inventory")}}>Inventário e moedas</button>
+        <button className={sheetPage==="sheet"?"primary-button":"secondary-button"} onClick={()=>{setSheetPage("sheet");updateActivity("editing-character")}}><Sigil name="character"/> {isMaster?"Fichas da companhia":"Minha ficha"}</button>
+        <button className={sheetPage==="pack"?"primary-button":"secondary-button"} onClick={()=>{setSheetPage("pack");updateActivity("managing-inventory")}}><Sigil name="inventory"/> Inventário e moedas</button>
       </div>}
       {activeSection === "home" && <div data-screen="home">
         <section className="atlas-horizon">
@@ -1132,7 +1140,7 @@ export default function App() {
             <ul className={selectedCampaignId ? "record-list campaign-book-list" : "record-list campaign-book-list"}>
               {campaigns.map((campaign) => (
                 <li className="campaign-book-place" key={campaign.id}>
-                  <button className="campaign-book-select" type="button" onClick={() => { setInLobby(false); setSelectedCampaignId(campaign.id); navigateSection("home"); }}>
+                  <button className="campaign-book-select" type="button" onClick={() => { setPartyMember(""); setInLobby(false); setSelectedCampaignId(campaign.id); navigateSection("home"); }}>
                     <span className="campaign-book-object" aria-hidden="true"><i /><b>✧</b><strong>{campaign.name}</strong><small>✦ NORDEMVAL ✦</small></span>
                     <span className="record-info">
                       <strong>{campaign.name}</strong>
@@ -1280,7 +1288,7 @@ export default function App() {
           <section className="panel character-panel" data-screen="character">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">CHARACTER SHEETS</p>
+                <p className="eyebrow">Companhia</p>
                 <h2>Personagens da campanha</h2>
                 <p className="notes-subtitle">Você controla XP, nível, vida e recursos. As alterações chegam ao jogador em tempo real.</p>
               </div>
@@ -1289,14 +1297,18 @@ export default function App() {
             {!charactersReady ? (
               <div className="empty-state compact-empty"><p>Carregando fichas…</p></div>
             ) : (
-              <div className="master-character-grid">
-                {campaignCharacters.filter((item) => item.campaignId === selectedCampaignId).map((item) => (
+              <div className="party-sheets">
+                <div className="party-strip">{partySheets.map(item=><button type="button" key={item.playerId} onClick={()=>setPartyMember(item.playerId)} aria-pressed={item.playerId===currentSheet?.playerId}>
+                  <span className="crest-letter">{item.playerName.charAt(0)}</span><span><strong>{item.playerName}</strong><small>{item.character ? (item.character.name||"Ficha")+" · Nível "+item.character.level : "Sem ficha"}</small></span>
+                </button>)}</div>
+                {partySheets.map((item) => (
+                  <div hidden={item.playerId!==currentSheet?.playerId} key={item.playerId}>
                   <MasterCharacterCard
                     key={item.playerId}
                     item={item}
                     onSave={saveMasterCharacter}
                     saving={savingCharacterPlayerId === item.playerId}
-                  />
+                  /></div>
                 ))}
                 {campaignCharacters.filter((item) => item.campaignId === selectedCampaignId).length === 0 && (
                   <div className="empty-state compact-empty">
@@ -1511,7 +1523,7 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (activeSection === "economy" || activeSection==="catalog" || (activeSection==="character" && sheetPage==="pack")) && (
         <Suspense fallback={<section className="panel"><p>Carregando economia…</p></section>}>
-          <CampaignEconomy key={activeSection} focusId={focusId} view={activeSection} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+          <CampaignEconomy selectedPlayerId={partyMember} setSelectedPlayerId={setPartyMember} key={activeSection} focusId={focusId} view={activeSection} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
         </Suspense>
       )}
 

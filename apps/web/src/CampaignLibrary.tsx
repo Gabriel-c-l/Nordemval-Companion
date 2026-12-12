@@ -385,8 +385,8 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster, soundEnabl
                 </div>
               </section>
 
-              <section className="library-section">
-                <div className="character-section-heading"><div><h3>Adicionar conteúdo</h3><p>PDFs, imagens, textos e outros arquivos de até 20 MB.</p></div></div>
+              <details className="foldout">
+                <summary>Adicionar arquivo à biblioteca · até 20 MB</summary>
                 <form className="library-upload-form" onSubmit={uploadFile}>
                   <label>Arquivo
                     <input id="library-file-upload" type="file" onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)} />
@@ -422,7 +422,7 @@ export function CampaignLibrary({ campaignId, campaignName, isMaster, soundEnabl
                     {busy ? "Enviando…" : "Adicionar à biblioteca"}
                   </button>
                 </form>
-              </section>
+              </details>
             </>
           )}
 

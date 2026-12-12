@@ -1,0 +1,227 @@
+/* Véspera · atlas, books and table */
+:root,body .dev-shell {
+  color-scheme:dark;
+  --ink:#0e1717;--paper:#192625;--raised:#223432;--edge:#40514a;
+  --gold:#e3bd7b;--line:#46564d;--brass:var(--gold);--vellum:#ffefd3;
+  --body:#ebe6da;--soft:#b6c3b9;--jade:#8fd0b2;
+  --arcane-panel:var(--paper);--arcane-panel-deep:var(--ink);--arcane-panel-raised:var(--raised);
+  --arcane-panel-soft:#20312f;--arcane-lilac:var(--vellum);--arcane-border:var(--edge);
+  --arcane-muted:var(--soft);--arcane-gold:var(--gold);--arcane-radius:4px;
+  --text-muted:var(--soft);--text-primary:var(--body);--panel:var(--paper);
+  --display:Georgia,'Times New Roman',serif;
+  scrollbar-color:#786846 #101b1a;
+}
+html body {background:#0d1515;color:var(--body)}
+body main.dev-shell{color:var(--body);font:15px/1.5 'Segoe UI',system-ui,sans-serif}
+body main.dev-shell:not(.lobby-panel){background:none}
+.sigil{display:inline-block;vertical-align:middle;flex:none}
+main.dev-shell.atlas .sigil{color:var(--gold)}
+main.dev-shell :is(h1,h2,h3,h4){color:var(--vellum);font-family:var(--display);font-weight:normal;letter-spacing:0;text-shadow:none;overflow-wrap:anywhere}
+main.dev-shell :is(.panel,.auth-panel,.panel-heading,.auth-hero,.ledger,.empty-state)::before,
+main.dev-shell :is(.panel,.auth-panel,.panel-heading,.auth-hero,.ledger,.empty-state)::after{display:none}
+main.dev-shell :is(.panel,.auth-panel){background:var(--paper);border:1px solid var(--edge);border-radius:5px;box-shadow:none;padding:clamp(16px,2vw,30px);min-width:0}
+main.dev-shell.atlas.lobby-panel .panel{background:var(--paper);border-color:var(--edge)}
+main.dev-shell .panel-heading{padding:0 0 15px;border-bottom:1px solid var(--edge);margin-bottom:18px;gap:12px}
+main.dev-shell :is(.panel-heading,.character-section-heading) :is(h2,h3){margin:0;font-size:clamp(21px,1.7vw,27px)}
+main.dev-shell .panel-heading .eyebrow{display:none}
+main.dev-shell :is(.help-text,.notes-subtitle,.account-subtitle,.empty-state p,.panel-heading p,.character-section-heading p,.record-info span,.auth-note,.ledger p,.world-page small,.economy-section small){color:var(--soft);font:14px/1.5 'Segoe UI',system-ui,sans-serif;letter-spacing:0}
+main.dev-shell :is(.notes-subtitle,.character-section-heading p){margin:5px 0 0}
+main.dev-shell :is(.empty-state,.compact-empty){border:1px dashed #53645a;background:#111d1c;box-shadow:none;border-radius:4px;color:var(--body)}
+main.dev-shell :is(.count-badge,.connection-pill,.status-badge,.tag,.badge){background:#14211e;border:1px solid #566350;color:var(--gold);font:600 13px/1.4 system-ui;box-shadow:none;border-radius:4px}
+main.dev-shell .is-online{color:var(--jade);border-color:#3c6552}
+main.dev-shell .operation-message{background:#1d3730;border:1px solid #446854;border-left:3px solid var(--jade);color:#d1f0df;font-size:14px;border-radius:3px;line-height:1.5;margin:12px 0;padding:10px 16px}
+main.dev-shell .error-message{color:#ffb7a5;background:#3d2420;border-color:#8f5446}
+main.dev-shell label{color:#d6d9ca;font:600 14px/1.45 'Segoe UI',sans-serif;letter-spacing:0;text-transform:none;min-width:0}
+main.dev-shell :is(input:not([type=checkbox],[type=radio],[type=color],[type=range]),textarea,select){
+  background-color:#0f1a19;background-image:none;color:var(--vellum);border:1px solid #4b5e54;box-shadow:none;border-radius:4px;
+  font:15px/1.4 'Segoe UI',system-ui,sans-serif;padding:10px 12px;min-width:0;max-width:100%;caret-color:var(--gold)}
+main.dev-shell select{appearance:auto}
+main.dev-shell select option{color:var(--vellum);background:#152320}
+main.dev-shell :is(input,textarea)::placeholder{color:#95a499;opacity:1}
+main.dev-shell input{accent-color:var(--gold)}
+main.dev-shell input::file-selector-button{background:#263934;color:var(--gold);border:1px solid var(--edge);padding:6px 10px;cursor:pointer;margin-right:8px}
+main.dev-shell :is(button,a,input,textarea,select,summary):focus-visible{outline:2px solid var(--gold);outline-offset:2px;box-shadow:none}
+main.dev-shell :is(.primary-button,.secondary-button,.danger-button,.tab-button,.sound-toggle,.foldout>summary,.auth-tabs button,.planning-tabs button,.investigation-board-tabs button){
+  min-height:38px;padding:9px 15px;border:1px solid #536657;color:#e5e6d7;background:#253734;box-shadow:none;
+  font:600 14px/1.35 'Segoe UI',system-ui,sans-serif;border-radius:4px;letter-spacing:0;cursor:pointer;text-shadow:none;text-transform:none;transform:none}
+main.dev-shell :is(.primary-button,.secondary-button,.danger-button,.tab-button,.sound-toggle)::before,
+main.dev-shell :is(.primary-button,.secondary-button,.danger-button,.tab-button,.sound-toggle)::after{display:none}
+main.dev-shell :is(.primary-button,.tab-button.active,.auth-tabs button.active,.planning-tabs button.active,.investigation-board-tabs button.active){
+  background:linear-gradient(#f3d59d,#dcaf6a);border-color:#edcb8b;color:#251d12;box-shadow:inset 0 0 0 2px #49351824}
+main.dev-shell .danger-button{color:#ffc4b3;border-color:#935948;background:#392822}
+main.dev-shell button:not(:disabled):hover{filter:brightness(1.15);transform:none}
+main.dev-shell button:disabled{cursor:not-allowed;opacity:.58}
+main.dev-shell .compact-button{min-height:33px;padding:7px 11px;font-size:13px}
+main.dev-shell :is(.topbar,.header-actions){border-color:var(--edge)}
+main.dev-shell .topbar h1{font:normal clamp(26px,2.4vw,37px)/1.15 var(--display)}
+main.dev-shell .atlas-nav{background:linear-gradient(180deg,#1d302c 0,#12201f 200px);border-right:1px solid #68593d;padding:20px 14px;scrollbar-width:thin}
+.atlas-nav .atlas-crest{display:flex;align-items:center;gap:8px;border-bottom:1px solid #695b40;padding:0 0 19px;margin-bottom:14px}
+main.dev-shell .atlas-nav strong{font:23px var(--display);color:var(--gold);margin:0}
+main.dev-shell .atlas-nav small{margin:19px 14px 6px;color:#a8b7a8;font-size:11px;letter-spacing:.19em}
+main.dev-shell .atlas-nav button{display:flex;align-items:center;gap:11px;min-height:41px;color:#e0e4d7;line-height:1.2;letter-spacing:0;background:none;border:0;border-left:2px solid transparent;font:15px 'Segoe UI',sans-serif;box-shadow:none}
+main.dev-shell .atlas-nav button:hover{background:#233630}
+main.dev-shell .atlas-nav button[aria-current=page]{background:linear-gradient(90deg,#52472f,#2c3429);border-color:var(--gold);color:#ffe6b7}
+main.dev-shell .atlas-switch{background:#14201f;border-bottom:1px solid var(--edge)}
+main.dev-shell .atlas-switch button{color:var(--gold)}
+main.dev-shell.atlas.lobby-panel{--rail:220px;--gap:clamp(18px,2.2vw,36px);inset:3vh max(2vw,calc((100vw - 1580px)/2));padding:0 var(--gap) 32px calc(var(--rail) + var(--gap));background:#101b1a;border:1px solid #aa8b56;box-shadow:0 0 0 100vmax #090b09b0,0 10px 60px #000b;scrollbar-gutter:stable;scroll-padding-top:108px}
+main.atlas.lobby-panel .atlas-nav{display:block!important;position:fixed;top:calc(3vh + 1px);bottom:calc(3vh + 1px);left:calc(max(2vw,(100vw - 1580px)/2) + 1px);width:var(--rail);z-index:14}
+main.atlas.lobby-panel .atlas-nav>button{display:none}
+main.atlas.lobby-panel .lobby-return{padding:18px 0 16px;gap:12px;background:#101b1a;border-color:#645b43;margin:0 0 20px;z-index:10}
+.lobby-return small,.satchel header>small{display:block;color:var(--gold);font:600 11px/1.5 'Segoe UI',system-ui;letter-spacing:.18em;text-transform:uppercase;overflow-wrap:anywhere}
+main.atlas .lobby-return h1{font:normal clamp(25px,2.5vw,35px)/1.15 var(--display);margin:4px 0 0}
+main.atlas .lobby-return button{background:#21312e;color:#f0dbb8;font:15px var(--display);display:inline-flex;align-items:center;gap:12px;border:1px solid #746345;border-radius:3px;white-space:nowrap}
+main.atlas .lobby-return button:hover{background:#3d3929}
+main.atlas .ledger-line.sheet-tabs{padding:0;gap:2px 19px;margin:0 0 20px;align-items:stretch;border-bottom:1px solid #435149}
+main.dev-shell.atlas .sheet-tabs button{display:flex;gap:8px;align-items:center;justify-content:center;flex:0 1 auto;min-width:0;width:auto;padding:9px 5px 13px;color:var(--soft);background:none;box-shadow:none;border:none;border-radius:0;border-bottom:2px solid transparent;font:17px var(--display)}
+main.dev-shell.atlas .sheet-tabs button.primary-button{border-color:var(--gold);color:var(--gold)}
+main.dev-shell.atlas .sheet-tabs button:not(.primary-button) .sigil{color:#9cafa3}
+main.atlas[data-section=character] :is(.character-panel,.economy-panel),main.atlas[data-section=catalog] .economy-panel,main.atlas[data-section=economy] .economy-panel{padding:0;border:0;background:none;box-shadow:none}
+main.atlas[data-section=character] .character-panel>.panel-heading{display:none}
+main.atlas .party-strip{display:flex;flex-wrap:wrap;gap:9px;margin:0 0 18px}
+main.atlas .party-strip button{min-width:152px;max-width:100%;display:flex;gap:13px;align-items:center;text-align:left;padding:10px 17px 10px 12px;background:#172522;border:1px solid #405149;box-shadow:none;border-radius:4px;cursor:pointer;color:#ece7da}
+main.atlas .party-strip button[aria-pressed=true]{background:#2d382c;border-color:#c8a66b;box-shadow:inset 3px 0 var(--gold)}
+main.atlas .party-strip strong{display:block;font:19px var(--display);overflow-wrap:anywhere}
+main.atlas .party-strip small{font:13px 'Segoe UI',sans-serif;color:var(--soft)}
+.crest-letter{display:grid;place-items:center;width:36px;height:40px;flex:none;background:#0e1b18;color:var(--gold);font:21px var(--display);text-transform:uppercase;clip-path:polygon(50% 0,100% 15%,95% 72%,50% 100%,5% 72%,0 15%)}
+[aria-pressed=true]>.crest-letter{background:#e1bc7b;color:#302313}
+.treasury-layout{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(340px,1fr);align-items:start;gap:20px}
+.satchel,.treasury-actions,.foldout{background:var(--paper);border:1px solid #4c584a;border-radius:5px;overflow-wrap:anywhere;min-width:0}
+.satchel{overflow:hidden}
+.satchel header{background:linear-gradient(90deg,#141d1b 1%,#16211eee 29%,#171e1c80 68%,#161b1640),linear-gradient(0deg,#151f1d,transparent 80%),url('/lobby/11.webp') center 52% / cover;padding:23px 24px 15px;border-bottom:1px solid #756442}
+main.atlas .satchel h2{font:34px/1.2 var(--display);margin:4px 0 18px}
+.satchel-stats{display:flex;gap:10px 26px;flex-wrap:wrap}
+.satchel-stats span{display:flex;align-items:center;gap:9px;color:#ffffe7;font:600 16px 'Segoe UI',sans-serif}
+.satchel progress{appearance:none;width:100%;height:6px;background:#080f0d;border:none;margin:13px 0 0;display:block;accent-color:var(--jade)}
+.satchel progress::-webkit-progress-bar{background:#080f0d}
+.satchel progress::-webkit-progress-value{background:var(--jade)}
+.satchel b{color:#ffc2a6;font-size:14px}
+.bag-index{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:16px 21px;border-bottom:1px solid var(--edge)}
+main.atlas .bag-index h3,main.atlas .treasury-actions h3{font:22px/1.3 var(--display);margin:0;color:var(--vellum)}
+main.atlas .bag-index input[type=search]{width:min(100%,190px);padding:7px 11px}
+.bag-empty{display:grid;justify-items:center;gap:6px;padding:27px 16px 34px;color:var(--soft);text-align:center;font-size:14px}
+.bag-empty strong{font:20px var(--display);color:var(--vellum)}
+.bag-empty svg{margin-bottom:6px}
+.bag-list article{display:grid;grid-template-columns:42px 1fr auto 32px;align-items:center;gap:12px;margin:0 18px;padding:13px 0;border-bottom:1px solid var(--edge)}
+.bag-list article:last-child{border:0}
+.bag-icon{display:grid;place-items:center;background:#12201d;border:1px solid #6d6147;height:42px;border-radius:4px}
+.bag-icon img{width:38px;height:38px;object-fit:contain}
+.bag-list summary{cursor:pointer;color:var(--vellum);font:17px var(--display)}
+.bag-list article p,.bag-list small,.no-match{color:var(--soft);font-size:14px}
+.bag-list article button{cursor:pointer;background:transparent;border:1px solid #5c5347;border-radius:4px;width:30px;height:30px;padding:0}
+.bag-list article button:hover{background:#502c23}
+.bag-list article~.no-match{display:none}
+.no-match{padding:16px}
+.action-tabs{display:flex;border-bottom:1px solid var(--edge)}
+main.atlas .action-tabs button{display:flex;gap:7px;align-items:center;justify-content:center;flex:1;border:0;background:#121e1c;border-bottom:2px solid transparent;box-shadow:none;font:17px var(--display);padding:15px 5px;color:var(--soft);cursor:pointer}
+main.atlas .action-tabs button[aria-pressed=true]{color:var(--gold);background:#29342b;border-color:var(--gold)}
+.treasury-actions>div:not(.action-tabs){padding:22px}
+.treasury-actions .economy-form{display:grid;gap:14px;padding:0;margin-top:18px;background:none;border:0}
+main.atlas .treasury-actions .economy-form-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.treasury-actions .economy-form-row>label:first-child:nth-last-child(3){grid-column:1/-1}
+.treasury-actions .economy-form label{display:grid;gap:6px}
+.treasury-actions .economy-form :is(input,select,textarea){width:100%}
+.treasury-actions .primary-button{width:100%;min-height:44px}
+main.atlas .foldout{margin:16px 0 0;padding:0}
+main.atlas .foldout>summary{font:18px var(--display);color:#f5d9a2;border:0;background:#1e2e2b;padding:16px 20px}
+main.atlas .foldout[open]>summary{border-bottom:1px solid var(--edge)}
+main.atlas .foldout>:not(summary){margin:16px}
+/* Shared surfaces retain module-specific layouts and semantic colors. */
+main.dev-shell.atlas :is(.record-row,.campaign-book-place,.atlas-index button,.session-guide button,.backup-row,.ledger,.world aside button,.world-entry,.journal-sidebar,.journal-editor,.journal-shared-card,.campaign-note-card,.player-note-editor,.planning-editor,.planning-session-card,.library-section,.library-file-card,.library-book-row,.known-character-card,.known-character-form,.quest-master-card,.quest-player-card,.quest-review-card,.quest-create-form,.master-character-card,.character-section,.character-entry-card,.character-vital-card,.character-entry-form,.economy-catalog-card,.economy-store-card,.economy-shop-card,.economy-history-row,.economy-carry-load,.equipment-paperdoll,.economy-backpack,.backpack-item-details,.investigation-tools,.investigation-board-picker,.investigation-board-help,.investigation-relation-row,.vtt-map-list,.vtt-stage-panel,.vtt-create-map,.vtt-inspector,.vtt-combat-panel,.vtt-mode-switch,.vtt-stage-toolbar){
+  color:var(--body);background:var(--paper);border:1px solid var(--edge);border-radius:5px;box-shadow:none;text-shadow:none}
+main.dev-shell.atlas :is(.panel,.ledger) :is(.record-row,.record-row button.record-info,.character-section,.character-vital-card,.character-entry-card,.quest-master-card,.quest-player-card,.quest-review-card,.quest-create-form,.library-file-card,.known-character-card,.campaign-note-card,.economy-catalog-card,.economy-store-card,.economy-shop-card,.economy-history-row,.journal-editor,.journal-sidebar,.quest-reward-section,.planning-editor,.library-book-row,.backup-row,.equipment-paperdoll,.economy-backpack,.character-admin-grid,.planning-session-card){background:#14211f}
+main.dev-shell.atlas :is(.panel,.ledger,.world-page,.vtt-workspace) :is(h3,h4,strong){color:var(--vellum);text-shadow:none}
+main.dev-shell.atlas :is(.character-section,.master-character-card,.campaign-note-card,.economy-catalog-card-copy,.journal-sidebar,.known-character-card,.library-file-card,.quest-master-card,.quest-player-card,.planning-editor,.session-guide,.backup-row,.record-row,.vtt-inspector,.vtt-stage-toolbar) :is(p,small,.help-text,.note-updated-at,.record-info span){color:var(--soft);font-size:14px;line-height:1.5}
+main.dev-shell.atlas :is(.character-section-heading,.quest-section-heading,.quest-card-heading,.economy-catalog-form-title,.journal-editor-heading,.character-create-footer,.quest-list-heading,.notes-toolbar,.master-character-actions,.quest-save-row,.auth-tabs,.known-character-heading,.planning-tabs,.library-folder-toolbar,.backpack-heading,.investigation-view-toolbar){border-color:var(--edge);background:none;box-shadow:none}
+main.dev-shell.atlas :is(.economy-catalog-form,.economy-catalog-distribution,.economy-shop-create,.economy-store-create,.quest-reward-item-form,.library-upload-form,.library-file-settings-form,.quest-recipient-list,.quest-participant-row,.library-search-toolbar,.investigation-relations-list,.journal-entry-list button,.character-ability,.character-admin-grid,.equipment-slot,.economy-inventory-item,.vtt-map-entry,.vtt-empty-stage,.planning-source-list button,.vtt-tool-chip,.quest-reward-section,.journal-shared-card,.equipment-hint,.world-page .ledger-line,.master-character-entries){background:#101b1a;border-color:var(--edge);color:var(--body);box-shadow:none;border-radius:4px}
+main.dev-shell.atlas :is(.world aside button.chosen,.world-entry:hover,.journal-entry-list button.active,.vtt-map-entry.selected,.vtt-mode-switch button.active,.vtt-tool-chip.active,.planning-source-list button.active,.planning-tabs button[aria-selected=true],.economy-store-card.selected,.library-book-row:hover,.atlas-index button:hover,.session-guide button:hover){background:#314036;border-color:#bd975b;color:var(--gold)}
+main.atlas .atlas-horizon,main.auth-journey .auth-hero{background:linear-gradient(90deg,#0c1919f5,#0c171899 42%,#0c171815),var(--land) center 43% / cover;border:1px solid #84693e;box-shadow:inset 0 0 0 5px #0c171875;border-radius:4px}
+main.atlas .atlas-horizon button{margin-right:9px}
+main.atlas .world aside button{margin:6px 0}
+main.atlas .world aside{border-color:var(--edge)}
+main.atlas .campaign-book-select{background:none;box-shadow:none;color:var(--body)}
+main.atlas .campaign-book-place:hover{border-color:#bd975b}
+main.atlas .campaign-open-hint,main.atlas .session-guide button span:first-child{color:var(--gold)}
+main.atlas .campaign-book-place .record-info strong{font:22px var(--display)}
+main.atlas :is(.library-section,.economy-section,.character-section,.quest-master-card,.quest-player-card,.master-character-card){min-width:0}
+main.atlas .character-panel .master-character-card{padding:22px}
+main.atlas .master-character-card>strong{font:24px var(--display)}
+main.atlas .party-sheets>div[hidden],main.atlas .treasury-actions>div[hidden]{display:none}
+main.atlas .foldout{margin-bottom:18px}
+main.atlas .foldout>summary:hover{background:#2b4037;color:#ffe8bd}
+main.atlas .foldout>summary::marker,.bag-list summary::marker{color:var(--gold)}
+main.atlas.lobby-panel[data-section] .panel.economy-panel,main.atlas.lobby-panel[data-section] .panel.character-panel{background:none;border:none}
+main.atlas .economy-panel .economy-section{padding:0;background:none;border:none}
+main.atlas .economy-panel .economy-wallet,main.atlas.lobby-panel .economy-panel .economy-wallet{display:flex;flex-flow:row wrap;align-items:center;gap:14px;padding:22px 24px;background:linear-gradient(90deg,#10201efc,#13241ff0 50%,#171e1973),url('/lobby/11.webp') center 48% / cover;border:1px solid #776341;border-radius:4px}
+main.atlas .economy-panel .economy-wallet strong{color:#ffe0a3;font:30px var(--display)}
+main.atlas .economy-wallet small{color:#f1e9d4}
+main.atlas .economy-panel .economy-carry-track{background:#081413}
+main.atlas .economy-carry-track span{background:var(--jade)}
+main.atlas .overloaded .economy-carry-track span{background:#da795b}
+main.atlas .economy-panel .backpack-heading{color:var(--gold);font:18px var(--display)}
+main.atlas .economy-panel .equipment-paperdoll{background:#101c19;border-color:#6f6146;box-shadow:none}
+main.atlas .economy-panel .economy-credit{color:var(--jade)}
+main.atlas .economy-panel .economy-debit{color:#ffb09b}
+main.atlas .quest-list-heading{margin-block:16px;color:var(--gold)}
+main.atlas .investigation-board-canvas{background-color:#192824}
+main.atlas .investigation-card{background:#273431!important;color:var(--body)!important;border-radius:3px!important;box-shadow:0 4px 15px #050c0c70!important}
+main.atlas .investigation-card :is(.investigation-card-heading,.investigation-card-type,.investigation-card-author,.investigation-card-footer){color:var(--gold);border-color:#526256}
+main.atlas .vtt-workspace{--accent:var(--gold);--font-display:var(--display);--text-muted:var(--soft);--text-primary:var(--body);--panel:#17251f}
+main.atlas .vtt-workspace.is-fullscreen{background:#0e1717}
+main.atlas .vtt-workspace :is(.vtt-map-entry-name,.vtt-heading h1,.vtt-stage-toolbar h2,.vtt-list-heading){color:var(--vellum)}
+main.atlas .vtt-workspace :is(.vtt-map-state,.vtt-status,.vtt-inspector-kicker){color:var(--gold)}
+main.atlas .vtt-workspace :is(input,select,textarea){font-size:14px;padding:7px 9px}
+main.atlas .vtt-workspace .vtt-file-input{display:none}
+main.atlas .vtt-workspace :is(.vtt-status,.vtt-inspector-kicker){font-size:12px}
+main.atlas .vtt-heading{align-items:center}
+main.atlas.lobby-panel[data-section=vtt]{--rail:0px;inset:0;--gap:16px}
+main.atlas.lobby-panel[data-section=vtt] .atlas-nav{display:none!important}
+main.atlas.lobby-panel[data-section=vtt] .atlas-switch{display:flex!important;gap:12px}
+main.atlas.lobby-panel .atlas-switch button{display:none}
+main.atlas.lobby-panel .atlas-switch select{width:min(340px,100%)}
+main.atlas .vtt-workspace input[type=range]{padding:0}
+@media(max-width:1180px){
+  main.dev-shell.atlas.lobby-panel{--rail:0px;--gap:18px;inset:1.5vh 1.5vw}
+  main.atlas.lobby-panel .atlas-nav{display:none!important}
+  main.atlas.lobby-panel .atlas-switch{display:flex!important;align-items:center;margin:0 0 14px;position:static;padding:0 0 12px;border:none;background:none}
+  main.atlas.lobby-panel .lobby-return{margin-bottom:10px}
+}
+@media(max-width:850px){
+  .treasury-layout{grid-template-columns:1fr}
+  main.atlas .party-strip{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px}
+  main.atlas .party-strip button{flex:none;scroll-snap-align:start}
+  main.atlas .treasury-actions .economy-form-row{grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}
+  main.atlas .world{display:block}
+  main.atlas .world aside{display:flex;overflow:auto;gap:8px;padding:0;border:none}
+  main.atlas .world aside .eyebrow{display:none}
+  main.atlas .world aside button{width:auto;white-space:nowrap}
+  main.atlas .panel-heading{flex-wrap:wrap}
+  main.atlas .economy-backpack-layout{grid-template-columns:1fr}
+}
+@media(max-width:650px){
+  main.dev-shell.atlas.lobby-panel{inset:0;--gap:12px;scrollbar-gutter:auto}
+  main.atlas .lobby-return h1{font-size:21px}
+  main.atlas .lobby-return button{font-size:14px;gap:4px;padding:9px}
+  main.atlas .lobby-return small{font-size:10px}
+  main.atlas.lobby-panel .lobby-return{padding:11px 0}
+  main.atlas .ledger-line.sheet-tabs{gap:8px}
+  main.dev-shell.atlas .sheet-tabs button{font-size:15px;gap:5px}
+  main.dev-shell.atlas .sheet-tabs button .sigil{width:16px}
+  main.atlas .bag-index,main.atlas .satchel header,.treasury-actions>div:not(.action-tabs){padding:15px}
+  .bag-list article{gap:7px;margin-inline:10px;grid-template-columns:34px minmax(0,1fr) auto 30px}
+  .bag-icon,.bag-icon img{width:33px;height:33px}
+  main.atlas .panel{padding:12px}
+  main.atlas .foldout>:not(summary){margin:10px;max-width:calc(100% - 20px)}
+  main.dev-shell.atlas :is(.economy-catalog-form,.economy-shop-create,.library-upload-form,.quest-create-form,.known-character-form,.character-field-grid,.character-admin-grid,.planning-layout,.journal-player-layout){grid-template-columns:minmax(0,1fr)}
+  main.dev-shell.atlas :is(.economy-catalog-form,.economy-shop-create,.library-upload-form,.quest-create-form,.known-character-form,.character-field-grid,.character-admin-grid)>*{grid-column:auto;min-width:0}
+  main.atlas .ledger-line button,main.atlas .vtt-heading button{white-space:normal}
+  main.atlas .economy-wallet small{width:100%}
+  main.atlas .atlas-switch select{font-size:16px}
+  main.atlas.lobby-panel .atlas-switch select{width:100%}
+}
+
+main.dev-shell.atlas :is(.economy-inventory-card,.campaign-image-upload,.campaign-image-preview,.economy-item-detail){background:#11201e!important;border-color:#41574c!important;color:#ddd9c8;box-shadow:none}
+main.dev-shell.atlas :is(.economy-inventory-card.selected,.economy-inventory-card:hover,.campaign-image-upload:hover){background:#233c34!important;border-color:#d2ae70!important}
+main.dev-shell.atlas :is(.backpack-item-glyph,.campaign-image-upload-action,.campaign-image-upload-icon){background:#20312b!important;color:#edc886!important;border:1px solid #726442;font-size:16px}
+main.dev-shell.atlas .economy-inventory-card div :is(small,span),main.dev-shell.atlas .campaign-image-upload-copy small{color:#b5c8bf}
+main.dev-shell.atlas .economy-inventory-card strong{color:#f8e7bf}
+main.dev-shell.atlas .campaign-image-upload-action{font-size:14px}

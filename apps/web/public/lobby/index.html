@@ -292,6 +292,30 @@ canvas {
 #pad{display:none;bottom:62px;left:10px;touch-action:none}
 @media(pointer:coarse){#pad{display:grid;grid-template-columns:repeat(3,44px)}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}.controls{display:none}#use{right:10px;left:auto;transform:none}}
 @media(max-width:810px){.hud small,.controls,.characterCard p{display:none}.hud{top:60px;font-size:11px}.characterCard{flex-basis:100px}.characterCard canvas{height:84px;width:100px}.selectPanel{margin-top:30px}#bar button{padding:8px;font-size:14px}}
+
+.characterSelect{background:linear-gradient(#061410b8,#061410ed),url("10.webp") center/cover}
+.selectPanel,#pages{box-sizing:border-box;border:1px solid #a58b58;background:#101e1cfb;box-shadow:0 16px 64px #0009,inset 0 0 0 5px #101e1c,inset 0 0 0 6px #a38a513b}
+.selectPanel{margin:auto}
+.selectPanel h1,.characterCard h2{color:#f3d69d}
+.selectPanel>p,.characterCard p,.selectHint{color:#bdcdc2}
+.characterCard{background:linear-gradient(#243b34,#152421);border-color:#445c50}
+.characterCard.selected{border:1px solid #ecc685;box-shadow:inset 0 -3px #ecc685;background:linear-gradient(#345247,#1b302a)}
+.hud,.controls,#roster,#editorToast{background:#10201dec;color:#f6e6c8;border:1px solid #766947;border-radius:3px}
+#bar button,#exit,#pages button,#use,#pad button,#masterEditorButton,#closeGameEditor,.startAdventure{border:1px solid #82724f;border-radius:3px;background:#162722f7;color:#f0dab1;box-shadow:none}
+#bar #book,#use,.startAdventure:enabled{background:#e5c186;color:#211e13;border-color:#f0d39d}
+#bar button:hover,#pages button:hover,#exit:hover,#masterEditorButton:hover{background:#30473c;border-color:#e7c583;color:#fff2c8}
+#bar #book:hover,#use:hover,.startAdventure:enabled:hover{background:#f8da9e;color:#211e13}
+#pages{z-index:25;width:min(600px,calc(100vw - 28px));grid-template-columns:1fr 1.35fr 1fr;gap:14px;padding:20px;max-height:calc(100dvh - 90px)}
+#pages h2{font:600 11px system-ui;text-transform:uppercase;letter-spacing:.16em;color:#e7c583;border-bottom:1px solid #826e48;padding:0 6px 10px;margin:0 0 6px}
+#pages button{display:block;width:100%;text-align:left;background:none;border:1px solid transparent;padding:9px 6px;color:#f7ead0;touch-action:pan-y}
+@media(max-width:960px){.controls{display:none}}
+@media(max-width:610px){
+ #pages{grid-template-columns:1fr;overscroll-behavior:contain}
+ #roster{max-width:21vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .characterChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .characterCard{padding:6px}.characterCard canvas{height:clamp(56px,14vh,105px)}
+ .selectPanel{padding:16px}.selectPanel>p{margin-bottom:12px}
+}
 </style></head><body>
 <canvas id="c"></canvas>
 <div class="hud" id="hud">VÉSPERA</div>
@@ -4636,7 +4660,7 @@ canvas {
     if (tc) {
       tc.clearRect(0, 0, 210, 180);
       if (hero.complete && hero.naturalWidth)
-        tc.drawImage(hero, 40, 8, 130, 158);
+        { tc.imageSmoothingEnabled = false; tc.drawImage(hero, 57, 32, 96, 116); }
     }
     for (const [id, sheet] of [
       ["eryndorPreview", eryndorSheet],
@@ -5287,7 +5311,7 @@ canvas {
   }
   const byId=id=>document.getElementById(id);
   const send=(type,data)=>parent.postMessage({type,data},location.origin);
-  const menus=window.menus={character:"Ficha",inventory:"Inventário",economy:"Lojas",quests:"Missões",investigation:"Investigação",npcs:"Personagens conhecidos",notes:"Notas da sessão",journal:"Diário",library:"Biblioteca",vtt:"Mesa virtual",world:"Regiões"};
+  const menus=window.menus={character:"Ficha",inventory:"Inventário",economy:"Lojas",quests:"Missões",investigation:"Investigação",npcs:"Personagens conhecidos",notes:"Notas da sessão",journal:"Diário",library:"Biblioteca",vtt:"Mapa e tokens",world:"Regiões"};
   const resolveMenu=window.resolveMenu=q=>{
     if(q.menu==="choose")return ""; if(Object.hasOwn(menus,q.menu)) return q.menu;
     const text=(q.name||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
@@ -5313,11 +5337,23 @@ canvas {
   byId("pack").onclick=toggleInventory;
   byId("book").onclick=()=>byId("pages").hidden=!byId("pages").hidden;
   byId("exit").onclick=()=>send("exit");
-  for(const [id,label] of Object.entries(menus)){
-    const button=document.createElement("button");
-    button.textContent=label;
-    button.onclick=()=>openMenu(id);
-    byId("pages").append(button);
+  const menuGroups = {
+    Mesa: ["vtt","character","inventory","economy"],
+    Aventura: ["world","quests","investigation","npcs"],
+    Registros: ["library","notes","journal"]
+  };
+  for (const [title,ids] of Object.entries(menuGroups)) {
+    const section=document.createElement("section");
+    const heading=document.createElement("h2");
+    heading.textContent=title;
+    section.append(heading);
+    for (const id of ids) {
+      const button=document.createElement("button");
+      button.textContent=menus[id];
+      button.onclick=()=>openMenu(id);
+      section.append(button);
+    }
+    byId("pages").append(section);
   }
   for(const b of document.querySelectorAll("[data-key]")){
     b.onpointerdown=e=>{
