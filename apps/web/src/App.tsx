@@ -1,3 +1,4 @@
+import { Lobby } from "./Lobby";
 import { World } from "./World";
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Socket } from "socket.io-client";
@@ -323,6 +324,7 @@ export default function App() {
   const [campaignName, setCampaignName] = useState("");
   const [selectedCampaignByPlayer, setSelectedCampaignByPlayer] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<Activity>("idle");
+  const [inLobby,setInLobby]=useState(false);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [focusId,setFocusId]=useState("");
   const [sheetPage,setSheetPage]=useState("sheet");
@@ -986,11 +988,19 @@ export default function App() {
     ["Registros", "notes", "Caderno", "Diário, notas da sessão e pistas"],
     ...(isMaster ? [["Registros", "planning", "Ideias e sessões", "Planejamento privado do Mestre"]] : []),
   ];
+  const lobby = selectedCampaignId && (inLobby || !isMaster);
   const campaignTitle = campaigns.find(c => c.id === selectedCampaignId)?.name;
   const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
 
   return (
-    <main className="dev-shell app-shell atlas" data-campaign={!!selectedCampaignId} data-section={activeSection}>
+    <>
+    {lobby && selectedCampaignId && <Lobby key={selectedCampaignId} campaignId={selectedCampaignId} master={isMaster} paused={activeSection!=="home"} go={navigateSection}
+      exit={()=>{setInLobby(false); if(!isMaster) setSelectedCampaignId(null); navigateSection("home");}}/>}
+    <main className={"dev-shell app-shell atlas"+(lobby?" lobby-panel":"")} data-campaign={!!selectedCampaignId} data-section={activeSection}>
+      {lobby && activeSection!=="home" && <div className="lobby-return">
+        <span>✧ {activeSection==="journal"?"Diário":destinations.find(d=>d[1]===activeSection)?.[2]}</span>
+        <button type="button" onClick={()=>navigateSection("home")}>Voltar ao lobby ×</button>
+      </div>}
       <header className="topbar">
         <div>
           <p className="eyebrow">{campaignTitle || "Companhia"}</p>
@@ -1042,7 +1052,8 @@ export default function App() {
         <section className="atlas-horizon">
           <p className="eyebrow">{selectedCampaignId ? "Campanha atual" : "Nordemval"}</p>
           <h2>{campaignTitle || "Suas campanhas"}</h2>
-          {selectedCampaignId && <button type="button" className="primary-button" onClick={() => navigateSection("vtt")}>Abrir mesa virtual →</button>}
+          {selectedCampaignId && isMaster && <button className="primary-button" onClick={()=>setInLobby(true)}>Entrar no lobby · Editar mapa</button>}
+          {selectedCampaignId && <button type="button" className="secondary-button" onClick={() => navigateSection("vtt")}>Abrir mesa virtual →</button>}
         </section>
         {selectedCampaignId && <div className="session-guide">
           {(isMaster?[
@@ -1085,13 +1096,13 @@ export default function App() {
             <ul className={selectedCampaignId ? "record-list campaign-book-list" : "record-list campaign-book-list"}>
               {campaigns.map((campaign) => (
                 <li className="campaign-book-place" key={campaign.id}>
-                  <button className="campaign-book-select" type="button" onClick={() => { setSelectedCampaignId(campaign.id); navigateSection("home"); }}>
+                  <button className="campaign-book-select" type="button" onClick={() => { setInLobby(false); setSelectedCampaignId(campaign.id); navigateSection("home"); }}>
                     <span className="campaign-book-object" aria-hidden="true"><i /><b>✧</b><strong>{campaign.name}</strong><small>✦ NORDEMVAL ✦</small></span>
                     <span className="record-info">
                       <strong>{campaign.name}</strong>
                       <span>{isMaster ? "Criada por você" : "Mestre: " + campaign.ownerName} · {formatDate(campaign.createdAt)}</span>
                     </span>
-                    <span className="campaign-open-hint">Abrir campanha →</span>
+                    <span className="campaign-open-hint">{isMaster?"Abrir campanha":"Entrar no lobby"} →</span>
                   </button>
                   {isMaster && (
                     <button className="danger-button" type="button" onClick={() => deleteCampaign(campaign)} disabled={busy}>
@@ -1591,6 +1602,6 @@ export default function App() {
       )}
 
 
-    </main>
+    </main></>
   );
 }

@@ -1307,6 +1307,45 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(createdSession.response.status, 201);
   });
 
+  await t.test("lobby shares movement and persistent editor data only with campaign members", async () => {
+    const clients=await Promise.all([master,playerOne,playerTwo].map(a=>connectSocket(baseUrl,a.cookie)));
+    const [gm,one,two]=clients;
+    const once=(s,event)=>new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error(event)),2500);
+      s.once(event,value=>{clearTimeout(timer);resolve(value);});
+    });
+    async function request(s,event,data,result){
+      const response=once(s,result);
+      s.emit(event,data);
+      return response;
+    }
+    try {
+      await request(one,"lobby:join",campaignB,"lobby:error");
+      for(const s of clients) await request(s,"lobby:join",campaignA,"lobby:state");
+      const pose={world:"outside",dir:"up",moving:true,skin:"nox",x:300,y:400};
+      const seen=once(two,"lobby:pose");
+      one.emit("lobby:move",{...pose,x:-1});
+      one.emit("lobby:move",{...pose,skin:"master"});
+      one.emit("lobby:move",{...pose,id:master.account.id});
+      assert.deepEqual(await seen,{...pose,id:playerOne.account.id,name:"Aventureiro Um"});
+      const maps={outside:[],house:[],library:[],forest:[],chapel:[]};
+      const config={collisions:maps,occluders:maps,doors:maps,playerSpawn:{map:"outside",x:640,y:440},
+        interactionPoints:{...maps,library:[{name:"Livros",menu:"library",x:310,y:250,radius:70}]}};
+      await request(one,"lobby:save",config,"lobby:error");
+      const saved=once(two,"lobby:config");
+      gm.emit("lobby:save",config);
+      assert.deepEqual(await saved,config);
+      assert.equal((await request(two,"lobby:join",campaignB,"lobby:state")).config,null);
+      const state=await request(two,"lobby:join",campaignA,"lobby:state");
+      assert.deepEqual(state.config,config);
+      assert.equal(state.players[0].id,playerOne.account.id);
+      const left=once(two,"lobby:left");
+      one.close();
+      assert.equal(await left,playerOne.account.id);
+    } finally {for(const s of clients) s.close();}
+  });
+
+
   await t.test("rejects cross-origin mutations and Socket.IO handshakes", async () => {
     const crossOriginMutation = await api.request(
       "/api/campaigns/" + campaignA + "/journal",

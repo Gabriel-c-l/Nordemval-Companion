@@ -53,11 +53,11 @@ function nextEligibleLevel(level: number, experience: number): number | null {
   if (nextLevel > 20) return null;
   return experience >= LEVEL_XP_THRESHOLDS[nextLevel - 1] ? nextLevel : null;
 }
-type ClientToServerEvents = {
+type ClientToServerEvents = LobbyEvents & {
   "activity:update": (activity: Activity) => void;
   "campaign:note:update": (payload: { campaignId: string; content: string }) => void;
 };
-type ServerToClientEvents = {
+type ServerToClientEvents = LobbyUpdates & {
 "presence:update": (participants: PublicParticipant[]) => void;
 "campaign:invitation": (invitation: Invitation) => void;
   "campaign:note:update": (note: CampaignNote) => void;
@@ -2065,7 +2065,7 @@ registerCampaignRoutes(app, {
   getOnlineParticipant: (userId) => onlineParticipants.get(userId),
   broadcastPresence,
   emitInvitation: (userId, invitation) => io.to("account:" + userId).emit("campaign:invitation", invitation),
-  emitCampaignDeleted: (userId, campaignId) => io.to("account:" + userId).emit("campaign:deleted", campaignId),
+  emitCampaignDeleted: (userId, campaignId) => { lobbies.delete(campaignId); io.in("lobby:"+campaignId).socketsLeave("lobby:"+campaignId); io.to("account:" + userId).emit("campaign:deleted", campaignId); },
 });
 
 registerVttRoutes(app, {
@@ -2683,8 +2683,91 @@ if (!session) {
 next();
 });
 
+const lobbyMaps = ["library", "outside", "house", "forest", "chapel"];
+type Pose = { x:number; y:number; world:string; dir:string; skin:string; moving:boolean };
+type Avatar = Pose & { id:string; name:string };
+type LobbyEvents = {
+  "lobby:join": (campaignId:string) => void;
+  "lobby:leave": () => void;
+  "lobby:move": (pose:Pose) => void;
+  "lobby:save": (config:unknown) => void;
+};
+type LobbyUpdates = {
+  "lobby:state": (data:{campaignId:string; players:Avatar[]; config:unknown}) => void;
+  "lobby:config": (config:unknown) => void;
+  "lobby:pose": (pose:Avatar) => void;
+  "lobby:left": (id:string) => void;
+  "lobby:error": (reason:string) => void;
+};
+
+database.exec("CREATE TABLE IF NOT EXISTS campaign_lobbies (campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE, config TEXT NOT NULL)");
+const lobbies = new Map<string, Map<string,{socket:SessionSocket; pose?:Avatar}>>();
+function validLobby(config:unknown) {
+  if (!config || typeof config !== "object") return false;
+  const data = config as Record<string,Record<string,unknown>>;
+  const spawn = data.playerSpawn;
+  if (!spawn || !lobbyMaps.includes(String(spawn.map)) || !Number.isFinite(spawn.x) || !Number.isFinite(spawn.y)) return false;
+  return lobbyMaps.every(map => ["collisions","occluders","doors","interactionPoints"].every(key=>{
+    const list=data[key]?.[map];
+    return Array.isArray(list) && list.length<=2000 && list.every(q=> q && typeof q==="object" &&
+      (key!=="interactionPoints" || (Number.isFinite(q.x) && Number.isFinite(q.y) && typeof q.name==="string" && q.name.length<200)));
+  }));
+}
+function attachLobby(socket:SessionSocket, account:Account) {
+  let current = "", lastMove = 0;
+  const leave = () => {
+    const members=lobbies.get(current);
+    if (members?.get(account.id)?.socket === socket) {
+      members.delete(account.id);
+      socket.to("lobby:"+current).emit("lobby:left",account.id);
+      if (!members.size) lobbies.delete(current);
+    }
+    if(current) void socket.leave("lobby:"+current);
+    current="";
+  };
+  socket.on("disconnect",leave);
+  socket.on("lobby:leave",leave);
+  socket.on("lobby:join",id=>{
+    if(typeof id!=="string" || !campaignForQuests(id,account)) return socket.emit("lobby:error","Campanha indisponível.");
+    leave();
+    current=id;
+    if(!lobbies.has(id)) lobbies.set(id,new Map());
+    const members=lobbies.get(id)!;
+    const previous=members.get(account.id);
+    if(previous) {
+      void previous.socket.leave("lobby:"+id);
+      previous.socket.emit("lobby:error","Lobby aberto em outra aba.");
+    }
+    members.set(account.id,{socket,pose:previous?.pose});
+    void socket.join("lobby:"+id);
+    const row=database.prepare("SELECT config FROM campaign_lobbies WHERE campaign_id=?").get(id) as {config:string}|undefined;
+    socket.emit("lobby:state",{campaignId:id,config:row?JSON.parse(row.config):null,
+      players:Array.from(members.values()).flatMap(m=>m.pose && m.socket!==socket?[m.pose]:[])});
+  });
+  socket.on("lobby:move",pose=>{
+    const member=lobbies.get(current)?.get(account.id);
+    const now=Date.now();
+    if(!member || member.socket!==socket || now-lastMove<35 || !pose) return;
+    const {world,x,y,dir,skin,moving}=pose;
+    if(!lobbyMaps.includes(world)||!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1280||y<0||y>720||
+      !["up","down","left","right"].includes(dir)||!["traveler","eryndor","nox",...(account.role==="master"?["master"]:[])].includes(skin)) return;
+    lastMove=now;
+    member.pose={id:account.id,name:account.characterName||account.name,world,x,y,dir,skin,moving:!!moving};
+    socket.to("lobby:"+current).emit("lobby:pose",member.pose);
+  });
+  socket.on("lobby:save",config=>{
+    if(account.role!=="master" || lobbies.get(current)?.get(account.id)?.socket!==socket || !campaignForQuests(current,account) || !validLobby(config))
+      return socket.emit("lobby:error","Apenas o mestre pode salvar um mapa válido.");
+    const json=JSON.stringify(config);
+    if(Buffer.byteLength(json)>700000) return socket.emit("lobby:error","Mapa muito grande.");
+    database.prepare("INSERT OR REPLACE INTO campaign_lobbies(campaign_id,config) VALUES (?,?)").run(current,json);
+    io.to("lobby:"+current).emit("lobby:config",config);
+  });
+}
+
 io.on("connection", (socket: SessionSocket) => {
 const account = socket.data.account;
+attachLobby(socket,account);
 const previousTimer = reconnectTimers.get(account.id);
 if (previousTimer) {
   clearTimeout(previousTimer);

@@ -1,0 +1,4341 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Editor de Colisões — Biblioteca de Véspera</title>
+    <style>
+:root {
+  color-scheme: dark;
+  --bg: #15120f;
+  --panel: #211a15;
+  --panel2: #2b2119;
+  --line: #644b35;
+  --gold: #d7ad70;
+  --text: #f2e5d0;
+  --muted: #bba78c;
+  --red: #f06b5b;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    13px system-ui,
+    sans-serif;
+}
+button,
+input {
+  font: inherit;
+}
+button {
+  background: #3a2b20;
+  color: var(--text);
+  border: 1px solid #785b3d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+button:hover {
+  background: #4b3828;
+  border-color: var(--gold);
+}
+button.active {
+  background: #72502d;
+  border-color: #e5bc7e;
+  color: #fff3d8;
+}
+button.danger {
+  border-color: #8c4940;
+  color: #ffd2cb;
+}
+button.primary {
+  background: #79542c;
+  border-color: #d4a466;
+}
+.topbar {
+  height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  background: #201812;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font:
+    700 15px Georgia,
+    serif;
+  letter-spacing: 0.07em;
+  color: #f1d5a6;
+  white-space: nowrap;
+}
+.subtitle {
+  color: var(--muted);
+  font-size: 11px;
+}
+.top-actions {
+  display: flex;
+  gap: 7px;
+  margin-left: auto;
+  align-items: center;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 285px minmax(0, 1fr);
+  height: calc(100% - 60px);
+}
+.sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.section {
+  border-bottom: 1px solid #49382a;
+  padding-bottom: 12px;
+}
+.section:last-child {
+  border: 0;
+}
+.section h3 {
+  margin: 0 0 9px;
+  color: #e8c997;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.tool {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: flex-start;
+}
+.tool .symbol {
+  width: 18px;
+  text-align: center;
+  color: #e2bc83;
+  font-size: 16px;
+}
+.help {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.55;
+  margin-top: 8px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.row > * {
+  min-width: 0;
+}
+.row button {
+  flex: 1;
+}
+#shapeList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow: auto;
+}
+.shapeItem {
+  width: 100%;
+  text-align: left;
+  padding: 7px 8px;
+  background: #2b2119;
+  border-color: #483528;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.shapeItem.selected {
+  border-color: #e4b86f;
+  background: #493520;
+}
+.shapeItem .dot {
+  width: 9px;
+  height: 9px;
+  background: #ef7162;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+.shapeItem .shapeLabel {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.shapeItem small {
+  color: #bda98e;
+}
+input[type="text"] {
+  width: 100%;
+  background: #17120e;
+  color: var(--text);
+  border: 1px solid #644b35;
+  border-radius: 5px;
+  padding: 8px;
+}
+.nameWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.rangeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+input[type="range"] {
+  width: 100%;
+  accent-color: #d8aa69;
+}
+.stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #100d0b;
+}
+.stagebar {
+  height: 40px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 13px;
+  background: #1a1511;
+  border-bottom: 1px solid #38291e;
+  color: var(--muted);
+  font-size: 11px;
+}
+.stagebar strong {
+  color: #e6c99c;
+  font-weight: 600;
+}
+#status {
+  margin-left: auto;
+  color: #d5b782;
+}
+.viewport {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  background-color: #100d0b;
+  background-image: radial-gradient(#3e3024 1px, transparent 1px);
+  background-size: 18px 18px;
+  padding: 16px;
+  display: block;
+}
+#mapCanvas {
+  display: block;
+  max-width: none;
+  box-shadow: 0 10px 36px #000b;
+  cursor: crosshair;
+  touch-action: none;
+}
+#previewHint {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  background: #201912ed;
+  border: 1px solid #9d7749;
+  border-radius: 6px;
+  padding: 7px 12px;
+  color: #f1d8af;
+  z-index: 2;
+  white-space: nowrap;
+}
+body.preview #previewHint {
+  display: block;
+}
+body.preview .sidebar {
+  opacity: 0.6;
+  pointer-events: none;
+}
+body.preview #mapCanvas {
+  cursor: default;
+}
+body.preview #status {
+  color: #a7d5a5;
+}
+.badge {
+  font-size: 10px;
+  color: #d5b782;
+  border: 1px solid #725a3d;
+  border-radius: 30px;
+  padding: 2px 7px;
+}
+@media (max-width: 850px) {
+  .layout {
+    grid-template-columns: 235px 1fr;
+  }
+  .subtitle {
+    display: none;
+  }
+  .topbar {
+    padding: 0 9px;
+  }
+  .brand {
+    font-size: 12px;
+  }
+  .top-actions button {
+    padding: 7px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 620px) {
+  .layout {
+    grid-template-columns: 190px 1fr;
+  }
+  .sidebar {
+    padding: 9px;
+  }
+  .tools {
+    grid-template-columns: 1fr;
+  }
+  .top-actions {
+    gap: 4px;
+  }
+  .top-actions button {
+    font-size: 10px;
+  }
+}
+.saveStatus {
+  font-size: 11px;
+  color: #d9bb83;
+}
+.saveStatus.saved {
+  color: #a9df9b;
+}
+.saveStatus.unsaved {
+  color: #ffad91;
+}
+.characterSettings[hidden] {
+  display: none;
+}
+.characterSettings {
+  display: grid;
+  gap: 7px;
+}
+.characterSettings .nameWrap {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.characterSettings input,
+.characterSettings select {
+  width: 100%;
+  background: #211a15;
+  color: var(--text);
+  border: 1px solid #644b35;
+  border-radius: 5px;
+  padding: 6px;
+}
+.spawnGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.characterSettings input,
+.characterSettings select {
+  font: 12px system-ui;
+}
+#mapSelect,
+#editMode {
+  background: #211a15;
+  color: var(--text);
+  border: 1px solid #644b35;
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.topbar{padding-right:148px}.top-actions{flex-wrap:wrap}.topbar .subtitle{display:none} #destination{background:#291e14;color:#ffe7ab;padding:8px} @media(max-width:1050px){.brand{display:none}}
+</style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">BIBLIOTECA DE VÉSPERA</div>
+      <div class="subtitle">Pontos de interação e caminhos</div>
+      <div class="top-actions">
+        <button id="previewBtn">▶ Testar movimento</button>
+        <button id="importBtn">Importar interações</button>
+        <button id="exportJsonBtn">Baixar dados</button>
+        <button id="applyChangesBtn" class="primary">
+          Salvar para a campanha</button
+        ><button style="display:none" id="exportGameBtn" class="primary">
+          Baixar jogo atualizado
+        </button>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar">
+        <section class="section">
+          <h3>Ferramentas de desenho</h3>
+          <div class="tools">
+            <button class="tool active" data-tool="select">
+              <span class="symbol">↖</span> Selecionar
+            </button>
+            <button class="tool" data-tool="rect">
+              <span class="symbol">▭</span> Retângulo
+            </button>
+            <button class="tool" data-tool="poly">
+              <span class="symbol">⬡</span> Polígono
+            </button>
+          </div>
+          <div class="help">
+            <b>Selecionar:</b> clique numa área para mover. Arraste os
+            quadradinhos amarelos para redimensionar; em polígonos, arraste os
+            vértices.<br />
+            <b>Retângulo:</b> clique e arraste sobre um móvel ou parede.<br />
+            <b>Polígono:</b> clique para marcar cada canto e depois use
+            “Concluir polígono”.<br /><b>Camadas:</b> trace a parte da
+            copa/objeto que deve aparecer por cima do personagem. Essa marca é
+            aplicada depois do jogador; colisão continua sendo ajustada no modo
+            Colisões.
+          </div>
+          <div class="row" style="margin-top: 9px">
+            <button id="finishPoly" disabled>Concluir polígono</button>
+            <button id="cancelPoly" disabled class="danger">Cancelar</button>
+          </div>
+        </section>
+        <section class="section">
+          <h3>Áreas / camadas <span class="badge" id="shapeCount">0</span></h3>
+          <div id="shapeList"></div>
+          <div class="row" style="margin-top: 8px">
+            <button id="deleteBtn" class="danger">Apagar seleção</button>
+            <button id="clearBtn" class="danger">Limpar tudo</button>
+          </div>
+        </section>
+        <section class="section">
+          <h3>Área selecionada</h3>
+          <label class="nameWrap"
+            >Nome
+            <input
+              id="shapeName"
+              type="text"
+              placeholder="Selecione uma área"
+              disabled
+            />
+          </label>
+          <div class="help" id="coordinates">
+            Selecione uma área para ver suas coordenadas.
+          </div>
+          <div id="interactionSettings" hidden>
+            <label class="nameWrap">Menu ao apertar E<select id="destination" style="width:100%"><option value="">Escolher no momento</option></select></label>
+            <label class="nameWrap"
+              >Alcance da interação (px)<input
+                id="interactionRadius"
+                type="number"
+                min="20"
+                max="240"
+                value="70"
+            /></label>
+            <div class="help">
+              O círculo no mapa mostra até onde o jogador pode apertar E.
+            </div>
+          </div>
+          <div id="doorSettings" class="doorSettings" hidden>
+            <label class="nameWrap"
+              >Mapa de destino<select id="doorTarget">
+                <option value="library">Biblioteca</option>
+                <option value="outside">Exterior</option>
+                <option value="house">Casa do Bric</option>
+                <option value="forest">Bosque dos Sussurros</option>
+                <option value="chapel">Cabana investigativa</option>
+              </select></label
+            ><label class="nameWrap"
+              >Chegada X<input
+                id="doorSpawnX"
+                type="number"
+                min="0"
+                max="1280" /></label
+            ><label class="nameWrap"
+              >Chegada Y<input id="doorSpawnY" type="number" min="0" max="720"
+            /></label>
+            <div class="help">
+              A miniatura mostra o destino e o local onde o jogador vai chegar.
+            </div>
+          </div>
+        </section>
+        <section class="section characterSettings" id="bricNpcSettings" hidden>
+          <h3 id="npcEditorTitle">NPC</h3>
+          <div class="help" id="npcEditorHelp">
+            Ajuste tamanho e hitbox em relação aos pés. Crie rotas clicando nos
+            pontos; a NPC escolhe outra rota ao entrar no mapa e faz pausas
+            aleatórias de 0,5 a 4 segundos.
+          </div>
+          <div class="spawnGrid">
+            <label class="nameWrap"
+              >Largura do sprite<input
+                id="npcSpriteWidth"
+                type="number"
+                min="20"
+                max="180" /></label
+            ><label class="nameWrap"
+              >Altura do sprite<input
+                id="npcSpriteHeight"
+                type="number"
+                min="24"
+                max="180"
+            /></label>
+          </div>
+          <label class="nameWrap"
+            >Formato da hitbox<select id="bricHitboxShape">
+              <option value="ellipse">Elipse</option>
+              <option value="rect">Retângulo</option>
+            </select></label
+          >
+          <div class="spawnGrid">
+            <label class="nameWrap"
+              >Largura (px)<input
+                id="bricHitboxWidth"
+                type="number"
+                min="2"
+                max="120" /></label
+            ><label class="nameWrap"
+              >Altura (px)<input
+                id="bricHitboxHeight"
+                type="number"
+                min="2"
+                max="120" /></label
+            ><label class="nameWrap"
+              >Deslocamento X<input
+                id="bricHitboxOffsetX"
+                type="number"
+                min="-80"
+                max="80" /></label
+            ><label class="nameWrap"
+              >Deslocamento Y<input
+                id="bricHitboxOffsetY"
+                type="number"
+                min="-80"
+                max="80" /></label
+            ><label class="nameWrap"
+              >Posição inicial X<input
+                id="bricSpawnX"
+                type="number"
+                min="0"
+                max="1280" /></label
+            ><label class="nameWrap"
+              >Posição inicial Y<input
+                id="bricSpawnY"
+                type="number"
+                min="0"
+                max="720"
+            /></label>
+          </div>
+          <div class="row" style="margin-top: 8px">
+            <button id="newBricRoute">＋ Novo caminho</button
+            ><button id="finishBricRoute" disabled>Concluir</button>
+          </div>
+          <div class="row" style="margin-top: 7px">
+            <button id="cancelBricRoute" class="danger" disabled>
+              Cancelar</button
+            ><button id="deleteBricRoute" class="danger">Apagar caminho</button>
+          </div>
+          <div id="bricRouteList"></div>
+          <div class="help" id="bricRouteHelp">
+            Rotas em linhas retas entre os pontos. Arraste os pontos para
+            ajustar depois.
+          </div>
+        </section>
+        <section class="section characterSettings" id="playerCharacterSettings">
+          <h3>Personagem no mapa</h3>
+          <div class="help">
+            Edite cada personagem separadamente neste mapa. No modo Personagem,
+            arraste o boneco no cenário; arraste a hitbox para movê-la e use os
+            cantos para redimensionar.
+          </div>
+          <label class="nameWrap"
+            >Personagem<select id="previewCharacter">
+              <option value="traveler">Viajante</option>
+              <option value="eryndor">Eryndor</option>
+              <option value="nox">Nox</option>
+              <option value="master">Mestre</option>
+            </select></label
+          ><label class="nameWrap"
+            >Escala visual (%)<input
+              id="characterScale"
+              type="number"
+              min="50"
+              max="300"
+              step="5"
+              value="100" /></label
+          ><label class="nameWrap"
+            >Formato da hitbox<select id="hitboxShape">
+              <option value="ellipse">Elipse</option>
+              <option value="rect">Retângulo</option>
+            </select></label
+          >
+          <div class="spawnGrid">
+            <label class="nameWrap"
+              >Largura (px)<input
+                id="hitboxWidth"
+                type="number"
+                min="2"
+                max="120"
+                step="1"
+                value="16" /></label
+            ><label class="nameWrap"
+              >Altura (px)<input
+                id="hitboxHeight"
+                type="number"
+                min="2"
+                max="120"
+                step="1"
+                value="16" /></label
+            ><label class="nameWrap"
+              >Deslocamento X<input
+                id="hitboxOffsetX"
+                type="number"
+                min="-80"
+                max="80"
+                step="1"
+                value="0" /></label
+            ><label class="nameWrap"
+              >Deslocamento Y<input
+                id="hitboxOffsetY"
+                type="number"
+                min="-80"
+                max="80"
+                step="1"
+                value="0"
+            /></label>
+          </div>
+          <div class="help">
+            Os deslocamentos são medidos a partir dos pés do sprite. O círculo
+            do modo Personagem mostra exatamente a área usada pela colisão.
+          </div>
+          <label class="nameWrap"
+            >Mapa inicial<select id="spawnMap">
+              <option value="library">Biblioteca</option>
+              <option value="outside">Exterior</option>
+              <option value="house">Casa do Bric</option>
+              <option value="forest">Bosque dos Sussurros</option>
+              <option value="chapel">Cabana investigativa</option>
+            </select></label
+          >
+          <div class="spawnGrid">
+            <label class="nameWrap"
+              >Início X<input
+                id="spawnX"
+                type="number"
+                min="0"
+                max="1280"
+                value="640" /></label
+            ><label class="nameWrap"
+              >Início Y<input
+                id="spawnY"
+                type="number"
+                min="0"
+                max="720"
+                value="440"
+            /></label>
+          </div>
+        </section>
+        <section class="section">
+          <h3>Visualização</h3>
+          <label class="rangeRow"
+            >Opacidade
+            <input
+              id="opacity"
+              type="range"
+              min="15"
+              max="85"
+              value="42"
+            /><span id="opacityVal">42%</span></label
+          >
+          <label class="rangeRow"
+            >Zoom
+            <input id="zoom" type="range" min="35" max="125" value="82" /><span
+              id="zoomVal"
+              >82%</span
+            ></label
+          >
+          <label
+            class="row"
+            style="margin-top: 9px; font-size: 11px; color: var(--muted)"
+            ><input type="checkbox" id="showLabels" checked /> Mostrar nomes das
+            colisões</label
+          >
+        </section>
+        <section>
+          <h3>Dicas rápidas</h3>
+          <div class="help">
+            • Você pode criar várias áreas pequenas em vez de uma caixa
+            enorme.<br />
+            • Use polígonos para contornar móveis irregulares.<br />
+            • Pressione <b>Delete</b> para apagar a seleção.<br />
+            • <b>Ctrl + Z</b> desfaz a última alteração.<br />
+            • Teste o personagem antes de baixar o jogo.
+          </div>
+        </section>
+      </aside>
+      <main class="stage">
+        <div class="stagebar">
+          <strong id="mapTitle">MAPA DA BIBLIOTECA</strong
+          ><select id="mapSelect" aria-label="Selecionar mapa">
+            <option value="library">Biblioteca</option>
+            <option value="outside">Exterior</option>
+            <option value="house">Casa do Bric</option>
+            <option value="forest">Bosque dos Sussurros</option>
+            <option value="chapel">Cabana investigativa</option></select
+          ><select id="editMode" aria-label="Modo de edição">
+            <option value="collision">Colisões</option>
+            <option value="occlusion">Camadas</option>
+            <option value="doors">Portas</option>
+            <option value="character">Personagem</option>
+            <option value="bricNpc">NPC Bric</option>
+            <option value="libraryNpc">NPC Bibliotecária</option>
+            <option value="chapelNpc">NPC Druida</option>
+            <option value="interactions">Interações</option></select
+          ><span>1280 × 720</span
+          ><span class="badge" id="mapLegend">Vermelho = bloqueio</span
+          ><span id="status">Modo edição</span
+          ><span id="saveStatus" class="saveStatus"
+            >Alterações em rascunho</span
+          >
+        </div>
+        <div class="viewport" id="viewport">
+          <div id="previewHint">
+            Teste: use WASD ou as setas · pressione Esc para voltar ao editor
+          </div>
+          <canvas id="mapCanvas" width="1280" height="720"></canvas>
+        </div>
+      </main>
+    </div>
+    <input type="file" id="fileInput" accept=".json,.html,application/json,text/html" hidden />
+    <script>
+(() => {
+  "use strict";
+  const W = 1280,
+    H = 720;
+  const FOREST_BG = parent.gameEditorAssets.forestBg.src;
+  const CHAPEL_BG = parent.gameEditorAssets.chapelBg.src;
+  const BG = parent.gameEditorAssets.bg.src;
+  const HERO = parent.gameEditorAssets.hero.src;
+  const bg = new Image(),
+    hero = new Image(),
+    outsideBg = new Image(),
+    houseBg = new Image(),
+    forestBg = new Image(),
+    chapelBg = new Image(),
+    eryndorSheet = new Image(),
+    noxSheet = new Image(),
+    masterSheet = new Image(),
+    bricNpcSheet = new Image();
+  bricNpcSheet.src = parent.gameEditorAssets.bricNpcSheet.src;
+  const librarianNpcSheet = new Image();
+  librarianNpcSheet.src = parent.gameEditorAssets.librarianSheet.src;
+  const druidNpcSheet = new Image();
+  druidNpcSheet.src = parent.gameEditorAssets.druidSheet.src;
+  forestBg.src = FOREST_BG;
+  chapelBg.src = CHAPEL_BG;
+  bg.src = BG;
+  hero.src = HERO;
+  eryndorSheet.src = parent.gameEditorAssets.eryndorSheet.src;
+  noxSheet.src = parent.gameEditorAssets.noxSheet.src;
+  masterSheet.src = parent.gameEditorAssets.masterSheet.src;
+  outsideBg.src = parent.gameEditorAssets.outsideBg.src;
+  houseBg.src = parent.gameEditorAssets.houseBg.src;
+  const canvas = document.getElementById("mapCanvas"),
+    ctx = canvas.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+  const initialHouse = [
+    {
+      id: "cmxi6um03q5y",
+      name: "Área 2",
+      type: "rect",
+      x: 47.5609756097561,
+      y: 257.3170731707317,
+      w: 24.390243902439025,
+      h: 51.21951219512198,
+    },
+    {
+      id: "cmxi6unkji2q",
+      name: "Área 3",
+      type: "rect",
+      x: 51.21951219512196,
+      y: 375.609756097561,
+      w: 18.292682926829265,
+      h: 28.04878048780489,
+    },
+    {
+      id: "cmxi6up9rtt3",
+      name: "Área 4",
+      type: "rect",
+      x: 20.73170731707316,
+      y: 401.219512195122,
+      w: 128.0487804878049,
+      h: 14.634146341463406,
+    },
+    {
+      id: "cmxi6uriph6m",
+      name: "Área 5",
+      type: "rect",
+      x: 259.7560975609756,
+      y: 262.1951219512195,
+      w: 14.634146341463463,
+      h: 41.463414634146375,
+    },
+    {
+      id: "cmxi6uuoddyv",
+      name: "Área 7",
+      type: "rect",
+      x: 204.87804878048783,
+      y: 401.219512195122,
+      w: 68.29268292682926,
+      h: 15.853658536585385,
+    },
+    {
+      id: "cmxi6uwetrhb",
+      name: "Área 8",
+      type: "rect",
+      x: 223.1707317073171,
+      y: 258.5365853658537,
+      w: 34.146341463414615,
+      h: 53.65853658536582,
+    },
+    {
+      id: "cmxi6v07pejy",
+      name: "Área 9",
+      type: "rect",
+      x: 92.6829268292683,
+      y: 258.5365853658537,
+      w: 53.65853658536585,
+      h: 68.29268292682929,
+    },
+    {
+      id: "cmxi6v41l4s3",
+      name: "Área 10",
+      type: "rect",
+      x: 150,
+      y: 526.829268292683,
+      w: 63.414634146341484,
+      h: 81.70731707317077,
+    },
+    {
+      id: "cmxi6ve0pr5s",
+      name: "Área 11",
+      type: "rect",
+      x: 19.51219512195121,
+      y: 415.8536585365854,
+      w: 130.4878048780488,
+      h: 70.73170731707319,
+    },
+    {
+      id: "cmxi6vjd9s62",
+      name: "Área 12",
+      type: "rect",
+      x: 24.390243902439025,
+      y: 487.8048780487805,
+      w: 75.60975609756098,
+      h: 87.8048780487805,
+    },
+    {
+      id: "cmxi6whny6xj",
+      name: "Área 14",
+      type: "rect",
+      x: 121.95121951219512,
+      y: 643.9024390243903,
+      w: 152.43902439024396,
+      h: 30.487804878048678,
+    },
+    {
+      id: "cmxi6wl0nu7a",
+      name: "Área 15",
+      type: "rect",
+      x: 267.0731707317073,
+      y: 486.5853658536586,
+      w: 58.53658536585368,
+      h: 187.80487804878044,
+    },
+    {
+      id: "cmxi6wn3qbz2",
+      name: "Área 16",
+      type: "rect",
+      x: 219.51219512195124,
+      y: 420.7317073170732,
+      w: 60.975609756097555,
+      h: 75.60975609756099,
+    },
+    {
+      id: "cmxi6wrtcctu",
+      name: "Área 17",
+      type: "rect",
+      x: 326.82926829268297,
+      y: 452.4390243902439,
+      w: 286.5853658536586,
+      h: 23.17073170731709,
+    },
+    {
+      id: "cmxi6wukoong",
+      name: "Área 18",
+      type: "rect",
+      x: 439.0243902439025,
+      y: 428.0487804878049,
+      w: 176.8292682926829,
+      h: 23.17073170731709,
+    },
+    {
+      id: "cmxi6wwcs99r",
+      name: "Área 19",
+      type: "rect",
+      x: 551.219512195122,
+      y: 414.63414634146346,
+      w: 65.85365853658539,
+      h: 14.634146341463406,
+    },
+    {
+      id: "cmxi6wxvsp0j",
+      name: "Área 20",
+      type: "rect",
+      x: 596.3414634146342,
+      y: 369.51219512195127,
+      w: 17.073170731707364,
+      h: 52.4390243902439,
+    },
+    {
+      id: "cmxi6x1zyhl5",
+      name: "Área 21",
+      type: "rect",
+      x: 520.7317073170732,
+      y: 254.87804878048783,
+      w: 80.48780487804879,
+      h: 43.90243902439025,
+    },
+    {
+      id: "cmxi6x4g8y0c",
+      name: "Área 22",
+      type: "rect",
+      x: 593.9024390243903,
+      y: 203.65853658536588,
+      w: 19.51219512195121,
+      h: 96.34146341463412,
+    },
+    {
+      id: "cmxi6xb7w801",
+      name: "Área 23",
+      type: "rect",
+      x: 315.8536585365854,
+      y: 203.65853658536588,
+      w: 207.31707317073176,
+      h: 76.82926829268291,
+    },
+    {
+      id: "cmxi6xdaab10",
+      name: "Área 24",
+      type: "rect",
+      x: 524.3902439024391,
+      y: 204.8780487804878,
+      w: 76.82926829268297,
+      h: 69.51219512195124,
+    },
+    {
+      id: "cmxi825ypmv4",
+      name: "Área 25",
+      type: "rect",
+      x: 650,
+      y: 396.3414634146342,
+      w: 87.80487804878055,
+      h: 74.39024390243901,
+    },
+    {
+      id: "cmxi83fsqo0l",
+      name: "Polígono 28",
+      type: "poly",
+      points: [
+        { x: 958.5365853658537, y: 429.26829268292687 },
+        { x: 990.2439024390244, y: 435.3658536585366 },
+        { x: 1001.219512195122, y: 436.5853658536586 },
+        { x: 1048.780487804878, y: 436.5853658536586 },
+        { x: 1079.2682926829268, y: 432.9268292682927 },
+        { x: 1078.0487804878048, y: 373.1707317073171 },
+        { x: 1075.609756097561, y: 364.63414634146346 },
+        { x: 1051.219512195122, y: 364.63414634146346 },
+        { x: 1042.6829268292684, y: 346.3414634146342 },
+        { x: 1020.7317073170732, y: 345.1219512195122 },
+        { x: 1014.6341463414635, y: 324.39024390243907 },
+        { x: 984.1463414634147, y: 324.39024390243907 },
+        { x: 979.2682926829269, y: 343.9024390243903 },
+        { x: 957.3170731707318, y: 345.1219512195122 },
+        { x: 954.8780487804879, y: 364.63414634146346 },
+        { x: 954.8780487804879, y: 386.5853658536586 },
+        { x: 959.7560975609757, y: 393.9024390243903 },
+      ],
+    },
+    {
+      id: "cmxi83twyi2k",
+      name: "Polígono 29",
+      type: "poly",
+      points: [
+        { x: 1023.1707317073171, y: 529.2682926829268 },
+        { x: 1023.1707317073171, y: 506.0975609756098 },
+        { x: 1023.1707317073171, y: 490.2439024390244 },
+        { x: 1046.3414634146343, y: 468.2926829268293 },
+        { x: 1071.9512195121952, y: 479.26829268292687 },
+        { x: 1091.4634146341464, y: 473.1707317073171 },
+        { x: 1108.5365853658536, y: 492.6829268292683 },
+        { x: 1110.9756097560976, y: 524.390243902439 },
+        { x: 1107.3170731707319, y: 536.5853658536586 },
+        { x: 1100, y: 528.048780487805 },
+        { x: 1068.2926829268292, y: 540.2439024390244 },
+        { x: 1069.5121951219512, y: 552.439024390244 },
+        { x: 1058.5365853658536, y: 552.439024390244 },
+        { x: 1056.09756097561, y: 542.6829268292684 },
+        { x: 1026.829268292683, y: 531.7073170731708 },
+      ],
+    },
+    {
+      id: "cmxi847h57bm",
+      name: "Área 30",
+      type: "rect",
+      x: 336.5853658536585,
+      y: 28.048780487804876,
+      w: 453.6585365853659,
+      h: 140.2439024390244,
+    },
+    {
+      id: "cmxi84jxjmpy",
+      name: "Área 31",
+      type: "rect",
+      x: 782.9268292682927,
+      y: 19.512195121951223,
+      w: 153.65853658536582,
+      h: 30.487804878048784,
+    },
+    {
+      id: "cmxi84qo7dr8",
+      name: "Área 32",
+      type: "rect",
+      x: 959.7560975609757,
+      y: 174.39024390243904,
+      w: 48.78048780487802,
+      h: 51.21951219512195,
+    },
+    {
+      id: "cmxi84u358ad",
+      name: "Área 33",
+      type: "rect",
+      x: 932.9268292682927,
+      y: 48.78048780487805,
+      w: 78.04878048780483,
+      h: 154.87804878048783,
+    },
+    {
+      id: "cmxi85fxe8fg",
+      name: "Polígono 34",
+      type: "poly",
+      points: [
+        { x: 1014.6341463414635, y: 198.78048780487805 },
+        { x: 1034.1463414634147, y: 218.2926829268293 },
+        { x: 1078.0487804878048, y: 221.95121951219514 },
+        { x: 1082.9268292682927, y: 300 },
+        { x: 1073.1707317073171, y: 298.7804878048781 },
+        { x: 1073.1707317073171, y: 279.26829268292687 },
+        { x: 1019.5121951219513, y: 284.1463414634147 },
+        { x: 1006.0975609756098, y: 264.6341463414634 },
+        { x: 1006.0975609756098, y: 210.97560975609758 },
+      ],
+    },
+    {
+      id: "cmxi86g9tz5z",
+      name: "Polígono 35",
+      type: "poly",
+      points: [
+        { x: 1137.8048780487807, y: 300 },
+        { x: 1135.3658536585367, y: 224.39024390243904 },
+        { x: 1200, y: 226.82926829268294 },
+        { x: 1198.780487804878, y: 197.5609756097561 },
+        { x: 1218.2926829268292, y: 168.2926829268293 },
+        { x: 1264.6341463414635, y: 170.7317073170732 },
+        { x: 1262.1951219512196, y: 667.0731707317074 },
+        { x: 334.1463414634147, y: 660.9756097560976 },
+        { x: 340.2439024390244, y: 623.1707317073171 },
+        { x: 340.2439024390244, y: 593.9024390243903 },
+        { x: 356.0975609756098, y: 586.5853658536586 },
+        { x: 362.19512195121956, y: 564.6341463414634 },
+        { x: 375.609756097561, y: 559.7560975609756 },
+        { x: 374.39024390243907, y: 551.219512195122 },
+        { x: 407.31707317073176, y: 550 },
+        { x: 424.39024390243907, y: 541.4634146341464 },
+        { x: 458.5365853658537, y: 541.4634146341464 },
+        { x: 469.51219512195127, y: 541.4634146341464 },
+        { x: 468.2926829268293, y: 562.1951219512196 },
+        { x: 471.95121951219517, y: 576.829268292683 },
+        { x: 492.6829268292683, y: 578.048780487805 },
+        { x: 521.9512195121952, y: 580.4878048780488 },
+        { x: 553.6585365853659, y: 580.4878048780488 },
+        { x: 560.9756097560976, y: 571.9512195121952 },
+        { x: 581.7073170731708, y: 567.0731707317074 },
+        { x: 606.0975609756098, y: 564.6341463414634 },
+        { x: 608.5365853658537, y: 578.048780487805 },
+        { x: 624.390243902439, y: 578.048780487805 },
+        { x: 625.609756097561, y: 562.1951219512196 },
+        { x: 628.048780487805, y: 550 },
+        { x: 632.9268292682927, y: 539.0243902439024 },
+        { x: 645.1219512195122, y: 531.7073170731708 },
+        { x: 664.6341463414634, y: 540.2439024390244 },
+        { x: 664.6341463414634, y: 551.219512195122 },
+        { x: 679.2682926829269, y: 558.5365853658537 },
+        { x: 679.2682926829269, y: 574.390243902439 },
+        { x: 692.6829268292684, y: 578.048780487805 },
+        { x: 725.609756097561, y: 579.2682926829268 },
+        { x: 737.8048780487806, y: 576.829268292683 },
+        { x: 734.1463414634147, y: 557.3170731707318 },
+        { x: 760.9756097560976, y: 564.6341463414634 },
+        { x: 792.6829268292684, y: 559.7560975609756 },
+        { x: 797.5609756097562, y: 573.1707317073171 },
+        { x: 812.1951219512196, y: 567.0731707317074 },
+        { x: 823.1707317073171, y: 560.9756097560976 },
+        { x: 859.7560975609756, y: 560.9756097560976 },
+        { x: 896.3414634146342, y: 564.6341463414634 },
+        { x: 925.609756097561, y: 562.1951219512196 },
+        { x: 1004.8780487804879, y: 563.4146341463415 },
+        { x: 1064.6341463414635, y: 562.1951219512196 },
+        { x: 1118.2926829268292, y: 560.9756097560976 },
+        { x: 1152.439024390244, y: 560.9756097560976 },
+        { x: 1151.219512195122, y: 582.9268292682927 },
+        { x: 1163.4146341463415, y: 581.7073170731708 },
+        { x: 1163.4146341463415, y: 570.7317073170732 },
+        { x: 1186.5853658536587, y: 570.7317073170732 },
+        { x: 1178.048780487805, y: 551.219512195122 },
+        { x: 1180.4878048780488, y: 513.4146341463415 },
+        { x: 1180.4878048780488, y: 480.4878048780488 },
+        { x: 1181.7073170731708, y: 414.63414634146346 },
+        { x: 1178.048780487805, y: 335.3658536585366 },
+        { x: 1176.829268292683, y: 313.4146341463415 },
+        { x: 1184.1463414634147, y: 291.4634146341464 },
+        { x: 1185.3658536585367, y: 276.82926829268297 },
+        { x: 1152.439024390244, y: 278.0487804878049 },
+        { x: 1146.3414634146343, y: 280.4878048780488 },
+        { x: 1143.9024390243903, y: 295.1219512195122 },
+      ],
+    },
+    {
+      id: "cmxi8756z2fn",
+      name: "Polígono 37",
+      type: "poly",
+      points: [
+        { x: 1121.9512195121952, y: 184.14634146341464 },
+        { x: 1110.9756097560976, y: 167.07317073170734 },
+        { x: 1114.6341463414635, y: 134.14634146341464 },
+        { x: 1132.9268292682927, y: 134.14634146341464 },
+        { x: 1129.2682926829268, y: 110.97560975609757 },
+        { x: 1151.219512195122, y: 102.43902439024392 },
+        { x: 1154.878048780488, y: 119.51219512195122 },
+        { x: 1168.2926829268292, y: 131.70731707317074 },
+        { x: 1181.7073170731708, y: 134.14634146341464 },
+        { x: 1197.5609756097563, y: 136.58536585365854 },
+        { x: 1206.09756097561, y: 162.19512195121953 },
+        { x: 1200, y: 162.19512195121953 },
+        { x: 1202.439024390244, y: 179.26829268292684 },
+        { x: 1185.3658536585367, y: 185.3658536585366 },
+        { x: 1129.2682926829268, y: 189.02439024390245 },
+      ],
+    },
+    {
+      id: "cmxi87kvbo00",
+      name: "Polígono 38",
+      type: "poly",
+      points: [
+        { x: 1012.1951219512196, y: 158.53658536585368 },
+        { x: 1028.048780487805, y: 158.53658536585368 },
+        { x: 1028.048780487805, y: 143.90243902439025 },
+        { x: 1054.878048780488, y: 147.5609756097561 },
+        { x: 1063.4146341463418, y: 139.02439024390245 },
+        { x: 1059.7560975609758, y: 126.82926829268294 },
+        { x: 1028.048780487805, y: 123.17073170731707 },
+        { x: 1014.6341463414635, y: 123.17073170731707 },
+        { x: 1014.6341463414635, y: 106.09756097560977 },
+        { x: 1026.829268292683, y: 91.46341463414635 },
+        { x: 1054.878048780488, y: 87.8048780487805 },
+        { x: 1089.0243902439026, y: 90.2439024390244 },
+        { x: 1091.4634146341466, y: 102.43902439024392 },
+        { x: 1170.7317073170734, y: 101.21951219512195 },
+        { x: 1206.09756097561, y: 125.60975609756099 },
+        { x: 1220.7317073170734, y: 158.53658536585368 },
+        { x: 1259.7560975609758, y: 170.7317073170732 },
+        { x: 1263.4146341463418, y: 13.414634146341465 },
+        { x: 941.4634146341465, y: 20.731707317073173 },
+        { x: 943.9024390243904, y: 36.58536585365854 },
+        { x: 1009.7560975609758, y: 50 },
+        { x: 1010.9756097560978, y: 156.09756097560975 },
+      ],
+    },
+    {
+      id: "cmxi8ooq3m65",
+      name: "Área 40",
+      type: "rect",
+      x: 1020.7317073170732,
+      y: 81.70731707317074,
+      w: 50,
+      h: 43.90243902439025,
+    },
+    {
+      id: "cmxi8tnqab3k",
+      name: "Área 41",
+      type: "rect",
+      x: 270.7317073170732,
+      y: 263.4146341463415,
+      w: 68.29268292682929,
+      h: 41.46341463414632,
+    },
+    {
+      id: "cmxi8tshjubz",
+      name: "Área 42",
+      type: "rect",
+      x: 596.3414634146342,
+      y: 300,
+      w: 17.073170731707364,
+      h: 14.634146341463406,
+    },
+    {
+      id: "cmxi8tu4wjo8",
+      name: "Área 43",
+      type: "rect",
+      x: 251.21951219512198,
+      y: 304.8780487804878,
+      w: 23.17073170731709,
+      h: 12.195121951219562,
+    },
+    {
+      id: "cmxjel6zlu9s",
+      name: "Área 44",
+      type: "rect",
+      x: 312.1951219512195,
+      y: 629.2682926829268,
+      w: 52.43902439024396,
+      h: 48.780487804878135,
+    },
+    {
+      id: "cmxjelf3xbvu",
+      name: "Área 45",
+      type: "rect",
+      x: 329.26829268292687,
+      y: 468.2926829268293,
+      w: 281.7073170731707,
+      h: 24.39024390243901,
+    },
+    {
+      id: "cmxjendfr9ud",
+      name: "Área 46",
+      type: "rect",
+      x: 595.1219512195122,
+      y: 297.5609756097561,
+      w: 18.292682926829343,
+      h: 26.82926829268297,
+    },
+    {
+      id: "cmxjepvptqpn",
+      name: "Área 46",
+      type: "rect",
+      x: 113.41463414634147,
+      y: 60.975609756097555,
+      w: 79.26829268292683,
+      h: 131.70731707317074,
+    },
+    {
+      id: "cmxjepxofgh0",
+      name: "Área 47",
+      type: "rect",
+      x: 139.02439024390245,
+      y: 174.39024390243904,
+      w: 42.6829268292683,
+      h: 29.26829268292684,
+    },
+    {
+      id: "cmxjeq0pdm80",
+      name: "Área 48",
+      type: "rect",
+      x: 15.853658536585357,
+      y: 236.58536585365854,
+      w: 132.9268292682927,
+      h: 25.60975609756096,
+    },
+    {
+      id: "cmxjeq2inc4c",
+      name: "Área 49",
+      type: "rect",
+      x: 200,
+      y: 240.2439024390244,
+      w: 74.39024390243907,
+      h: 21.95121951219511,
+    },
+    {
+      id: "cmxjeq6phned",
+      name: "Área 50",
+      type: "rect",
+      x: 286.5853658536586,
+      y: 186.58536585365854,
+      w: 78.04878048780489,
+      h: 20.731707317073187,
+    },
+    {
+      id: "cmxjeq7zxvbq",
+      name: "Área 51",
+      type: "rect",
+      x: 336.5853658536586,
+      y: 162.19512195121953,
+      w: 23.17073170731703,
+      h: 36.585365853658516,
+    },
+    {
+      id: "cmxjeqda1s7b",
+      name: "Área 52",
+      type: "rect",
+      x: 297.5609756097561,
+      y: 152.4390243902439,
+      w: 36.58536585365857,
+      h: 32.92682926829269,
+    },
+    {
+      id: "cmxjeqh2zhvl",
+      name: "Área 53",
+      type: "rect",
+      x: 286.5853658536586,
+      y: 10.975609756097555,
+      w: 48.78048780487802,
+      h: 139.02439024390245,
+    },
+    {
+      id: "cmxjeqpgxdw4",
+      name: "Área 54",
+      type: "rect",
+      x: 20.731707317073187,
+      y: 12.195121951219505,
+      w: 271.95121951219517,
+      h: 70.73170731707319,
+    },
+    {
+      id: "cmxjequ7hvz4",
+      name: "Área 55",
+      type: "rect",
+      x: 17.07317073170732,
+      y: 82.92682926829269,
+      w: 93.90243902439025,
+      h: 69.51219512195121,
+    },
+    {
+      id: "cmxjeqx8fwt8",
+      name: "Área 56",
+      type: "rect",
+      x: 17.073170731707318,
+      y: 153.65853658536585,
+      w: 54.8780487804878,
+      h: 96.34146341463418,
+    },
+    {
+      id: "cmxjeqz1p0u5",
+      name: "Área 57",
+      type: "rect",
+      x: 69.51219512195122,
+      y: 210.97560975609758,
+      w: 37.804878048780495,
+      h: 40.24390243902437,
+    },
+    {
+      id: "cmxjerhfxgpx",
+      name: "Área 57",
+      type: "rect",
+      x: 359.7560975609756,
+      y: 325.609756097561,
+      w: 181.70731707317077,
+      h: 68.29268292682929,
+    },
+    {
+      id: "cmxjerp8tvji",
+      name: "Área 57",
+      type: "rect",
+      x: 264.63414634146346,
+      y: 395.1219512195122,
+      w: 51.21951219512198,
+      h: 54.87804878048786,
+    },
+    {
+      id: "cmxjert9rvxz",
+      name: "Área 58",
+      type: "rect",
+      x: 317.07317073170736,
+      y: 415.8536585365854,
+      w: 46.34146341463412,
+      h: 52.4390243902439,
+    },
+    {
+      id: "cmxjervm2cxu",
+      name: "Área 59",
+      type: "rect",
+      x: 270.7317073170732,
+      y: 426.82926829268297,
+      w: 54.8780487804878,
+      h: 80.48780487804879,
+    },
+    {
+      id: "cmxjes7r9xfj",
+      name: "Área 60",
+      type: "rect",
+      x: 253.65853658536588,
+      y: 213.41463414634148,
+      w: 41.46341463414632,
+      h: 23.17073170731706,
+    },
+    {
+      id: "cmxjes94175n",
+      name: "Área 61",
+      type: "rect",
+      x: 268.2926829268293,
+      y: 192.6829268292683,
+      w: 30.48780487804879,
+      h: 20.731707317073187,
+    },
+    {
+      id: "cmxjesiqth9s",
+      name: "Área 61",
+      type: "rect",
+      x: 18.29268292682927,
+      y: 576.829268292683,
+      w: 63.41463414634147,
+      h: 100,
+    },
+    {
+      id: "cmxjesk61ock",
+      name: "Área 62",
+      type: "rect",
+      x: 79.26829268292684,
+      y: 606.0975609756098,
+      w: 45.121951219512184,
+      h: 80.48780487804879,
+    },
+    {
+      id: "cmxjesv85dz9",
+      name: "Área 62",
+      type: "rect",
+      x: 254.87804878048783,
+      y: 374.39024390243907,
+      w: 20.73170731707316,
+      h: 42.6829268292683,
+    },
+    {
+      id: "cmxjet4612mp",
+      name: "Área 62",
+      type: "rect",
+      x: 663.4146341463415,
+      y: 247.5609756097561,
+      w: 96.34146341463406,
+      h: 56.09756097560978,
+    },
+    {
+      id: "cmxjeu62n2ve",
+      name: "Área 62",
+      type: "rect",
+      x: 895.1219512195122,
+      y: 231.70731707317074,
+      w: 41.463414634146375,
+      h: 50.00000000000003,
+    },
+    {
+      id: "cmxjeu7x10k1",
+      name: "Área 63",
+      type: "rect",
+      x: 923.1707317073171,
+      y: 251.21951219512198,
+      w: 47.56097560975604,
+      h: 47.5609756097561,
+    },
+    {
+      id: "cmxjf1mq8zdg",
+      name: "Área 64",
+      type: "rect",
+      x: 756.0975609756098,
+      y: 30.48780487804878,
+      w: 220.7317073170732,
+      h: 73.17073170731709,
+    },
+  ];
+  const initialForest = [
+    {
+      id: "cmxjq83pkudf",
+      name: "Área 1",
+      type: "rect",
+      x: 1125.609756097561,
+      y: 219.51219512195124,
+      w: 150,
+      h: 47.56097560975607,
+    },
+    {
+      id: "cmxjq85o4k7v",
+      name: "Área 2",
+      type: "rect",
+      x: 1040.2439024390244,
+      y: 269.5121951219512,
+      w: 84.14634146341473,
+      h: 40.243902439024396,
+    },
+    {
+      id: "cmxjq87vtdtn",
+      name: "Área 3",
+      type: "rect",
+      x: 1026.829268292683,
+      y: 312.1951219512195,
+      w: 57.317073170731646,
+      h: 24.390243902439067,
+    },
+    {
+      id: "cmxjq8a0xe34",
+      name: "Área 4",
+      type: "rect",
+      x: 996.3414634146342,
+      y: 340.2439024390244,
+      w: 74.39024390243901,
+      h: 24.390243902439067,
+    },
+    {
+      id: "cmxjq8bg8tnf",
+      name: "Área 5",
+      type: "rect",
+      x: 934.1463414634147,
+      y: 369.51219512195127,
+      w: 123.17073170731715,
+      h: 20.73170731707313,
+    },
+    {
+      id: "cmxjq8csehar",
+      name: "Área 6",
+      type: "rect",
+      x: 859.7560975609756,
+      y: 392.6829268292683,
+      w: 157.31707317073176,
+      h: 19.512195121951265,
+    },
+    {
+      id: "cmxjq8f1hr5m",
+      name: "Área 7",
+      type: "rect",
+      x: 747.5609756097562,
+      y: 413.4146341463415,
+      w: 209.7560975609756,
+      h: 8.536585365853682,
+    },
+    {
+      id: "cmxjq8h3loac",
+      name: "Área 8",
+      type: "rect",
+      x: 660.9756097560976,
+      y: 382.9268292682927,
+      w: 85.3658536585366,
+      h: 28.04878048780489,
+    },
+    {
+      id: "cmxjq8itf2dv",
+      name: "Área 9",
+      type: "rect",
+      x: 609.7560975609756,
+      y: 373.1707317073171,
+      w: 48.780487804878135,
+      h: 32.92682926829269,
+    },
+    {
+      id: "cmxjq8kufqat",
+      name: "Área 10",
+      type: "rect",
+      x: 457.31707317073176,
+      y: 335.3658536585366,
+      w: 157.31707317073165,
+      h: 25.60975609756099,
+    },
+    {
+      id: "cmxjq8m6k4mm",
+      name: "Área 11",
+      type: "rect",
+      x: 496.3414634146342,
+      y: 362.19512195121956,
+      w: 115.85365853658539,
+      h: 19.51219512195121,
+    },
+    {
+      id: "cmxjq8nimwds",
+      name: "Área 12",
+      type: "rect",
+      x: 552.439024390244,
+      y: 380.4878048780488,
+      w: 60.97560975609758,
+      h: 14.634146341463406,
+    },
+    {
+      id: "cmxjq8q82etp",
+      name: "Área 13",
+      type: "rect",
+      x: 289.0243902439025,
+      y: 345.1219512195122,
+      w: 73.17073170731709,
+      h: 57.3170731707317,
+    },
+    {
+      id: "cmxjq8rrmt70",
+      name: "Área 14",
+      type: "rect",
+      x: 362.19512195121956,
+      y: 397.5609756097561,
+      w: 31.707317073170714,
+      h: 28.04878048780489,
+    },
+    {
+      id: "cmxjq8ss7ok3",
+      name: "Área 15",
+      type: "rect",
+      x: 395.1219512195122,
+      y: 418.2926829268293,
+      w: 32.92682926829269,
+      h: 41.463414634146375,
+    },
+    {
+      id: "cmxjq8tsalzw",
+      name: "Área 16",
+      type: "rect",
+      x: 431.70731707317077,
+      y: 435.3658536585366,
+      w: 50,
+      h: 36.58536585365857,
+    },
+    {
+      id: "cmxjq8w87hwx",
+      name: "Área 17",
+      type: "rect",
+      x: 481.70731707317077,
+      y: 442.6829268292683,
+      w: 32.926829268292636,
+      h: 42.6829268292683,
+    },
+    {
+      id: "cmxjq8y3pu0g",
+      name: "Área 18",
+      type: "rect",
+      x: 515.8536585365854,
+      y: 460.9756097560976,
+      w: 79.26829268292681,
+      h: 58.536585365853625,
+    },
+    {
+      id: "cmxjq8zrd6rb",
+      name: "Área 19",
+      type: "rect",
+      x: 596.3414634146342,
+      y: 468.2926829268293,
+      w: 74.39024390243901,
+      h: 29.268292682926813,
+    },
+    {
+      id: "cmxjq935dz17",
+      name: "Área 20",
+      type: "rect",
+      x: 675.609756097561,
+      y: 490.2439024390244,
+      w: 440.2439024390245,
+      h: 68.29268292682934,
+    },
+    {
+      id: "cmxjq94ok87q",
+      name: "Área 21",
+      type: "rect",
+      x: 987.8048780487806,
+      y: 479.26829268292687,
+      w: 147.56097560975616,
+      h: 10.975609756097526,
+    },
+    {
+      id: "cmxjq962n262",
+      name: "Área 22",
+      type: "rect",
+      x: 1037.8048780487804,
+      y: 462.19512195121956,
+      w: 117.07317073170748,
+      h: 15.853658536585328,
+    },
+    {
+      id: "cmxjq975o79x",
+      name: "Área 23",
+      type: "rect",
+      x: 1090.2439024390244,
+      y: 445.1219512195122,
+      w: 73.17073170731715,
+      h: 15.853658536585385,
+    },
+    {
+      id: "cmxjq985plb0",
+      name: "Área 24",
+      type: "rect",
+      x: 1128.0487804878048,
+      y: 420.7317073170732,
+      w: 51.21951219512198,
+      h: 20.731707317073187,
+    },
+    {
+      id: "cmxjq99j0qkf",
+      name: "Área 25",
+      type: "rect",
+      x: 1153.658536585366,
+      y: 376.82926829268297,
+      w: 59.756097560975604,
+      h: 40.243902439024396,
+    },
+    {
+      id: "cmxjq9apbatd",
+      name: "Área 26",
+      type: "rect",
+      x: 1167.0731707317075,
+      y: 342.6829268292683,
+      w: 64.63414634146329,
+      h: 34.14634146341467,
+    },
+    {
+      id: "cmxjq9c2tivv",
+      name: "Área 27",
+      type: "rect",
+      x: 1198.780487804878,
+      y: 328.0487804878049,
+      w: 90.2439024390244,
+      h: 12.195121951219505,
+    },
+    {
+      id: "cmxjq9djjxug",
+      name: "Área 28",
+      type: "rect",
+      x: 1124.3902439024391,
+      y: 268.2926829268293,
+      w: 52.43902439024396,
+      h: 20.731707317073187,
+    },
+    {
+      id: "cmxjq9fdvskj",
+      name: "Área 29",
+      type: "rect",
+      x: 459.75609756097566,
+      y: 300,
+      w: 21.95121951219511,
+      h: 31.70731707317077,
+    },
+    {
+      id: "cmxjq9lchrr6",
+      name: "Polígono 30",
+      type: "poly",
+      points: [
+        { x: 320.7317073170732, y: 262.1951219512195 },
+        { x: 362.19512195121956, y: 342.6829268292683 },
+        { x: 348.7804878048781, y: 345.1219512195122 },
+        { x: 309.7560975609756, y: 273.1707317073171 },
+      ],
+    },
+    {
+      id: "cmxjq9qp0ik7",
+      name: "Área 31",
+      type: "rect",
+      x: 293.9024390243903,
+      y: 263.4146341463415,
+      w: 19.51219512195121,
+      h: 20.731707317073187,
+    },
+    {
+      id: "cmxjq9ta3sa6",
+      name: "Área 32",
+      type: "rect",
+      x: 243.90243902439025,
+      y: 270.7317073170732,
+      w: 46.34146341463415,
+      h: 21.95121951219511,
+    },
+    {
+      id: "cmxjq9wk1t3b",
+      name: "Área 33",
+      type: "rect",
+      x: 156.09756097560975,
+      y: 281.70731707317077,
+      w: 85.3658536585366,
+      h: 34.146341463414615,
+    },
+    {
+      id: "cmxjq9yvsx31",
+      name: "Área 34",
+      type: "rect",
+      x: 120.73170731707317,
+      y: 148.78048780487805,
+      w: 52.439024390243915,
+      h: 131.70731707317074,
+    },
+    {
+      id: "cmxjqa90pbi2",
+      name: "Área 35",
+      type: "rect",
+      x: 178.0487804878049,
+      y: 147.5609756097561,
+      w: 104.8780487804878,
+      h: 63.414634146341484,
+    },
+    {
+      id: "cmxjqab4rebu",
+      name: "Área 36",
+      type: "rect",
+      x: 391.4634146341464,
+      y: 135.3658536585366,
+      w: 171.95121951219517,
+      h: 47.5609756097561,
+    },
+    {
+      id: "cmxjqafbb6sv",
+      name: "Área 37",
+      type: "rect",
+      x: 389.0243902439025,
+      y: 158.53658536585368,
+      w: 21.95121951219511,
+      h: 59.756097560975604,
+    },
+    {
+      id: "cmxjqanbr04x",
+      name: "Polígono 38",
+      type: "poly",
+      points: [
+        { x: 418.2926829268293, y: 250.00000000000003 },
+        { x: 462.19512195121956, y: 307.3170731707317 },
+        { x: 454.87804878048786, y: 335.3658536585366 },
+        { x: 445.1219512195122, y: 335.3658536585366 },
+        { x: 401.219512195122, y: 262.1951219512195 },
+        { x: 390.2439024390244, y: 221.95121951219514 },
+        { x: 417.07317073170736, y: 219.51219512195124 },
+      ],
+    },
+    {
+      id: "cmxjqarqtd7h",
+      name: "Área 39",
+      type: "rect",
+      x: 287.8048780487805,
+      y: 209.75609756097563,
+      w: 36.58536585365857,
+      h: 73.17073170731706,
+    },
+    {
+      id: "cmxjqatslcn7",
+      name: "Área 40",
+      type: "rect",
+      x: 292.6829268292683,
+      y: 148.78048780487805,
+      w: 28.04878048780489,
+      h: 73.17073170731709,
+    },
+    {
+      id: "cmxjqavenymn",
+      name: "Área 41",
+      type: "rect",
+      x: 317.07317073170736,
+      y: 109.75609756097562,
+      w: 89.02439024390242,
+      h: 35.36585365853658,
+    },
+    {
+      id: "cmxjqaxid77j",
+      name: "Área 42",
+      type: "rect",
+      x: 654.8780487804878,
+      y: 481.70731707317077,
+      w: 34.14634146341473,
+      h: 28.04878048780489,
+    },
+  ];
+  const initialChapel = [
+    {
+      id: "cmxjqb987v9u",
+      name: "Área 1",
+      type: "rect",
+      x: 419.51219512195127,
+      y: 257.3170731707317,
+      w: 640.2439024390244,
+      h: 60.97560975609758,
+    },
+    {
+      id: "cmxjqbc25bz4",
+      name: "Área 2",
+      type: "rect",
+      x: 364.63414634146346,
+      y: 286.5853658536586,
+      w: 51.21951219512192,
+      h: 30.48780487804879,
+    },
+    {
+      id: "cmxjqbecsui7",
+      name: "Área 3",
+      type: "rect",
+      x: 282.9268292682927,
+      y: 320.7317073170732,
+      w: 90.2439024390244,
+      h: 42.6829268292683,
+    },
+    {
+      id: "cmxjqbgg36mu",
+      name: "Área 4",
+      type: "rect",
+      x: 282.9268292682927,
+      y: 364.63414634146346,
+      w: 70.73170731707319,
+      h: 46.34146341463412,
+    },
+    {
+      id: "cmxjqbo9bp3j",
+      name: "Polígono 5",
+      type: "poly",
+      points: [
+        { x: 282.9268292682927, y: 397.5609756097561 },
+        { x: 213.41463414634148, y: 513.4146341463415 },
+        { x: 139.02439024390245, y: 485.3658536585366 },
+        { x: 245.1219512195122, y: 346.3414634146342 },
+      ],
+    },
+    {
+      id: "cmxjqbr2tss6",
+      name: "Área 6",
+      type: "rect",
+      x: 128.0487804878049,
+      y: 517.0731707317074,
+      w: 75.60975609756099,
+      h: 132.92682926829264,
+    },
+    {
+      id: "cmxjqbs1tumg",
+      name: "Área 7",
+      type: "rect",
+      x: 168.2926829268293,
+      y: 487.8048780487805,
+      w: 40.243902439024396,
+      h: 62.195121951219505,
+    },
+    {
+      id: "cmxjqbutdq9q",
+      name: "Área 8",
+      type: "rect",
+      x: 198.78048780487805,
+      y: 602.439024390244,
+      w: 367.07317073170736,
+      h: 106.09756097560978,
+    },
+    {
+      id: "cmxjqbxghk7r",
+      name: "Área 9",
+      type: "rect",
+      x: 714.6341463414634,
+      y: 608.5365853658537,
+      w: 434.1463414634146,
+      h: 113.41463414634143,
+    },
+    {
+      id: "cmxjqbytxxzp",
+      name: "Área 10",
+      type: "rect",
+      x: 1003.6585365853659,
+      y: 580.4878048780488,
+      w: 51.21951219512198,
+      h: 25.60975609756099,
+    },
+    {
+      id: "cmxjqc0de3p2",
+      name: "Área 11",
+      type: "rect",
+      x: 1085.3658536585367,
+      y: 565.8536585365854,
+      w: 63.414634146341314,
+      h: 42.682926829268354,
+    },
+    {
+      id: "cmxjqc28nglm",
+      name: "Área 12",
+      type: "rect",
+      x: 1098.780487804878,
+      y: 429.26829268292687,
+      w: 151.21951219512198,
+      h: 80.48780487804879,
+    },
+    {
+      id: "cmxjqc3r14co",
+      name: "Área 13",
+      type: "rect",
+      x: 1125.609756097561,
+      y: 312.1951219512195,
+      w: 82.92682926829252,
+      h: 62.19512195121956,
+    },
+    {
+      id: "cmxjqc4w9qki",
+      name: "Área 14",
+      type: "rect",
+      x: 1150,
+      y: 373.1707317073171,
+      w: 76.82926829268308,
+      h: 36.58536585365857,
+    },
+    {
+      id: "cmxjqc6pfd5x",
+      name: "Área 15",
+      type: "rect",
+      x: 1054.878048780488,
+      y: 309.7560975609756,
+      w: 110.97560975609758,
+      h: 36.58536585365857,
+    },
+    {
+      id: "cmxjqcbx5mzi",
+      name: "Área 16",
+      type: "rect",
+      x: 865.8536585365854,
+      y: 376.82926829268297,
+      w: 137.80487804878055,
+      h: 114.6341463414634,
+    },
+    {
+      id: "cmxjqcgurknj",
+      name: "Área 17",
+      type: "rect",
+      x: 332.9268292682927,
+      y: 276.82926829268297,
+      w: 110.97560975609758,
+      h: 51.21951219512192,
+    },
+  ];
+  const initialForestOcclusion = [];
+  const initialChapelOcclusion = [
+    {
+      id: "cmxjqdn11ddg",
+      name: "Camada 1",
+      type: "poly",
+      points: [
+        { x: 397.5609756097561, y: 618.2926829268293 },
+        { x: 403.6585365853659, y: 609.7560975609756 },
+        { x: 395.1219512195122, y: 600 },
+        { x: 398.7804878048781, y: 587.8048780487806 },
+        { x: 417.07317073170736, y: 596.3414634146342 },
+        { x: 424.39024390243907, y: 593.9024390243903 },
+        { x: 437.8048780487805, y: 592.6829268292684 },
+        { x: 435.3658536585366, y: 585.3658536585366 },
+        { x: 448.7804878048781, y: 587.8048780487806 },
+        { x: 453.6585365853659, y: 587.8048780487806 },
+        { x: 463.4146341463415, y: 582.9268292682927 },
+        { x: 464.63414634146346, y: 563.4146341463415 },
+        { x: 502.43902439024396, y: 562.1951219512196 },
+        { x: 518.2926829268293, y: 557.3170731707318 },
+        { x: 520.7317073170732, y: 550 },
+        { x: 525.609756097561, y: 541.4634146341464 },
+        { x: 525.609756097561, y: 537.8048780487806 },
+        { x: 534.1463414634146, y: 545.1219512195122 },
+        { x: 540.2439024390244, y: 554.8780487804878 },
+        { x: 548.7804878048781, y: 556.0975609756098 },
+        { x: 547.5609756097562, y: 569.5121951219512 },
+        { x: 551.219512195122, y: 580.4878048780488 },
+        { x: 552.439024390244, y: 586.5853658536586 },
+        { x: 556.0975609756098, y: 589.0243902439025 },
+        { x: 563.4146341463415, y: 570.7317073170732 },
+        { x: 576.829268292683, y: 563.4146341463415 },
+        { x: 592.6829268292684, y: 556.0975609756098 },
+        { x: 603.6585365853659, y: 550 },
+        { x: 620.7317073170732, y: 543.9024390243903 },
+        { x: 639.0243902439025, y: 537.8048780487806 },
+        { x: 657.3170731707318, y: 541.4634146341464 },
+        { x: 678.048780487805, y: 545.1219512195122 },
+        { x: 703.6585365853659, y: 557.3170731707318 },
+        { x: 717.0731707317074, y: 570.7317073170732 },
+        { x: 726.829268292683, y: 581.7073170731708 },
+        { x: 726.829268292683, y: 595.1219512195122 },
+        { x: 734.1463414634147, y: 596.3414634146342 },
+        { x: 736.5853658536586, y: 585.3658536585366 },
+        { x: 737.8048780487806, y: 568.2926829268293 },
+        { x: 735.3658536585366, y: 565.8536585365854 },
+        { x: 741.4634146341464, y: 560.9756097560976 },
+        { x: 747.5609756097562, y: 554.8780487804878 },
+        { x: 751.219512195122, y: 537.8048780487806 },
+        { x: 756.0975609756098, y: 542.6829268292684 },
+        { x: 757.3170731707318, y: 548.7804878048781 },
+        { x: 767.0731707317074, y: 556.0975609756098 },
+        { x: 775.609756097561, y: 560.9756097560976 },
+        { x: 775.609756097561, y: 562.1951219512196 },
+        { x: 784.1463414634147, y: 558.5365853658537 },
+        { x: 798.7804878048781, y: 560.9756097560976 },
+        { x: 815.8536585365854, y: 560.9756097560976 },
+        { x: 824.3902439024391, y: 564.6341463414634 },
+        { x: 823.1707317073171, y: 574.390243902439 },
+        { x: 823.1707317073171, y: 585.3658536585366 },
+        { x: 831.7073170731708, y: 585.3658536585366 },
+        { x: 842.6829268292684, y: 582.9268292682927 },
+        { x: 846.3414634146342, y: 589.0243902439025 },
+        { x: 847.5609756097562, y: 591.4634146341464 },
+        { x: 860.9756097560976, y: 590.2439024390244 },
+        { x: 864.6341463414635, y: 595.1219512195122 },
+        { x: 870.7317073170732, y: 597.5609756097562 },
+        { x: 882.9268292682927, y: 593.9024390243903 },
+        { x: 893.9024390243903, y: 600 },
+        { x: 879.2682926829269, y: 601.219512195122 },
+        { x: 878.048780487805, y: 606.0975609756098 },
+        { x: 897.5609756097562, y: 608.5365853658537 },
+        { x: 952.439024390244, y: 614.6341463414634 },
+        { x: 964.6341463414635, y: 612.1951219512196 },
+        { x: 969.5121951219513, y: 604.8780487804878 },
+        { x: 979.2682926829269, y: 601.219512195122 },
+        { x: 976.829268292683, y: 591.4634146341464 },
+        { x: 992.6829268292684, y: 589.0243902439025 },
+        { x: 995.1219512195122, y: 581.7073170731708 },
+        { x: 1009.7560975609757, y: 587.8048780487806 },
+        { x: 1000.0000000000001, y: 579.2682926829268 },
+        { x: 1002.439024390244, y: 573.1707317073171 },
+        { x: 1009.7560975609757, y: 573.1707317073171 },
+        { x: 1003.6585365853659, y: 560.9756097560976 },
+        { x: 998.7804878048781, y: 547.5609756097562 },
+        { x: 1018.2926829268293, y: 562.1951219512196 },
+        { x: 1013.4146341463415, y: 534.1463414634146 },
+        { x: 1029.2682926829268, y: 547.5609756097562 },
+        { x: 1035.3658536585367, y: 524.390243902439 },
+        { x: 1039.0243902439024, y: 547.5609756097562 },
+        { x: 1054.878048780488, y: 535.3658536585366 },
+        { x: 1050, y: 556.0975609756098 },
+        { x: 1059.7560975609756, y: 554.8780487804878 },
+        { x: 1060.9756097560976, y: 567.0731707317074 },
+        { x: 1070.7317073170732, y: 575.609756097561 },
+        { x: 1062.1951219512196, y: 584.1463414634146 },
+        { x: 1063.4146341463415, y: 592.6829268292684 },
+        { x: 1059.7560975609756, y: 602.439024390244 },
+        { x: 1065.8536585365855, y: 595.1219512195122 },
+        { x: 1079.2682926829268, y: 592.6829268292684 },
+        { x: 1085.3658536585367, y: 595.1219512195122 },
+        { x: 1087.8048780487807, y: 586.5853658536586 },
+        { x: 1089.0243902439024, y: 574.390243902439 },
+        { x: 1081.7073170731708, y: 574.390243902439 },
+        { x: 1079.2682926829268, y: 565.8536585365854 },
+        { x: 1079.2682926829268, y: 558.5365853658537 },
+        { x: 1074.3902439024391, y: 552.439024390244 },
+        { x: 1078.0487804878048, y: 547.5609756097562 },
+        { x: 1085.3658536585367, y: 536.5853658536586 },
+        { x: 1086.5853658536587, y: 536.5853658536586 },
+        { x: 1087.8048780487807, y: 531.7073170731708 },
+        { x: 1097.5609756097563, y: 526.829268292683 },
+        { x: 1106.09756097561, y: 520.7317073170732 },
+        { x: 1110.9756097560976, y: 517.0731707317074 },
+        { x: 1113.4146341463415, y: 509.75609756097566 },
+        { x: 1131.7073170731708, y: 512.1951219512196 },
+        { x: 1141.4634146341464, y: 513.4146341463415 },
+        { x: 1153.658536585366, y: 521.9512195121952 },
+        { x: 1154.878048780488, y: 529.2682926829268 },
+        { x: 1159.7560975609756, y: 534.1463414634146 },
+        { x: 1168.2926829268292, y: 539.0243902439024 },
+        { x: 1167.0731707317075, y: 551.219512195122 },
+        { x: 1171.9512195121952, y: 556.0975609756098 },
+        { x: 1170.7317073170732, y: 564.6341463414634 },
+        { x: 1176.829268292683, y: 569.5121951219512 },
+        { x: 1189.0243902439024, y: 547.5609756097562 },
+        { x: 1201.219512195122, y: 539.0243902439024 },
+        { x: 1235.3658536585367, y: 624.390243902439 },
+        { x: 1158.5365853658536, y: 710.9756097560976 },
+        { x: 402.4390243902439, y: 709.7560975609756 },
+      ],
+    },
+    {
+      id: "cmxjqe2p511x",
+      name: "Camada 2",
+      type: "poly",
+      points: [
+        { x: 874.3902439024391, y: 396.3414634146342 },
+        { x: 887.8048780487806, y: 386.5853658536586 },
+        { x: 896.3414634146342, y: 382.9268292682927 },
+        { x: 898.7804878048781, y: 369.51219512195127 },
+        { x: 907.3170731707318, y: 375.609756097561 },
+        { x: 917.0731707317074, y: 374.39024390243907 },
+        { x: 930.4878048780488, y: 373.1707317073171 },
+        { x: 926.829268292683, y: 365.8536585365854 },
+        { x: 918.2926829268293, y: 364.63414634146346 },
+        { x: 918.2926829268293, y: 352.4390243902439 },
+        { x: 913.4146341463415, y: 351.219512195122 },
+        { x: 920.7317073170732, y: 342.6829268292683 },
+        { x: 917.0731707317074, y: 341.4634146341464 },
+        { x: 929.2682926829269, y: 341.4634146341464 },
+        { x: 920.7317073170732, y: 336.5853658536586 },
+        { x: 919.5121951219513, y: 335.3658536585366 },
+        { x: 920.7317073170732, y: 332.9268292682927 },
+        { x: 928.048780487805, y: 330.4878048780488 },
+        { x: 929.2682926829269, y: 323.1707317073171 },
+        { x: 932.9268292682927, y: 319.51219512195127 },
+        { x: 942.6829268292684, y: 323.1707317073171 },
+        { x: 947.5609756097562, y: 328.0487804878049 },
+        { x: 952.439024390244, y: 321.95121951219517 },
+        { x: 956.0975609756098, y: 314.6341463414634 },
+        { x: 959.7560975609757, y: 314.6341463414634 },
+        { x: 960.9756097560976, y: 326.82926829268297 },
+        { x: 962.1951219512196, y: 324.39024390243907 },
+        { x: 973.1707317073171, y: 319.51219512195127 },
+        { x: 979.2682926829269, y: 319.51219512195127 },
+        { x: 975.609756097561, y: 328.0487804878049 },
+        { x: 982.9268292682927, y: 326.82926829268297 },
+        { x: 991.4634146341464, y: 328.0487804878049 },
+        { x: 989.0243902439025, y: 337.8048780487805 },
+        { x: 984.1463414634147, y: 341.4634146341464 },
+        { x: 992.6829268292684, y: 341.4634146341464 },
+        { x: 993.9024390243903, y: 348.7804878048781 },
+        { x: 986.5853658536586, y: 351.219512195122 },
+        { x: 987.8048780487806, y: 354.8780487804878 },
+        { x: 980.4878048780488, y: 369.51219512195127 },
+        { x: 975.609756097561, y: 368.2926829268293 },
+        { x: 974.3902439024391, y: 374.39024390243907 },
+        { x: 978.048780487805, y: 379.26829268292687 },
+        { x: 978.048780487805, y: 381.70731707317077 },
+        { x: 982.9268292682927, y: 389.0243902439025 },
+        { x: 989.0243902439025, y: 390.2439024390244 },
+        { x: 995.1219512195122, y: 396.3414634146342 },
+        { x: 997.5609756097562, y: 398.7804878048781 },
+        { x: 998.7804878048781, y: 403.6585365853659 },
+      ],
+    },
+  ];
+  const initialDoors = {
+    library: [
+      {
+        id: "door_library_out",
+        name: "Saída da biblioteca",
+        type: "rect",
+        x: 577.439024390244,
+        y: 687.8048780487804,
+        w: 146.95121951219517,
+        h: 50.48780487804879,
+        targetMap: "outside",
+        spawnX: 640,
+        spawnY: 260,
+        spawnDir: "down",
+        sound: true,
+      },
+    ],
+    outside: [
+      {
+        id: "door_outside_library",
+        name: "Volta para a biblioteca",
+        type: "rect",
+        x: 576.829268292683,
+        y: 79.26829268292684,
+        w: 134.14634146341461,
+        h: 81.70731707317074,
+        targetMap: "library",
+        spawnX: 640,
+        spawnY: 674,
+        spawnDir: "up",
+        sound: false,
+      },
+      {
+        id: "door_outside_house",
+        name: "Entrada da casa do Bric",
+        type: "rect",
+        x: 1202.4390243902442,
+        y: 402.43902439024396,
+        w: 71.46341463414615,
+        h: 62.19512195121956,
+        targetMap: "house",
+        spawnX: 65,
+        spawnY: 365,
+        spawnDir: "right",
+        sound: true,
+      },
+      {
+        id: "door_outside_forest",
+        name: "Trilha para o Bosque dos Sussurros",
+        type: "rect",
+        x: 0,
+        y: 330,
+        w: 70,
+        h: 150,
+        targetMap: "forest",
+        spawnX: 1180,
+        spawnY: 502,
+        spawnDir: "left",
+        sound: true,
+      },
+    ],
+    house: [
+      {
+        id: "door_house_outside",
+        name: "Saída da casa do Bric",
+        type: "rect",
+        x: 17.073170731707318,
+        y: 299.0243902439024,
+        w: 29.268292682926827,
+        h: 85,
+        targetMap: "outside",
+        spawnX: 1180,
+        spawnY: 419,
+        spawnDir: "left",
+        sound: true,
+      },
+    ],
+    forest: [
+      {
+        id: "door_forest_outside",
+        name: "Volta ao pátio da biblioteca",
+        type: "rect",
+        x: 1213.4146341463415,
+        y: 229.26829268292684,
+        w: 65.36585365853648,
+        h: 119.51219512195124,
+        targetMap: "outside",
+        spawnX: 59,
+        spawnY: 503,
+        spawnDir: "right",
+        sound: true,
+      },
+      {
+        id: "door_forest_chapel",
+        name: "Entrada da cabana investigativa",
+        type: "rect",
+        x: 325,
+        y: 137.8048780487805,
+        w: 49.39024390243907,
+        h: 95.1219512195122,
+        targetMap: "chapel",
+        spawnX: 640,
+        spawnY: 635,
+        spawnDir: "up",
+        sound: true,
+      },
+    ],
+    chapel: [
+      {
+        id: "door_chapel_forest",
+        name: "Saída para o Bosque dos Sussurros",
+        type: "rect",
+        x: 598,
+        y: 674,
+        w: 84,
+        h: 46,
+        targetMap: "forest",
+        spawnX: 355,
+        spawnY: 306,
+        spawnDir: "down",
+        sound: true,
+      },
+    ],
+  };
+  let {character:characterSettings,playerSpawn}=parent.editorState();
+  let editKind="collision", mapWorld="library", mapShapes, occlusionMaps, doorMaps, shapes=[],
+    selected=null, previewCharacter="traveler", zoom=+$("zoom").value/100, opacity=+$("opacity").value/100,
+    showLabels=true, preview=false, polyDraft=[], draft=null, tool="select", drag=null;
+  const player={x:640,y:460,speed:190,walk:0,dir:"down",moving:false};
+  const initialCharacterSettings = structuredClone(characterSettings);
+  let bricNpcConfig = {
+      spawn: { x: 181.70731707317074, y: 354 },
+      hitbox: {
+        shape: "rect",
+        width: 10,
+        height: 10,
+        offsetX: 0,
+        offsetY: -9,
+      },
+      routes: [
+        {
+          name: "Caminho 1",
+          points: [
+            { x: 874.3902439024391, y: 418.2926829268293 },
+            { x: 879.2682926829269, y: 463.4146341463415 },
+            { x: 1114.6341463414635, y: 460.9756097560976 },
+            { x: 1114.6341463414635, y: 336.5853658536586 },
+            { x: 985.3658536585366, y: 308.5365853658537 },
+            { x: 918.2926829268293, y: 320.7317073170732 },
+            { x: 832.9268292682927, y: 317.07317073170736 },
+            { x: 831.7073170731708, y: 217.07317073170734 },
+            { x: 828.048780487805, y: 520.7317073170732 },
+            { x: 473.1707317073171, y: 519.5121951219512 },
+            { x: 780.4878048780488, y: 512.1951219512196 },
+            { x: 768.2926829268293, y: 348.7804878048781 },
+            { x: 792.6829268292684, y: 262.1951219512195 },
+            { x: 747.5609756097562, y: 218.2926829268293 },
+          ],
+        },
+      ],
+    },
+    bricRouteDraft = null,
+    bricRouteSelected = 0,
+    bricNpcDrag = null;
+  let librarianNpcConfig = {
+    spawn: { x: 640, y: 570 },
+    hitbox: {
+      shape: "ellipse",
+      width: 14,
+      height: 12,
+      offsetX: 0,
+      offsetY: -7,
+    },
+    spriteWidth: 52,
+    spriteHeight: 68,
+    speed: 48,
+    routes: [
+      {
+        name: "Ronda da biblioteca",
+        points: [
+          { x: 640, y: 570 },
+          { x: 640, y: 510 },
+          { x: 640, y: 440 },
+          { x: 640, y: 370 },
+        ],
+      },
+    ],
+  };
+  let druidNpcConfig = {
+    spawn: { x: 640, y: 535 },
+    hitbox: {
+      shape: "ellipse",
+      width: 15,
+      height: 12,
+      offsetX: 0,
+      offsetY: -7,
+    },
+    spriteWidth: 52,
+    spriteHeight: 68,
+    speed: 46,
+    routes: [
+      {
+        name: "Ronda da cabana",
+        points: [
+          { x: 450, y: 525 },
+          { x: 570, y: 520 },
+          { x: 700, y: 520 },
+          { x: 830, y: 515 },
+          { x: 830, y: 435 },
+          { x: 650, y: 420 },
+          { x: 465, y: 435 },
+        ],
+      },
+    ],
+  };
+  function npcEditorConfig() {
+    return editKind === "libraryNpc"
+      ? librarianNpcConfig
+      : editKind === "chapelNpc"
+        ? druidNpcConfig
+        : bricNpcConfig;
+  }
+  const keys = new Set();
+  const keyMap = {
+    w: "up",
+    arrowup: "up",
+    s: "down",
+    arrowdown: "down",
+    a: "left",
+    arrowleft: "left",
+    d: "right",
+    arrowright: "right",
+  };
+  let history = [];
+  let interactionMaps = {
+      library: [],
+      outside: [],
+      house: [],
+      forest: [],
+      chapel: [],
+    },
+    interactionSelected = null,
+    interactionDrag = false;
+  function assignActiveShapes() {
+    if (editKind === "interactions") return;
+    if (editKind === "collision") mapShapes[mapWorld] = shapes;
+    else if (editKind === "occlusion") occlusionMaps[mapWorld] = shapes;
+    else if (editKind === "doors") doorMaps[mapWorld] = shapes;
+  }
+  function ensureDoorMap(map) {
+    if (!Array.isArray(doorMaps[map]))
+      doorMaps[map] = structuredClone(initialDoors[map] || []);
+    if (
+      (map === "forest" || map === "chapel") &&
+      !doorMaps[map].length &&
+      initialDoors[map]?.length
+    )
+      doorMaps[map] = structuredClone(initialDoors[map]);
+    return doorMaps[map];
+  }
+  function snapshot() {
+    history.push(JSON.stringify(shapes));
+    if (history.length > 50) history.shift();
+  }
+  function undo() {
+    if (!history.length) return;
+    shapes = JSON.parse(history.pop());
+    assignActiveShapes();
+    selected = shapes.at(-1)?.id ?? null;
+    renderList();
+    saveLocal();
+    draw();
+  }
+  function normalizeCharacterSettings(raw) {
+    const out = structuredClone(initialCharacterSettings),
+      maps = ["library", "outside", "house", "forest", "chapel"];
+    if (raw && raw.traveler?.library) {
+      for (const ch of ["traveler", "eryndor", "nox", "master"])
+        if (raw[ch])
+          for (const mp of maps) if (raw[ch][mp]) out[ch][mp] = raw[ch][mp];
+      if (!raw.master) out.master = structuredClone(raw.nox || raw.traveler);
+      return out;
+    }
+    if (raw && typeof raw === "object") {
+      for (const ch of ["traveler", "eryndor", "nox", "master"])
+        for (const mp of maps) {
+          const old = raw[mp];
+          if (old) {
+            const radius = Number(old.hitbox) || 8;
+            out[ch][mp] = {
+              scale: Number(old.scale) || 1,
+              hitbox: {
+                shape: "ellipse",
+                width: radius * 2,
+                height: radius * 2,
+                offsetX: 0,
+                offsetY: 0,
+              },
+            };
+          }
+        }
+    }
+    return out;
+  }
+  function getEditorCharacterConfig() {
+    return characterSettings[previewCharacter][mapWorld];
+  }
+  function syncCharacterControls() {
+    const cfg = getEditorCharacterConfig(),
+      h = cfg.hitbox;
+    $("previewCharacter").value = previewCharacter;
+    $("characterScale").value = Math.round((Number(cfg.scale) || 1) * 100);
+    $("hitboxShape").value = h.shape || "ellipse";
+    $("hitboxWidth").value = Math.round(Number(h.width) || 16);
+    $("hitboxHeight").value = Math.round(Number(h.height) || 16);
+    $("hitboxOffsetX").value = Math.round(Number(h.offsetX) || 0);
+    $("hitboxOffsetY").value = Math.round(Number(h.offsetY) || 0);
+    $("spawnMap").value = playerSpawn.map;
+    $("spawnX").value = playerSpawn.x;
+    $("spawnY").value = playerSpawn.y;
+  }
+
+  for(const [key,label] of Object.entries(parent.menus)) $("destination").add(new Option(label,key));
+  $("destination").onchange=()=>{
+    const q=interactionMaps[mapWorld]?.[interactionSelected];
+    if(!q) return;
+    q.menu=$("destination").value||"choose";
+    if(q.menu!=="choose" && /^Interação \d+$/.test(q.name))q.name=parent.menus[q.menu];
+    saveLocal();renderList();draw();
+  };
+  function saveLocal(){
+    assignActiveShapes();
+    $("saveStatus").textContent="Rascunho · salve para publicar";
+  }
+  {
+    const stored=parent.editorState();
+    if (stored) {
+      const data = stored;
+      if (data && data.collisions && data.occluders) {
+        mapShapes = data.collisions;
+        occlusionMaps = data.occluders;
+        doorMaps = {
+          ...structuredClone(initialDoors),
+          ...(data.doors || {}),
+        };
+        for (const map of Object.keys(initialDoors)) ensureDoorMap(map);
+        bricNpcConfig = data.bricNpc || bricNpcConfig;
+        librarianNpcConfig = data.librarianNpc || librarianNpcConfig;
+        druidNpcConfig = data.druidNpc || druidNpcConfig;
+        interactionMaps = data.interactions || interactionMaps;
+        characterSettings = normalizeCharacterSettings(data.character);
+        playerSpawn = data.playerSpawn || playerSpawn;
+        mapShapes.house = mapShapes.house || structuredClone(initialHouse);
+        mapShapes.forest = mapShapes.forest || structuredClone(initialForest);
+        mapShapes.chapel = mapShapes.chapel || structuredClone(initialChapel);
+        occlusionMaps.house = occlusionMaps.house || [];
+        occlusionMaps.forest =
+          occlusionMaps.forest || structuredClone(initialForestOcclusion);
+        occlusionMaps.chapel =
+          occlusionMaps.chapel || structuredClone(initialChapelOcclusion);
+        shapes =
+          editKind === "collision"
+            ? mapShapes[mapWorld]
+            : editKind === "occlusion"
+              ? occlusionMaps[mapWorld]
+              : doorMaps[mapWorld];
+      }
+    }
+  }
+  function id() {
+    return (
+      "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
+    );
+  }
+  function fitCanvas() {
+    canvas.style.width = W * zoom + "px";
+    canvas.style.height = H * zoom + "px";
+  }
+  fitCanvas();
+  function toWorld(e) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) / zoom,
+      y: (e.clientY - r.top) / zoom,
+    };
+  }
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+  function shapeById(id) {
+    return shapes.find((s) => s.id === id);
+  }
+  function pointInPoly(x, y, pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i],
+        b = pts[j];
+      if (
+        a.y > y !== b.y > y &&
+        x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x
+      )
+        inside = !inside;
+    }
+    return inside;
+  }
+  function distanceSegment(p, a, b) {
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      l = dx * dx + dy * dy;
+    if (!l) return Math.hypot(p.x - a.x, p.y - a.y);
+    const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l, 0, 1);
+    return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  }
+  function contains(s, p, pad = 0) {
+    if (s.type === "rect")
+      return (
+        p.x >= s.x - pad &&
+        p.x <= s.x + s.w + pad &&
+        p.y >= s.y - pad &&
+        p.y <= s.y + s.h + pad
+      );
+    if (pointInPoly(p.x, p.y, s.points)) return true;
+    return (
+      pad > 0 &&
+      s.points.some(
+        (a, i) =>
+          distanceSegment(p, a, s.points[(i + 1) % s.points.length]) <= pad,
+      )
+    );
+  }
+  function hitShape(p) {
+    for (let i = shapes.length - 1; i >= 0; i--)
+      if (contains(shapes[i], p, 2)) return shapes[i];
+    return null;
+  }
+  function rectHandles(s) {
+    return [
+      { x: s.x, y: s.y, k: "nw" },
+      { x: s.x + s.w / 2, y: s.y, k: "n" },
+      { x: s.x + s.w, y: s.y, k: "ne" },
+      { x: s.x + s.w, y: s.y + s.h / 2, k: "e" },
+      { x: s.x + s.w, y: s.y + s.h, k: "se" },
+      { x: s.x + s.w / 2, y: s.y + s.h, k: "s" },
+      { x: s.x, y: s.y + s.h, k: "sw" },
+      { x: s.x, y: s.y + s.h / 2, k: "w" },
+    ];
+  }
+  function handleHit(s, p) {
+    if (!s) return null;
+    const pts =
+      s.type === "rect"
+        ? rectHandles(s)
+        : s.points.map((v, i) => ({ ...v, k: "v" + i }));
+    return pts.find((h) => Math.hypot(h.x - p.x, h.y - p.y) < 9 / zoom) || null;
+  }
+  function addShape(s) {
+    snapshot();
+    shapes.push(s);
+    selected = s.id;
+    renderList();
+    saveLocal();
+    draw();
+  }
+  function deleteSelected() {
+    if (!selected) return;
+    snapshot();
+    shapes = shapes.filter((s) => s.id !== selected);
+    selected = null;
+    renderList();
+    saveLocal();
+    draw();
+  }
+  function renderList() {
+    if (editKind === "interactions") {
+      const a = interactionMaps[mapWorld] || [];
+      $("shapeCount").textContent = a.length;
+      $("shapeList").innerHTML = "";
+      a.forEach((q, i) => {
+        const b = document.createElement("button");
+        b.className =
+          "shapeItem" + (i === interactionSelected ? " selected" : "");
+        b.textContent = (q.name || "Interação")+" · "+(parent.menus[parent.resolveMenu(q)]||"Menus");
+        b.onclick = () => {
+          interactionSelected = i;
+          $("shapeName").disabled = false;
+          $("shapeName").value = q.name || "";
+          draw();
+          renderList();
+        };
+        $("shapeList").append(b);
+      });
+      const q = a[interactionSelected];
+      $("interactionSettings").hidden = !q;
+      if(q) $("destination").value=parent.resolveMenu(q);
+      if (q) $("interactionRadius").value = q.radius || 70;
+      $("shapeName").disabled = !q;
+      $("shapeName").value = q?.name || "";
+      $("coordinates").textContent = q
+        ? `X ${Math.round(q.x)} · Y ${Math.round(q.y)}`
+        : "Clique no mapa para criar um ponto de interação.";
+      return;
+    }
+    if (
+      editKind === "bricNpc" ||
+      editKind === "libraryNpc" ||
+      editKind === "chapelNpc"
+    ) {
+      $("shapeCount").textContent = npcEditorConfig().routes.length;
+      renderBricRoutes();
+      $("shapeList").innerHTML = "";
+      updateInspector();
+      return;
+    }
+    $("shapeCount").textContent = shapes.length;
+    $("shapeList").innerHTML = "";
+    shapes.forEach((s, i) => {
+      const b = document.createElement("button");
+      b.className = "shapeItem" + (s.id === selected ? " selected" : "");
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      const label = document.createElement("span");
+      label.className = "shapeLabel";
+      label.textContent =
+        s.name || `${s.type === "rect" ? "Retângulo" : "Polígono"} ${i + 1}`;
+      const meta = document.createElement("small");
+      meta.textContent = s.type === "rect" ? "RET" : "POL";
+      b.append(dot, label, meta);
+      b.onclick = () => {
+        selected = s.id;
+        renderList();
+        updateInspector();
+        draw();
+      };
+      $("shapeList").append(b);
+    });
+    updateInspector();
+  }
+  function updateInspector() {
+    const s = shapeById(selected);
+    $("shapeName").disabled = !s;
+    $("shapeName").value = s?.name || "";
+    $("doorSettings").hidden = editKind !== "doors" || !s;
+    if (!s) {
+      $("coordinates").textContent =
+        editKind === "doors"
+          ? "Selecione uma porta ou desenhe um retângulo de entrada/saída."
+          : "Selecione uma área para ver suas coordenadas.";
+      return;
+    }
+    $("coordinates").textContent =
+      s.type === "rect"
+        ? `X: ${Math.round(s.x)} · Y: ${Math.round(s.y)} · L: ${Math.round(s.w)} · A: ${Math.round(s.h)}`
+        : `Polígono com ${s.points.length} pontos · ${s.points.map((p) => `(${Math.round(p.x)}, ${Math.round(p.y)})`).join(" ")}`;
+    if (editKind === "doors") {
+      $("doorTarget").value = s.targetMap || "outside";
+      $("doorSpawnX").value = Math.round(s.spawnX ?? 640);
+      $("doorSpawnY").value = Math.round(s.spawnY ?? 360);
+    }
+  }
+
+  function drawOccluders(items, image) {
+    const rx = image.naturalWidth / W,
+      ry = image.naturalHeight / H;
+    for (const s of items || []) {
+      const pts =
+        s.type === "rect"
+          ? [
+              { x: s.x, y: s.y },
+              { x: s.x + s.w, y: s.y },
+              { x: s.x + s.w, y: s.y + s.h },
+              { x: s.x, y: s.y + s.h },
+            ]
+          : s.points;
+      const xs = pts.map((p) => p.x),
+        ys = pts.map((p) => p.y),
+        x = Math.max(0, Math.min(...xs)),
+        y = Math.max(0, Math.min(...ys)),
+        r = Math.min(W, Math.max(...xs)),
+        b = Math.min(H, Math.max(...ys)),
+        w = r - x,
+        h = b - y;
+      if (w <= 0 || h <= 0) continue;
+      ctx.save();
+      ctx.beginPath();
+      if (s.type === "rect") ctx.rect(s.x, s.y, s.w, s.h);
+      else {
+        pts.forEach((p, i) =>
+          i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y),
+        );
+        ctx.closePath();
+      }
+      ctx.clip();
+      ctx.drawImage(image, x * rx, y * ry, w * rx, h * ry, x, y, w, h);
+      ctx.restore();
+    }
+  }
+  function drawShape(s, isSelected = false) {
+    ctx.save();
+    ctx.fillStyle =
+      editKind === "collision"
+        ? `rgba(239,95,80,${opacity})`
+        : editKind === "occlusion"
+          ? `rgba(65,190,210,${opacity})`
+          : `rgba(240,190,55,${opacity})`;
+    ctx.strokeStyle = isSelected
+      ? "#fff1a8"
+      : editKind === "collision"
+        ? "#f07868"
+        : editKind === "occlusion"
+          ? "#55d4e2"
+          : "#f2c855";
+    ctx.lineWidth = isSelected ? 3 : 2;
+    ctx.setLineDash(isSelected ? [] : [7, 4]);
+    ctx.beginPath();
+    if (s.type === "rect") ctx.rect(s.x, s.y, s.w, s.h);
+    else {
+      s.points.forEach((p, i) =>
+        i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y),
+      );
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (showLabels) {
+      const x =
+          s.type === "rect"
+            ? s.x + 5
+            : Math.min(...s.points.map((p) => p.x)) + 5,
+        y =
+          s.type === "rect"
+            ? s.y + 15
+            : Math.min(...s.points.map((p) => p.y)) + 15;
+      ctx.font = "bold 12px system-ui";
+      const name =
+        s.name ||
+        (editKind === "collision"
+          ? "Colisão"
+          : editKind === "occlusion"
+            ? "Camada à frente"
+            : "Porta");
+      const label =
+        editKind === "doors" ? `${name} → ${s.targetMap || "?"}` : name;
+      const width = ctx.measureText(label).width + 10;
+      ctx.fillStyle = "#21140fd9";
+      ctx.fillRect(x - 3, y - 12, width, 17);
+      ctx.fillStyle = "#ffe7c1";
+      ctx.fillText(label, x + 2, y);
+    }
+    if (isSelected) {
+      const pts = s.type === "rect" ? rectHandles(s) : s.points;
+      pts.forEach((p) => {
+        ctx.fillStyle = "#ffe09a";
+        ctx.strokeStyle = "#4c311e";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+        ctx.strokeRect(p.x - 4, p.y - 4, 8, 8);
+      });
+    }
+    ctx.restore();
+  }
+  function editorPlayerConfig() {
+    return characterSettings[previewCharacter][mapWorld];
+  }
+  function editorHitboxAt(x, y) {
+    const raw = editorPlayerConfig().hitbox;
+    const w = clamp(Number(raw.width) || 16, 2, 120),
+      h = clamp(Number(raw.height) || 16, 2, 120),
+      cx = x + (Number(raw.offsetX) || 0),
+      cy = y + (Number(raw.offsetY) || 0);
+    return {
+      shape: raw.shape === "rect" ? "rect" : "ellipse",
+      cx,
+      cy,
+      width: w,
+      height: h,
+      left: cx - w / 2,
+      right: cx + w / 2,
+      top: cy - h / 2,
+      bottom: cy + h / 2,
+    };
+  }
+  function editorSegmentsIntersect(a, b, c, d) {
+    const cross = (p, q, r) =>
+        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x),
+      on = (p, q, r) =>
+        Math.abs(cross(p, q, r)) < 1e-8 &&
+        r.x >= Math.min(p.x, q.x) - 1e-8 &&
+        r.x <= Math.max(p.x, q.x) + 1e-8 &&
+        r.y >= Math.min(p.y, q.y) - 1e-8 &&
+        r.y <= Math.max(p.y, q.y) + 1e-8,
+      o1 = cross(a, b, c),
+      o2 = cross(a, b, d),
+      o3 = cross(c, d, a),
+      o4 = cross(c, d, b);
+    return (
+      (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) &&
+        ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) ||
+      on(a, b, c) ||
+      on(a, b, d) ||
+      on(c, d, a) ||
+      on(c, d, b)
+    );
+  }
+  function editorPlayerHitsShape(h, s) {
+    if (s.type === "rect") {
+      if (h.shape === "rect")
+        return (
+          h.left < s.x + s.w &&
+          h.right > s.x &&
+          h.top < s.y + s.h &&
+          h.bottom > s.y
+        );
+      const qx = clamp(h.cx, s.x, s.x + s.w),
+        qy = clamp(h.cy, s.y, s.y + s.h);
+      return (
+        ((h.cx - qx) / (h.width / 2)) ** 2 +
+          ((h.cy - qy) / (h.height / 2)) ** 2 <=
+        1
+      );
+    }
+    const pts = s.points;
+    if (!Array.isArray(pts) || pts.length < 3) return false;
+    if (h.shape === "ellipse") {
+      const norm = (p) => ({
+        x: (p.x - h.cx) / (h.width / 2),
+        y: (p.y - h.cy) / (h.height / 2),
+      });
+      if (
+        pointInPolygon2(h.cx, h.cy, pts) ||
+        pts.some((p) => {
+          const q = norm(p);
+          return q.x * q.x + q.y * q.y <= 1;
+        })
+      )
+        return true;
+      return pts.some(
+        (a, i) =>
+          distanceSegment(
+            { x: 0, y: 0 },
+            norm(a),
+            norm(pts[(i + 1) % pts.length]),
+          ) <= 1,
+      );
+    }
+    const corners = [
+      { x: h.left, y: h.top },
+      { x: h.right, y: h.top },
+      { x: h.right, y: h.bottom },
+      { x: h.left, y: h.bottom },
+    ];
+    if (
+      corners.some((p) => pointInPolygon2(p.x, p.y, pts)) ||
+      pts.some(
+        (p) =>
+          p.x >= h.left && p.x <= h.right && p.y >= h.top && p.y <= h.bottom,
+      )
+    )
+      return true;
+    return pts.some((a, i) =>
+      corners.some((c, j) =>
+        editorSegmentsIntersect(
+          a,
+          pts[(i + 1) % pts.length],
+          c,
+          corners[(j + 1) % 4],
+        ),
+      ),
+    );
+  }
+  function editorHitboxHandles(h) {
+    return [
+      { x: h.left, y: h.top, k: "nw" },
+      { x: h.right, y: h.top, k: "ne" },
+      { x: h.right, y: h.bottom, k: "se" },
+      { x: h.left, y: h.bottom, k: "sw" },
+    ];
+  }
+  function drawEditorCharacter() {
+    const cfg = editorPlayerConfig(),
+      size = clamp(Number(cfg.scale) || 1, 0.5, 3),
+      dw = 39 * size,
+      dh = 48 * size,
+      x = player.x - dw / 2,
+      y = player.y - dh + 2;
+    if (previewCharacter === "traveler") {
+      if (hero.complete && hero.naturalWidth) ctx.drawImage(hero, x, y, dw, dh);
+    } else {
+      const sheet =
+        previewCharacter === "eryndor"
+          ? eryndorSheet
+          : previewCharacter === "nox"
+            ? noxSheet
+            : masterSheet;
+      if (sheet.complete && sheet.naturalWidth) {
+        const cw = sheet.naturalWidth / 8,
+          ch = sheet.naturalHeight / 4,
+          col = player.moving
+            ? Math.floor(player.walk * 8) % 4
+            : 6 + (Math.floor(performance.now() / 650) % 2),
+          row = { down: 0, left: 1, right: 2, up: 3 }[player.dir] ?? 0;
+        ctx.drawImage(sheet, col * cw, row * ch, cw, ch, x, y, dw, dh);
+      }
+    }
+    const h = editorHitboxAt(player.x, player.y);
+    ctx.save();
+    ctx.fillStyle = "rgba(52,201,230,.17)";
+    ctx.strokeStyle = "#69e2f5";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    if (h.shape === "rect") ctx.rect(h.left, h.top, h.width, h.height);
+    else ctx.ellipse(h.cx, h.cy, h.width / 2, h.height / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    editorHitboxHandles(h).forEach((p) => {
+      ctx.fillStyle = "#fff0ad";
+      ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+      ctx.strokeRect(p.x - 4, p.y - 4, 8, 8);
+    });
+    ctx.restore();
+  }
+  function drawHero() {
+    drawEditorCharacter();
+  }
+  function syncBricControls() {
+    const h = npcEditorConfig().hitbox;
+    $("npcEditorTitle").textContent =
+      editKind === "libraryNpc"
+        ? "NPC Bibliotecária · Biblioteca"
+        : editKind === "chapelNpc"
+          ? "NPC Druida · Cabana"
+          : "NPC Bric · Casa";
+    $("npcEditorHelp").textContent =
+      editKind === "libraryNpc"
+        ? "Ajuste sprite, hitbox e rotas da bibliotecária. Pausas aleatórias de 0,5 a 4 segundos."
+        : editKind === "chapelNpc"
+          ? "Ajuste sprite, hitbox e rotas da druida. Pausas aleatórias de 0,5 a 4 segundos."
+          : "Ajuste sprite, hitbox e rotas do Bric. Pausas aleatórias de 0,5 a 4 segundos.";
+    $("npcSpriteWidth").value = npcEditorConfig().spriteWidth || 58;
+    $("npcSpriteHeight").value = npcEditorConfig().spriteHeight || 66;
+    $("bricHitboxShape").value = h.shape || "ellipse";
+    $("bricHitboxWidth").value = h.width;
+    $("bricHitboxHeight").value = h.height;
+    $("bricHitboxOffsetX").value = h.offsetX;
+    $("bricHitboxOffsetY").value = h.offsetY;
+    $("bricSpawnX").value = Math.round(npcEditorConfig().spawn.x);
+    $("bricSpawnY").value = Math.round(npcEditorConfig().spawn.y);
+    $("finishBricRoute").disabled =
+      !bricRouteDraft || bricRouteDraft.length < 2;
+    $("cancelBricRoute").disabled = !bricRouteDraft;
+  }
+  function drawBricEditor() {
+    const c = npcEditorConfig();
+    for (let i = 0; i < c.routes.length; i++) {
+      const r = c.routes[i];
+      if (!r.points?.length) continue;
+      ctx.beginPath();
+      r.points.forEach((p, j) =>
+        j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y),
+      );
+      ctx.strokeStyle = i === bricRouteSelected ? "#ffcf68" : "#61d9e8";
+      ctx.lineWidth = i === bricRouteSelected ? 5 : 3;
+      ctx.setLineDash(i === bricRouteSelected ? [] : [9, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      r.points.forEach((p, j) => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = i === bricRouteSelected ? "#ffe1a0" : "#83e6ed";
+        ctx.fill();
+        ctx.strokeStyle = "#261a12";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = "#19130f";
+        ctx.font = "10px system-ui";
+        ctx.fillText(String(j + 1), p.x + 8, p.y - 7);
+      });
+    }
+    if (bricRouteDraft) {
+      ctx.beginPath();
+      bricRouteDraft.forEach((p, j) =>
+        j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y),
+      );
+      ctx.strokeStyle = "#fff08a";
+      ctx.lineWidth = 4;
+      ctx.setLineDash([8, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      bricRouteDraft.forEach((p) => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#fff08a";
+        ctx.fill();
+      });
+    }
+    const x = c.spawn.x,
+      y = c.spawn.y,
+      dw = +c.spriteWidth || 58,
+      dh = +c.spriteHeight || 66,
+      im =
+        editKind === "libraryNpc"
+          ? librarianNpcSheet
+          : editKind === "chapelNpc"
+            ? druidNpcSheet
+            : bricNpcSheet;
+    if (im.complete && im.naturalWidth) {
+      const cw = im.naturalWidth / 8,
+        ch = im.naturalHeight / 4,
+        col = 6 + (Math.floor(performance.now() / 500) % 2);
+      ctx.drawImage(im, col * cw, 0, cw, ch, x - dw / 2, y - dh + 2, dw, dh);
+    }
+    const h = c.hitbox,
+      cx = x + (+h.offsetX || 0),
+      cy = y + (+h.offsetY || 0);
+    ctx.save();
+    ctx.strokeStyle = "#ffeb78";
+    ctx.fillStyle = "#ffe76735";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    if (h.shape === "rect")
+      ctx.rect(cx - h.width / 2, cy - h.height / 2, h.width, h.height);
+    else ctx.ellipse(cx, cy, h.width / 2, h.height / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const p of [
+      { x: cx - h.width / 2, y: cy - h.height / 2 },
+      { x: cx + h.width / 2, y: cy + h.height / 2 },
+    ]) {
+      ctx.fillStyle = "#fff2a1";
+      ctx.fillRect(p.x - 5, p.y - 5, 10, 10);
+    }
+    ctx.restore();
+  }
+  function renderBricRoutes() {
+    const box = $("bricRouteList");
+    if (!box) return;
+    box.innerHTML = "";
+    npcEditorConfig().routes.forEach((r, i) => {
+      const b = document.createElement("button");
+      b.className = "shapeItem" + (i === bricRouteSelected ? " selected" : "");
+      b.textContent = `Caminho ${i + 1} · ${r.points.length} pontos`;
+      b.onclick = () => {
+        bricRouteSelected = i;
+        draw();
+        renderBricRoutes();
+      };
+      box.append(b);
+    });
+  }
+  function drawDoorArrivalPreview() {
+    const s = editKind === "doors" ? shapeById(selected) : null;
+    if (!s || s.type !== "rect") return;
+    const map = s.targetMap || "outside",
+      images = {
+        library: bg,
+        outside: outsideBg,
+        house: houseBg,
+        forest: forestBg,
+        chapel: chapelBg,
+      },
+      titles = {
+        library: "Biblioteca",
+        outside: "Exterior",
+        house: "Casa do Bric",
+        forest: "Bosque dos Sussurros",
+        chapel: "Cabana investigativa",
+      },
+      img = images[map],
+      x = W - 266,
+      y = 14,
+      w = 252,
+      h = 166,
+      ix = x + 8,
+      iy = y + 29,
+      iw = w - 16,
+      ih = (iw * H) / W,
+      px = ix + (Math.max(0, Math.min(W, +s.spawnX || 0)) / W) * iw,
+      py = iy + (Math.max(0, Math.min(H, +s.spawnY || 0)) / H) * ih;
+    ctx.save();
+    ctx.fillStyle = "rgba(18,13,10,.94)";
+    ctx.strokeStyle = "#dfb875";
+    ctx.lineWidth = 2;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = "#ffe4b7";
+    ctx.font = "bold 12px system-ui";
+    ctx.fillText("CHEGADA · " + (titles[map] || map), x + 9, y + 19);
+    if (img?.complete && img.naturalWidth) ctx.drawImage(img, ix, iy, iw, ih);
+    ctx.strokeStyle = "#f23f38";
+    ctx.fillStyle = "#ffefdd";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(px, py, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px - 13, py);
+    ctx.lineTo(px + 13, py);
+    ctx.moveTo(px, py - 13);
+    ctx.lineTo(px, py + 13);
+    ctx.stroke();
+    ctx.fillStyle = "#fff4d9";
+    ctx.font = "bold 11px system-ui";
+    ctx.fillText(
+      `X ${Math.round(+s.spawnX || 0)} · Y ${Math.round(+s.spawnY || 0)}`,
+      x + 9,
+      y + h - 8,
+    );
+    ctx.restore();
+  }
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const mapImage =
+      mapWorld === "library"
+        ? bg
+        : mapWorld === "outside"
+          ? outsideBg
+          : mapWorld === "forest"
+            ? forestBg
+            : mapWorld === "chapel"
+              ? chapelBg
+              : houseBg;
+    if (editKind !== "inventory" && mapImage.complete && mapImage.naturalWidth)
+      ctx.drawImage(mapImage, 0, 0, W, H);
+    if (!preview && editKind === "interactions") {
+      (interactionMaps[mapWorld] || []).forEach((q, i) => {
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, +q.radius || 70, 0, Math.PI * 2);
+        ctx.strokeStyle = i === interactionSelected ? "#ffcf68" : "#61d9e888";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(q.x + (+q.radius || 70), q.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffe078";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = i === interactionSelected ? "#ffe078" : "#64d9e8";
+        ctx.fill();
+        ctx.strokeStyle = "#24180e";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = "#fff5dc";
+        ctx.font = "bold 13px system-ui";
+        ctx.fillText(q.name || "Interação", q.x + 14, q.y - 8);
+      });
+    } else if (!preview && editKind === "character") {
+      drawEditorCharacter();
+    } else if (
+      !preview &&
+      (editKind === "bricNpc" ||
+        editKind === "libraryNpc" ||
+        editKind === "chapelNpc")
+    ) {
+      drawBricEditor();
+    } else if (!preview) {
+      shapes.forEach((s) => drawShape(s, s.id === selected));
+      if (polyDraft.length) {
+        ctx.strokeStyle = "#f8d48f";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        polyDraft.forEach((p, i) =>
+          i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y),
+        );
+        ctx.stroke();
+        ctx.setLineDash([]);
+        polyDraft.forEach((p) => {
+          ctx.fillStyle = "#ffe09a";
+          ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+        });
+      }
+      if (draft) {
+        ctx.fillStyle = "rgba(239,95,80,.35)";
+        ctx.strokeStyle = "#ffe09a";
+        ctx.lineWidth = 2;
+        ctx.fillRect(draft.x, draft.y, draft.w, draft.h);
+        ctx.strokeRect(draft.x, draft.y, draft.w, draft.h);
+      }
+    } else drawHero();
+    if (!preview && editKind === "doors") drawDoorArrivalPreview();
+  }
+  function finishPolygon() {
+    if (editKind === "doors") {
+      alert(
+        "Portas usam retângulos. Escolha Retângulo para marcar a entrada ou saída.",
+      );
+      return;
+    }
+    if (polyDraft.length < 3) {
+      alert("Marque pelo menos 3 pontos para concluir o polígono.");
+      return;
+    }
+    addShape({
+      id: id(),
+      name:
+        editKind === "collision"
+          ? `Polígono ${shapes.length + 1}`
+          : `Camada ${shapes.length + 1}`,
+      type: "poly",
+      points: polyDraft.map((p) => ({ x: p.x, y: p.y })),
+    });
+    polyDraft = [];
+    setPolyButtons();
+    draw();
+  }
+  function setPolyButtons() {
+    $("finishPoly").disabled = polyDraft.length < 3;
+    $("cancelPoly").disabled = !polyDraft.length;
+  }
+  function setTool(t) {
+    tool = t;
+    document
+      .querySelectorAll("[data-tool]")
+      .forEach((b) => b.classList.toggle("active", b.dataset.tool === t));
+    canvas.style.cursor =
+      t === "select" ? "default" : t === "poly" ? "crosshair" : "crosshair";
+  }
+  document.querySelectorAll("[data-tool]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (polyDraft.length) polyDraft = [];
+        setPolyButtons();
+        setTool(b.dataset.tool);
+        draw();
+      }),
+  );
+  canvas.addEventListener("pointerdown", (e) => {
+    if (preview) return;
+    const p = toWorld(e);
+    canvas.setPointerCapture(e.pointerId);
+    if (editKind === "interactions") {
+      const list =
+          interactionMaps[mapWorld] || (interactionMaps[mapWorld] = []),
+        handle = list
+          .map((q, i) => ({
+            i,
+            d: Math.abs(Math.hypot(p.x - q.x, p.y - q.y) - (+q.radius || 70)),
+          }))
+          .sort((a, b) => a.d - b.d)[0],
+        hit = list
+          .map((q, i) => ({ i, d: Math.hypot(q.x - p.x, q.y - p.y) }))
+          .sort((a, b) => a.d - b.d)[0];
+      if (handle && handle.d < 14 / zoom) {
+        interactionSelected = handle.i;
+        interactionDrag = "resize";
+      } else if (hit && hit.d < 18 / zoom) {
+        interactionSelected = hit.i;
+        interactionDrag = "move";
+      } else {
+        list.push({
+          x: p.x,
+          y: p.y,
+          radius: 70,
+          name: "Interação " + (list.length + 1),
+        });
+        interactionSelected = list.length - 1;
+        interactionDrag = "move";
+      }
+      $("shapeName").disabled = false;
+      $("shapeName").value = list[interactionSelected].name;
+      $("interactionSettings").hidden = false;
+      $("interactionRadius").value = list[interactionSelected].radius || 70;
+      saveLocal();
+      renderList();
+      draw();
+      return;
+    }
+    if (
+      editKind === "bricNpc" ||
+      editKind === "libraryNpc" ||
+      editKind === "chapelNpc"
+    ) {
+      if (bricRouteDraft) {
+        bricRouteDraft.push(p);
+        syncBricControls();
+        draw();
+        return;
+      }
+      const route = npcEditorConfig().routes[bricRouteSelected],
+        pt = route?.points
+          ?.map((q, i) => ({ q, i, d: Math.hypot(q.x - p.x, q.y - p.y) }))
+          .sort((a, b) => a.d - b.d)[0];
+      if (pt && pt.d < 16 / zoom) {
+        bricNpcDrag = { kind: "routePoint", index: pt.i };
+        return;
+      }
+      const c = npcEditorConfig(),
+        h = c.hitbox,
+        cx = c.spawn.x + (+h.offsetX || 0),
+        cy = c.spawn.y + (+h.offsetY || 0),
+        nw =
+          Math.hypot(p.x - (cx + h.width / 2), p.y - (cy + h.height / 2)) <
+          12 / zoom;
+      if (nw) {
+        bricNpcDrag = {
+          kind: "resize",
+          start: p,
+          width: h.width,
+          height: h.height,
+        };
+        return;
+      }
+      const inside =
+        h.shape === "rect"
+          ? p.x >= cx - h.width / 2 &&
+            p.x <= cx + h.width / 2 &&
+            p.y >= cy - h.height / 2 &&
+            p.y <= cy + h.height / 2
+          : ((p.x - cx) / (h.width / 2)) ** 2 +
+              ((p.y - cy) / (h.height / 2)) ** 2 <=
+            1;
+      if (inside) {
+        bricNpcDrag = { kind: "hitbox", last: p };
+        return;
+      }
+      bricNpcDrag = { kind: "spawn" };
+      c.spawn = { x: p.x, y: p.y };
+      syncBricControls();
+      draw();
+      return;
+    }
+    if (editKind === "character") {
+      const h = editorHitboxAt(player.x, player.y),
+        handles = editorHitboxHandles(h),
+        near = handles.find((q) => Math.hypot(q.x - p.x, q.y - p.y) < 11);
+      if (near) {
+        drag = {
+          kind: "character-resize",
+          handle: near.k,
+          last: p,
+          start: p,
+          origin: { width: h.width, height: h.height },
+        };
+      } else if (
+        h.shape === "rect"
+          ? p.x >= h.left && p.x <= h.right && p.y >= h.top && p.y <= h.bottom
+          : Math.hypot(
+              (p.x - h.cx) / (h.width / 2),
+              (p.y - h.cy) / (h.height / 2),
+            ) <= 1
+      ) {
+        drag = { kind: "character-hitbox-move", last: p };
+      } else {
+        drag = { kind: "character-anchor", last: p };
+        player.x = p.x;
+        player.y = p.y;
+      }
+      draw();
+      return;
+    }
+    if (tool === "rect") {
+      draft = { x: p.x, y: p.y, w: 0, h: 0, start: p };
+      draw();
+      return;
+    }
+    if (tool === "poly") {
+      polyDraft.push(p);
+      setPolyButtons();
+      draw();
+      return;
+    }
+    const s = shapeById(selected),
+      h = s ? handleHit(s, p) : null;
+    if (h) {
+      snapshot();
+      if (h.k[0] === "v")
+        drag = { kind: "vertex", id: s.id, index: +h.k.slice(1) };
+      else
+        drag = {
+          kind: "resize",
+          id: s.id,
+          handle: h.k,
+          origin: JSON.parse(JSON.stringify(s)),
+        };
+      return;
+    }
+    const hit = hitShape(p);
+    selected = hit?.id ?? null;
+    if (hit) {
+      const hv = handleHit(hit, p);
+      if (hv) {
+        snapshot();
+        drag = {
+          kind: hv.k[0] === "v" ? "vertex" : "resize",
+          id: hit.id,
+          index: +hv.k.slice(1),
+          handle: hv.k,
+          origin: JSON.parse(JSON.stringify(hit)),
+        };
+      } else {
+        snapshot();
+        drag = { kind: "move", id: hit.id, last: p };
+      }
+    }
+    renderList();
+    draw();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (preview) return;
+    const p = toWorld(e);
+    if (editKind === "interactions" && interactionDrag) {
+      const q = interactionMaps[mapWorld]?.[interactionSelected];
+      if (q) {
+        if (interactionDrag === "resize")
+          q.radius = Math.max(
+            20,
+            Math.min(240, Math.hypot(p.x - q.x, p.y - q.y)),
+          );
+        else {
+          q.x = p.x;
+          q.y = p.y;
+        }
+        saveLocal();
+        draw();
+      }
+      return;
+    }
+    if (
+      bricNpcDrag &&
+      (editKind === "bricNpc" ||
+        editKind === "libraryNpc" ||
+        editKind === "chapelNpc")
+    ) {
+      const c = npcEditorConfig(),
+        h = c.hitbox;
+      if (bricNpcDrag.kind === "spawn") c.spawn = { x: p.x, y: p.y };
+      else if (bricNpcDrag.kind === "routePoint") {
+        const q = c.routes[bricRouteSelected]?.points[bricNpcDrag.index];
+        if (q) {
+          q.x = p.x;
+          q.y = p.y;
+        }
+      } else if (bricNpcDrag.kind === "hitbox") {
+        h.offsetX = (+h.offsetX || 0) + p.x - bricNpcDrag.last.x;
+        h.offsetY = (+h.offsetY || 0) + p.y - bricNpcDrag.last.y;
+        bricNpcDrag.last = p;
+      } else if (bricNpcDrag.kind === "resize") {
+        h.width = clamp(
+          bricNpcDrag.width + (p.x - bricNpcDrag.start.x) * 2,
+          2,
+          120,
+        );
+        h.height = clamp(
+          bricNpcDrag.height + (p.y - bricNpcDrag.start.y) * 2,
+          2,
+          120,
+        );
+      }
+      syncBricControls();
+      draw();
+      return;
+    }
+    if (drag && editKind === "character") {
+      const cfg = getEditorCharacterConfig(),
+        h = cfg.hitbox,
+        dx = p.x - drag.last.x,
+        dy = p.y - drag.last.y;
+      if (drag.kind === "character-anchor") {
+        player.x = p.x;
+        player.y = p.y;
+      } else if (drag.kind === "character-hitbox-move") {
+        h.offsetX = (Number(h.offsetX) || 0) + dx;
+        h.offsetY = (Number(h.offsetY) || 0) + dy;
+        syncCharacterControls();
+      } else if (drag.kind === "character-resize") {
+        const sx = drag.handle.includes("e") ? 1 : -1,
+          sy = drag.handle.includes("s") ? 1 : -1;
+        h.width = clamp(
+          drag.origin.width + sx * (p.x - (drag.start?.x ?? p.x)) * 2,
+          2,
+          120,
+        );
+        h.height = clamp(
+          drag.origin.height + sy * (p.y - (drag.start?.y ?? p.y)) * 2,
+          2,
+          120,
+        );
+        syncCharacterControls();
+      }
+      drag.last = p;
+      draw();
+      return;
+    }
+    if (draft) {
+      draft.w = p.x - draft.start.x;
+      draft.h = p.y - draft.start.y;
+      draw();
+      return;
+    }
+    if (!drag) return;
+    const s = shapeById(drag.id);
+    if (!s) return;
+    if (drag.kind === "move") {
+      const dx = p.x - drag.last.x,
+        dy = p.y - drag.last.y;
+      if (s.type === "rect") {
+        s.x += dx;
+        s.y += dy;
+      } else
+        s.points.forEach((v) => {
+          v.x += dx;
+          v.y += dy;
+        });
+      drag.last = p;
+    }
+    if (drag.kind === "vertex") {
+      if (s.type === "poly" && s.points[drag.index])
+        s.points[drag.index] = { x: p.x, y: p.y };
+    }
+    if (drag.kind === "resize" && s.type === "rect") {
+      const o = drag.origin,
+        k = drag.handle;
+      let l = o.x,
+        r = o.x + o.w,
+        t = o.y,
+        b = o.y + o.h;
+      if (k.includes("w")) l = p.x;
+      if (k.includes("e")) r = p.x;
+      if (k.includes("n")) t = p.y;
+      if (k.includes("s")) b = p.y;
+      s.x = Math.min(l, r);
+      s.y = Math.min(t, b);
+      s.w = Math.max(4, Math.abs(r - l));
+      s.h = Math.max(4, Math.abs(b - t));
+    }
+    updateInspector();
+    draw();
+  });
+  function finishRect() {
+    const d = draft;
+    draft = null;
+    if (!d) return;
+    let x = Math.min(d.x, d.x + d.w),
+      y = Math.min(d.y, d.y + d.h),
+      w = Math.abs(d.w),
+      h = Math.abs(d.h);
+    if (w < 5 || h < 5) {
+      draw();
+      return;
+    }
+    if (editKind === "doors") {
+      const targetMap =
+          mapWorld === "library"
+            ? "outside"
+            : mapWorld === "outside"
+              ? "house"
+              : mapWorld === "forest"
+                ? "outside"
+                : mapWorld === "chapel"
+                  ? "forest"
+                  : "outside",
+        dest =
+          targetMap === "library"
+            ? { x: 640, y: 674 }
+            : targetMap === "house"
+              ? { x: 75, y: 357 }
+              : targetMap === "forest"
+                ? { x: 1180, y: 420 }
+                : targetMap === "chapel"
+                  ? { x: 640, y: 635 }
+                  : { x: 640, y: 260 };
+      addShape({
+        id: id(),
+        name: `Porta ${shapes.length + 1}`,
+        type: "rect",
+        x,
+        y,
+        w,
+        h,
+        targetMap,
+        spawnX: dest.x,
+        spawnY: dest.y,
+        spawnDir: "down",
+        sound: true,
+      });
+    } else
+      addShape({
+        id: id(),
+        name:
+          editKind === "collision"
+            ? `Área ${shapes.length + 1}`
+            : `Camada ${shapes.length + 1}`,
+        type: "rect",
+        x,
+        y,
+        w,
+        h,
+      });
+  }
+  canvas.addEventListener("pointerup", () => {
+    interactionDrag = false;
+    if (bricNpcDrag) {
+      bricNpcDrag = null;
+      saveLocal();
+      renderBricRoutes();
+      draw();
+    }
+    if (draft) finishRect();
+    if (drag) {
+      drag = null;
+      saveLocal();
+      renderList();
+      draw();
+    }
+  });
+  canvas.addEventListener("pointercancel", () => {
+    draft = null;
+    drag = null;
+    bricNpcDrag = null;
+    draw();
+  });
+  $("finishPoly").onclick = finishPolygon;
+  $("cancelPoly").onclick = () => {
+    polyDraft = [];
+    setPolyButtons();
+    draw();
+  };
+  $("deleteBtn").onclick = () => {
+    if (editKind === "interactions") {
+      if (interactionSelected != null) {
+        interactionMaps[mapWorld].splice(interactionSelected, 1);
+        interactionSelected = null;
+        saveLocal();
+        draw();
+      }
+      return;
+    }
+    deleteSelected();
+  };
+  $("clearBtn").onclick = () => {
+    if (editKind === "interactions") {
+      if (confirm("Apagar todos os pontos de interação deste mapa?")) {
+        interactionMaps[mapWorld] = [];
+        interactionSelected = null;
+        saveLocal();
+        renderList();
+        draw();
+      }
+      return;
+    }
+    if (!shapes.length) return;
+    if (!confirm("Apagar todas as áreas de colisão?")) return;
+    snapshot();
+    shapes = [];
+    selected = null;
+    renderList();
+    saveLocal();
+    draw();
+  };
+  $("interactionRadius").oninput = (e) => {
+    const q = interactionMaps[mapWorld]?.[interactionSelected];
+    if (q) {
+      q.radius = Math.max(20, Math.min(240, +e.target.value || 70));
+      saveLocal();
+      draw();
+    }
+  };
+  $("shapeName").addEventListener("input", (e) => {
+    if (editKind === "interactions") {
+      const q = interactionMaps[mapWorld]?.[interactionSelected];
+      if (q) {
+        q.name = e.target.value;
+        saveLocal();
+        draw();
+      }
+      return;
+    }
+    const s = shapeById(selected);
+    if (s) {
+      s.name = e.target.value;
+      renderList();
+      saveLocal();
+      draw();
+    }
+  });
+  $("doorTarget").onchange = (e) => {
+    const s = shapeById(selected);
+    if (s && editKind === "doors") {
+      s.targetMap = e.target.value;
+      updateInspector();
+      saveLocal();
+      renderList();
+      draw();
+    }
+  };
+  $("doorSpawnX").oninput = (e) => {
+    const s = shapeById(selected);
+    if (s && editKind === "doors") {
+      s.spawnX = clamp(+e.target.value || 0, 0, W);
+      saveLocal();
+      draw();
+    }
+  };
+  $("doorSpawnY").oninput = (e) => {
+    const s = shapeById(selected);
+    if (s && editKind === "doors") {
+      s.spawnY = clamp(+e.target.value || 0, 0, H);
+      saveLocal();
+      draw();
+    }
+  };
+  $("newBricRoute").onclick = () => {
+    if (
+      (editKind === "bricNpc" && mapWorld !== "house") ||
+      (editKind === "libraryNpc" && mapWorld !== "library") ||
+      (editKind === "chapelNpc" && mapWorld !== "chapel")
+    ) {
+      alert(
+        editKind === "libraryNpc"
+          ? "Selecione o mapa Biblioteca."
+          : editKind === "chapelNpc"
+            ? "Selecione a cabana investigativa."
+            : "Selecione primeiro o mapa Casa do Bric.",
+      );
+      return;
+    }
+    bricRouteDraft = [];
+    $("status").textContent = "Desenhe o caminho: clique em cada ponto";
+    syncBricControls();
+    draw();
+  };
+  $("finishBricRoute").onclick = () => {
+    if (!bricRouteDraft || bricRouteDraft.length < 2) return;
+    npcEditorConfig().routes.push({
+      name: `Caminho ${npcEditorConfig().routes.length + 1}`,
+      points: bricRouteDraft,
+    });
+    bricRouteSelected = npcEditorConfig().routes.length - 1;
+    bricRouteDraft = null;
+    syncBricControls();
+    renderList();
+    saveLocal();
+    draw();
+  };
+  $("cancelBricRoute").onclick = () => {
+    bricRouteDraft = null;
+    syncBricControls();
+    draw();
+  };
+  $("deleteBricRoute").onclick = () => {
+    if (!npcEditorConfig().routes.length) return;
+    npcEditorConfig().routes.splice(bricRouteSelected, 1);
+    bricRouteSelected = clamp(
+      bricRouteSelected,
+      0,
+      Math.max(0, npcEditorConfig().routes.length - 1),
+    );
+    renderList();
+    saveLocal();
+    draw();
+  };
+  for (const [id, key] of [
+    ["npcSpriteWidth", "spriteWidth"],
+    ["npcSpriteHeight", "spriteHeight"],
+  ])
+    $(id).oninput = (e) => {
+      npcEditorConfig()[key] = clamp(+e.target.value || 50, 20, 180);
+      saveLocal();
+      draw();
+    };
+  $("bricHitboxShape").onchange = (e) => {
+    npcEditorConfig().hitbox.shape = e.target.value;
+    saveLocal();
+    draw();
+  };
+  for (const [id, key, min, max] of [
+    ["bricHitboxWidth", "width", 2, 120],
+    ["bricHitboxHeight", "height", 2, 120],
+    ["bricHitboxOffsetX", "offsetX", -80, 80],
+    ["bricHitboxOffsetY", "offsetY", -80, 80],
+  ])
+    $(id).oninput = (e) => {
+      npcEditorConfig().hitbox[key] = clamp(+e.target.value || 0, min, max);
+      saveLocal();
+      draw();
+    };
+  for (const [id, key, max] of [
+    ["bricSpawnX", "x", W],
+    ["bricSpawnY", "y", H],
+  ])
+    $(id).oninput = (e) => {
+      npcEditorConfig().spawn[key] = clamp(+e.target.value || 0, 0, max);
+      saveLocal();
+      draw();
+    };
+  $("previewCharacter").onchange = (e) => {
+    previewCharacter = e.target.value;
+    syncCharacterControls();
+    draw();
+  };
+  $("characterScale").oninput = (e) => {
+    getEditorCharacterConfig().scale = clamp(
+      (+e.target.value || 100) / 100,
+      0.5,
+      3,
+    );
+    saveLocal();
+    draw();
+  };
+  $("hitboxShape").onchange = (e) => {
+    getEditorCharacterConfig().hitbox.shape = e.target.value;
+    syncCharacterControls();
+    saveLocal();
+    draw();
+  };
+  for (const [id, key, min, max] of [
+    ["hitboxWidth", "width", 2, 120],
+    ["hitboxHeight", "height", 2, 120],
+    ["hitboxOffsetX", "offsetX", -80, 80],
+    ["hitboxOffsetY", "offsetY", -80, 80],
+  ])
+    $(id).oninput = (e) => {
+      getEditorCharacterConfig().hitbox[key] = clamp(
+        +e.target.value || 0,
+        min,
+        max,
+      );
+      saveLocal();
+      draw();
+    };
+  $("spawnMap").onchange = (e) => {
+    playerSpawn.map = e.target.value;
+    syncCharacterControls();
+    saveLocal();
+  };
+  $("spawnX").oninput = (e) => {
+    playerSpawn.x = clamp(+e.target.value || 0, 0, W);
+    saveLocal();
+  };
+  $("spawnY").oninput = (e) => {
+    playerSpawn.y = clamp(+e.target.value || 0, 0, H);
+    saveLocal();
+  };
+  $("opacity").oninput = (e) => {
+    opacity = +e.target.value / 100;
+    $("opacityVal").textContent = e.target.value + "%";
+    draw();
+  };
+  $("zoom").oninput = (e) => {
+    zoom = +e.target.value / 100;
+    $("zoomVal").textContent = e.target.value + "%";
+    fitCanvas();
+  };
+  $("showLabels").onchange = (e) => {
+    showLabels = e.target.checked;
+    draw();
+  };
+  $("previewBtn").onclick = togglePreview;
+  function togglePreview() {
+    preview = !preview;
+    document.body.classList.toggle("preview", preview);
+    $("previewBtn").textContent = preview
+      ? "✎ Voltar ao editor"
+      : "▶ Testar movimento";
+    $("status").textContent = preview
+      ? "Modo teste — WASD / setas"
+      : "Modo edição";
+    if (preview) {
+      polyDraft = [];
+      draft = null;
+      drag = null;
+      keys.clear();
+      player.x =
+        mapWorld === "house"
+          ? 75
+          : mapWorld === "outside"
+            ? playerSpawn.x
+            : mapWorld === "forest"
+              ? 1180
+              : 640;
+      player.y =
+        mapWorld === "house"
+          ? 357
+          : mapWorld === "outside"
+            ? playerSpawn.y
+            : mapWorld === "forest"
+              ? 420
+              : mapWorld === "chapel"
+                ? 635
+                : 592;
+      player.moving = false;
+    } else keys.clear();
+    draw();
+  }
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && preview) {
+      togglePreview();
+      return;
+    }
+    if (preview) {
+      if (keyMap[e.key.toLowerCase()]) {
+        keys.add(e.key.toLowerCase());
+        e.preventDefault();
+      }
+      return;
+    }
+    if (
+      (e.key === "Delete" || e.key === "Backspace") &&
+      !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)
+    ) {
+      deleteSelected();
+      e.preventDefault();
+    }
+    if (e.key === "Enter" && polyDraft.length >= 3) finishPolygon();
+    if (e.key === "Escape" && polyDraft.length) {
+      polyDraft = [];
+      setPolyButtons();
+      draw();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      undo();
+      saveLocal();
+      e.preventDefault();
+    }
+  });
+  addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+  addEventListener("blur", () => keys.clear());
+  function pointInPolygon2(x, y, pts) {
+    return pointInPoly(x, y, pts);
+  }
+  function collides(x, y) {
+    const h = editorHitboxAt(x, y);
+    if (h.left < 26 || h.right > 1254 || h.top < 24 || h.bottom > 696)
+      return true;
+    return mapShapes[mapWorld].some((s) => editorPlayerHitsShape(h, s));
+  }
+  function gameLoop(now) {
+    if (preview) {
+      const dt = Math.min((now - (gameLoop.last || now)) / 1000, 0.04);
+      gameLoop.last = now;
+      let dx = 0,
+        dy = 0;
+      for (const k of keys) {
+        const d = keyMap[k];
+        if (d === "up") dy--;
+        if (d === "down") dy++;
+        if (d === "left") dx--;
+        if (d === "right") dx++;
+      }
+      if (dx && dy) {
+        dx *= Math.SQRT1_2;
+        dy *= Math.SQRT1_2;
+      }
+      player.moving = !!(dx || dy);
+      if (player.moving) {
+        player.walk += dt;
+        if (Math.abs(dx) > Math.abs(dy)) player.dir = dx < 0 ? "left" : "right";
+        else player.dir = dy < 0 ? "up" : "down";
+      }
+      const nx = player.x + dx * player.speed * dt,
+        ny = player.y + dy * player.speed * dt;
+      if (!collides(nx, player.y)) player.x = nx;
+      if (!collides(player.x, ny)) player.y = ny;
+      const mapImage =
+        mapWorld === "library"
+          ? bg
+          : mapWorld === "outside"
+            ? outsideBg
+            : mapWorld === "forest"
+              ? forestBg
+              : mapWorld === "chapel"
+                ? chapelBg
+                : houseBg;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(mapImage, 0, 0, W, H);
+      drawHero();
+      drawOccluders(occlusionMaps[mapWorld], mapImage);
+    } else gameLoop.last = now;
+    requestAnimationFrame(gameLoop);
+  }
+  function download(name, content, type = "application/json") {
+    const blob = new Blob([content], { type }),
+      url = URL.createObjectURL(blob),
+      a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  $("exportJsonBtn").onclick=()=>download("vespera.json",JSON.stringify(editorData(),null,2));
+  $("importBtn").onclick=()=>$("fileInput").click();
+  $("fileInput").onchange=async event=>{
+    const file=event.target.files[0];
+    if(!file)return;
+    event.target.value="";
+    try{
+      const raw=await file.text();
+      const embedded=raw.match(/<script[^>]*id=["']gameEditorInitialData["'][^>]*>([^]*?)<\/script>/i);
+      const data=JSON.parse(embedded?embedded[1]:raw);
+      const points=data.interactionPoints||data.interactions;
+      const maps=["library","house","outside","forest","chapel"];
+      if(!points||!maps.some(m=>points[m]?.length))throw Error("Não encontrei interações. Exporte o jogo atualizado no editor original.");
+      const next={};
+      for(const m of maps) next[m]=(points[m]||[]).map(q=>{
+        if(!Number.isFinite(q.x)||!Number.isFinite(q.y))throw Error("Posição inválida");
+        return {x:q.x,y:q.y,radius:Math.max(20,Math.min(240,+q.radius||70)),name:String(q.name||"Interação").slice(0,150),menu:q.menu==="choose"?"choose":parent.resolveMenu(q)};
+      });
+      if(!confirm("Substituir os pontos de interação deste rascunho pelos do arquivo?"))return;
+      interactionMaps=next;
+      interactionSelected=-1;
+      $("editMode").value="interactions";
+      $("editMode").dispatchEvent(new Event("change"));
+      saveLocal();renderList();draw();
+    } catch(err){alert("Importação cancelada. "+err.message)}
+  };
+  function editorData() {
+    return {
+      collisions: mapShapes,
+      occluders: occlusionMaps,
+      doors: doorMaps,
+      characterSettings,
+      playerSpawn,
+      bricNpcConfig,
+      librarianNpcConfig,
+      druidNpcConfig,
+      interactionPoints: interactionMaps,
+    };
+  }
+
+  $("applyChangesBtn").onclick=()=>{assignActiveShapes();parent.saveConfig(editorData())};
+  $("previewBtn").disabled = false;
+  $("mapSelect").onchange = (e) => {
+    assignActiveShapes();
+    mapWorld = e.target.value;
+    if (editKind === "doors") ensureDoorMap(mapWorld);
+    if (editKind === "bricNpc" && mapWorld !== "house") {
+      mapWorld = "house";
+      e.target.value = "house";
+    }
+    if (editKind === "chapelNpc" && mapWorld !== "chapel") {
+      mapWorld = "chapel";
+      e.target.value = "chapel";
+    }
+    if (editKind === "libraryNpc" && mapWorld !== "library") {
+      mapWorld = "library";
+      e.target.value = "library";
+    }
+    shapes = [
+      "character",
+      "bricNpc",
+      "libraryNpc",
+      "chapelNpc",
+      "interactions",
+      "inventory",
+    ].includes(editKind)
+      ? []
+      : editKind === "collision"
+        ? mapShapes[mapWorld]
+        : editKind === "occlusion"
+          ? occlusionMaps[mapWorld]
+          : editKind === "doors"
+            ? doorMaps[mapWorld]
+            : mapShapes[mapWorld];
+    selected = null;
+    polyDraft = [];
+    draft = null;
+    drag = null;
+    player.x =
+      mapWorld === "house"
+        ? 75
+        : mapWorld === "forest"
+          ? 1180
+          : mapWorld === "chapel"
+            ? 640
+            : 640;
+    player.y =
+      mapWorld === "library"
+        ? 592
+        : mapWorld === "house"
+          ? 357
+          : mapWorld === "forest"
+            ? 420
+            : mapWorld === "chapel"
+              ? 635
+              : playerSpawn.y;
+    syncCharacterControls();
+    $("mapTitle").textContent =
+      mapWorld === "library"
+        ? "MAPA DA BIBLIOTECA"
+        : mapWorld === "outside"
+          ? "MAPA EXTERNO"
+          : mapWorld === "forest"
+            ? "BOSQUE DOS SUSSURROS"
+            : mapWorld === "chapel"
+              ? "CABANA INVESTIGATIVA"
+              : "CASA DO BRIC";
+    $("status").textContent =
+      "Modo edição — " +
+      ({
+        library: "biblioteca",
+        outside: "exterior",
+        house: "casa do Bric",
+        forest: "Bosque dos Sussurros",
+        chapel: "Cabana investigativa",
+      }[mapWorld] || mapWorld);
+    syncCharacterControls();
+    renderList();
+    draw();
+    saveLocal();
+  };
+  $("editMode").onchange = (e) => {
+    assignActiveShapes();
+    editKind = e.target.value;
+    if (editKind === "bricNpc") {
+      mapWorld = "house";
+      $("mapSelect").value = "house";
+      $("mapTitle").textContent = "CASA DO BRIC";
+    }
+    if (editKind === "chapelNpc") {
+      mapWorld = "chapel";
+      $("mapSelect").value = "chapel";
+      $("mapTitle").textContent = "CABANA INVESTIGATIVA";
+    }
+    if (editKind === "libraryNpc") {
+      mapWorld = "library";
+      $("mapSelect").value = "library";
+      $("mapTitle").textContent = "MAPA DA BIBLIOTECA";
+    }
+    if (editKind === "doors") ensureDoorMap(mapWorld);
+    shapes = [
+      "character",
+      "bricNpc",
+      "libraryNpc",
+      "chapelNpc",
+      "interactions",
+      "inventory",
+    ].includes(editKind)
+      ? []
+      : editKind === "collision"
+        ? mapShapes[mapWorld]
+        : editKind === "occlusion"
+          ? occlusionMaps[mapWorld]
+          : editKind === "doors"
+            ? doorMaps[mapWorld]
+            : mapShapes[mapWorld];
+    selected = null;
+    polyDraft = [];
+    draft = null;
+    drag = null;
+    bricRouteDraft = null;
+    $("interactionSettings").hidden =
+      editKind !== "interactions" ||
+      !interactionMaps[mapWorld]?.[interactionSelected];
+    $("playerCharacterSettings").hidden = editKind !== "character";
+    $("bricNpcSettings").hidden =
+      editKind !== "bricNpc" &&
+      editKind !== "libraryNpc" &&
+      editKind !== "chapelNpc";
+    if (
+      editKind === "bricNpc" ||
+      editKind === "libraryNpc" ||
+      editKind === "chapelNpc"
+    )
+      syncBricControls();
+    $("mapLegend").textContent =
+      editKind === "collision"
+        ? "Vermelho = bloqueio"
+        : editKind === "occlusion"
+          ? "Azul = trecho à frente"
+          : editKind === "doors"
+            ? "Amarelo = entrada/saída · selecione ou arraste para criar"
+            : editKind === "inventory"
+              ? "Selecione uma área e ajuste posição/tamanho"
+              : editKind === "bricNpc"
+                ? "NPC Bric · sprite, hitbox e trajetos"
+                : editKind === "libraryNpc"
+                  ? "NPC Bibliotecária · sprite, hitbox e trajetos"
+                  : editKind === "chapelNpc"
+                    ? "NPC Druida · sprite, hitbox e trajetos"
+                    : "Azul = personagem e hitbox";
+    $("status").textContent =
+      editKind === "collision"
+        ? "Editando colisões"
+        : editKind === "occlusion"
+          ? "Editando camadas à frente"
+          : editKind === "doors"
+            ? "Editando portas"
+            : editKind === "bricNpc"
+              ? "Edite o Bric e desenhe rotas"
+              : editKind === "libraryNpc"
+                ? "Edite a bibliotecária e desenhe rotas"
+                : "Ajuste o personagem no mapa";
+    document
+      .querySelectorAll("[data-tool]")
+      .forEach(
+        (b) =>
+          (b.disabled =
+            editKind === "inventory" ||
+            editKind === "character" ||
+            editKind === "bricNpc" ||
+            editKind === "libraryNpc" ||
+            editKind === "chapelNpc" ||
+            (editKind === "doors" && b.dataset.tool === "poly")),
+      );
+    setTool("select");
+    syncCharacterControls();
+    renderList();
+    draw();
+    saveLocal();
+  };
+  renderList();
+  draw();
+  bg.onload = () => draw();
+  hero.onload = () => draw();
+  outsideBg.onload = () => draw();
+  houseBg.onload = () => draw();
+  setTool("select");
+  setPolyButtons();
+  syncCharacterControls();
+  saveLocal();
+  requestAnimationFrame(gameLoop);
+})();
+
+</script>
+  </body>
+</html>
+
