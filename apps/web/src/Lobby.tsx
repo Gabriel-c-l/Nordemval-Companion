@@ -17,6 +17,7 @@ export function Lobby(props:Props) {
     const state=(data:{campaignId:string})=>{
       if(data.campaignId===campaignId) post("state",{...data,master,paused:live.current.paused});
     };
+    const skin=(value:string)=>post("skin",value);
     const lost=()=>post("lost");
     const pose=(data:unknown)=>post("pose",data);
     const left=(id:string)=>post("left",id);
@@ -40,13 +41,13 @@ export function Lobby(props:Props) {
     }
     window.addEventListener("message",receive);
     window.addEventListener("keydown",escape);
-    socket.on("connect",join).on("disconnect",lost).on("lobby:state",state).on("lobby:pose",pose)
+    socket.on("lobby:skin",skin).on("connect",join).on("disconnect",lost).on("lobby:state",state).on("lobby:pose",pose)
       .on("lobby:left",left).on("lobby:config",config).on("lobby:error",error);
     post("ping");
     return ()=>{
       window.removeEventListener("message",receive);
       window.removeEventListener("keydown",escape);
-      socket.off("connect",join).off("disconnect",lost).off("lobby:state",state).off("lobby:pose",pose)
+      socket.off("lobby:skin",skin).off("connect",join).off("disconnect",lost).off("lobby:state",state).off("lobby:pose",pose)
         .off("lobby:left",left).off("lobby:config",config).off("lobby:error",error);
       if(socket.connected) socket.emit("lobby:leave");
     };
@@ -55,5 +56,5 @@ export function Lobby(props:Props) {
     frame.current?.contentWindow?.postMessage({type:"paused",data:paused},location.origin);
     if(!paused) frame.current?.focus();
   },[paused]);
-  return <iframe className="lobby-scene" ref={frame} title="Lobby de Véspera" src="/lobby/index.html" inert={paused}/>;
+  return <iframe className="lobby-scene" ref={frame} title="Lobby de Véspera" src="/lobby/index.html?v=assigned" inert={paused}/>;
 }

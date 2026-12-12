@@ -286,3 +286,24 @@ main.atlas .investigation-panel .investigation-board-help {color:var(--soft);fon
 
 main.atlas .party-sheets .master-character-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 main.atlas .investigation-panel.is-immersive .investigation-import-notes{display:none}
+
+/* O ponto de referência do token é sempre o centro, inclusive durante o hover. */
+main.dev-shell .vtt-workspace button.vtt-token,
+main.dev-shell .vtt-workspace button.vtt-token:not(:disabled):hover {
+  transform:translate(-50%,-50%)!important;transition:box-shadow .12s;cursor:pointer
+}
+main.dev-shell .vtt-workspace button.vtt-token.editable:not(:disabled){cursor:grab}
+main.dev-shell .vtt-workspace button.vtt-token.editable:active{cursor:grabbing}
+main.dev-shell .vtt-token>*{pointer-events:none}
+main.dev-shell .vtt-token:hover{outline:2px solid var(--gold);outline-offset:2px}
+main.atlas dialog.vtt-dossier{margin:auto;padding:0;width:min(960px,95vw);max-height:90dvh;overflow:auto;overscroll-behavior:contain;border:1px solid #927b51;background:var(--ink);color:var(--body);text-align:left}
+.vtt-dossier::backdrop{background:#030907af}
+main.atlas .vtt-dossier>div>header{position:sticky;top:0;z-index:3;background:#132320;display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--edge);font:20px var(--display);color:var(--gold)}
+main.atlas .vtt-dossier .party-sheets{padding:12px;white-space:normal}
+main.atlas .sprite-picker{display:flex;align-items:center;flex-wrap:wrap;gap:14px;background:var(--paper);border:1px solid var(--edge);padding:12px 16px}
+main.atlas .sprite-picker label{display:grid;gap:4px;min-width:0;flex:0 1 260px}
+main.atlas .sprite-picker small{color:var(--soft);flex:1 1 200px}
+.sprite-art{display:block;width:54px;height:68px;background-size:800% 400%;background-position:85.7143% 0;background-repeat:no-repeat;image-rendering:pixelated}
+.sprite-art.nox{background-image:url('/lobby/1.webp')}
+.sprite-art.eryndor{background-image:url('/lobby/0.webp')}
+.sprite-art.traveler{background:url('/lobby/13.webp') center/contain no-repeat}

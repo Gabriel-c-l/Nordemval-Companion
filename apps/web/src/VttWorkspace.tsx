@@ -67,7 +67,7 @@ type VttEvents = {
   "campaign:character:update": (payload: { campaignId: string; playerId: string }) => void;
   "campaign:economy:update": (payload: { campaignId: string; playerId: string }) => void;
 };
-type Props = { initialMap?:string; campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
+type Props = { renderSheet:(playerId:string)=>React.ReactNode; initialMap?:string; campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
 type Viewport = { x: number; y: number; zoom: number };
 type DragState = { pointerId: number; startX: number; startY: number; originX: number; originY: number } | null;
 
@@ -319,7 +319,23 @@ function moveTokenWithCollision(
   return current;
 }
 
-export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, currentUserId }: Props) {
+function TokenSheet({close,children}:{close:()=>void; children:React.ReactNode}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="vtt-dossier" aria-label="Ficha do jogador" ref={ref}
+    onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===e.currentTarget) close()}}>
+    <div>
+      <header><strong>Ficha do jogador</strong><button type="button" className="secondary-button" onClick={close}>Voltar ao mapa ×</button></header>
+      {children}
+    </div>
+  </dialog>;
+}
+
+export function VttWorkspace({ renderSheet, initialMap,campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
   const [characters, setCharacters] = useState<VttCharacter[]>([]);
   const [catalogItems, setCatalogItems] = useState<VttCatalogItem[]>([]);
@@ -584,9 +600,7 @@ export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, cu
     : 42;
   const selectedToken = tokens.find((token) => token.id === selectedTokenId) ?? null;
   const selectedCombatToken = tokens.find((token) => token.id === selectedCombatTokenId) ?? null;
-  const selectedCombatCharacter = selectedCombatToken?.playerId
-    ? characters.find((item) => item.playerId === selectedCombatToken.playerId) ?? null
-    : null;
+
   const selectedTokenSize = selectedToken?.size ?? defaultTokenSize;
   const selectedLever = objects.find((object) => object.id === selectedObjectId && object.type === "lever") ?? null;
   const selectedGroundItem = groundItems.find((item) => item.id === selectedGroundItemId) ?? null;
@@ -1522,17 +1536,24 @@ export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, cu
     if (pan?.pointerId === event.pointerId) setPan(null);
   }
 
+  function canDrag(token: VttToken) {
+    return isMaster
+      ? workspaceMode !== "preview" && token.entityType === "enemy" && !token.playerId
+      : token.playerId === currentUserId;
+  }
+
   function startTokenDrag(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
-    if (!selectedMap || (!isMaster && token.playerId !== currentUserId) || (isMaster && workspaceMode === "preview")) return;
+    event.stopPropagation();
+    if (!selectedMap || !canDrag(token)) return;
     draggedObjectId.current = null;
     draggedTokenId.current = token.id;
     event.preventDefault();
-    event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging({ pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: token.x, originY: token.y });
   }
 
   function moveToken(event: PointerEvent<HTMLButtonElement>, token: VttToken) {
+    if (!canDrag(token) || draggedTokenId.current !== token.id) return;
     if (!dragging || dragging.pointerId !== event.pointerId || !selectedMap) return;
     const dx = (event.clientX - dragging.startX) / viewport.zoom;
     const dy = (event.clientY - dragging.startY) / viewport.zoom;
@@ -1736,7 +1757,7 @@ export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, cu
         <div>
           <p className="eyebrow">MESA VIRTUAL · {campaignName}</p>
           <h1>Mapas da campanha</h1>
-          <p>{isBuilding ? "Monte o cenário, posicione elementos e edite cada detalhe." : isPreviewing ? "Confira o que um personagem consegue perceber no mapa." : isMaster ? "Conduza a sessão, mova personagens e acione os mecanismos." : "Explore o cenário e interaja com seus elementos."}</p>
+          <p>{isBuilding ? "Monte o cenário, posicione elementos e edite cada detalhe." : isPreviewing ? "Confira o que um personagem consegue perceber no mapa." : isMaster ? "Clique em um personagem para abrir a ficha. Arraste os inimigos para movê-los." : "Explore o cenário e interaja com seus elementos."}</p>
         </div>
         <div className="vtt-heading-actions">
           {isMaster && <>
@@ -2083,81 +2104,22 @@ export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, cu
                     </button>
                   </div>
                 )}
-              {isMaster && workspaceMode === "play" && selectedCombatToken && (
+              {isMaster && !isPreviewing && selectedCombatToken?.playerId && (
+                <TokenSheet key={selectedCombatToken.id} close={()=>setSelectedCombatTokenId(null)}>
+                  {renderSheet(selectedCombatToken.playerId)}
+                </TokenSheet>
+              )}
+              {isMaster && workspaceMode === "play" && selectedCombatToken && !selectedCombatToken.playerId && (
                 <section className="vtt-combat-inspector" aria-label="Status da entidade selecionada">
                   <header className="vtt-combat-inspector-heading">
                     <div className="vtt-combat-inspector-identity">
                       <span className={selectedCombatToken.entityType === "enemy" ? "vtt-combat-kind enemy" : "vtt-combat-kind"}>{selectedCombatToken.entityType === "enemy" ? "INIMIGO" : "PERSONAGEM"}</span>
-                      <strong>{selectedCombatCharacter?.character?.name || selectedCombatToken.name}</strong>
-                      <small>{selectedCombatCharacter ? selectedCombatCharacter.playerName : selectedCombatToken.entityType === "enemy" ? "Controlado pelo Mestre" : "Token sem ficha vinculada"}</small>
+                      <strong>{selectedCombatToken.name}</strong>
+                      <small>{selectedCombatToken.entityType === "enemy" ? "Controlado pelo Mestre" : "Token sem ficha vinculada"}</small>
                     </div>
                     <button type="button" className="vtt-combat-close" onClick={() => setSelectedCombatTokenId(null)} aria-label="Fechar painel">×</button>
                   </header>
-                  {selectedCombatCharacter?.character ? (
-                    <>
-                      <form key={selectedCombatCharacter.playerId+"-"+selectedCombatCharacter.character.hitPoints?.current} className="token-health" onSubmit={async e=>{
-                        e.preventDefault();
-                        const d=new FormData(e.currentTarget);
-                        setBusy(true);
-                        try{
-                          await request("/api/campaigns/"+campaignId+"/characters/"+selectedCombatCharacter.playerId+"/admin",{
-                            method:"PUT",body:JSON.stringify({currentHitPoints:Number(d.get("hp")),movementRange:Number(d.get("move"))})
-                          });
-                          await loadCharacters();
-                        }catch(err){setError(err instanceof Error?err.message:"Erro ao atualizar ficha.")}
-                        finally{setBusy(false)}
-                      }}>
-                        <label>Vida atual<input name="hp" type="number" required min="0" max={selectedCombatCharacter.character.hitPoints?.maximum??9999} defaultValue={selectedCombatCharacter.character.hitPoints?.current??0}/></label>
-                        <label>Movimento em casas<input name="move" type="number" required min="1" max="20" defaultValue={selectedCombatCharacter.character.movementRange??6}/></label>
-                        <button className="secondary-button" disabled={busy}>Atualizar ficha</button>
-                      </form>
-                      <div className="vtt-combat-vitals">
-                        <div className="vtt-combat-vital hp">
-                          <div><span>VIDA</span><strong>{selectedCombatCharacter.character.hitPoints?.current ?? 0} / {selectedCombatCharacter.character.hitPoints?.maximum ?? 0}</strong></div>
-                          <div className="vtt-combat-meter"><span style={{ width: Math.max(0, Math.min(100, (selectedCombatCharacter.character.hitPoints?.current ?? 0) / Math.max(1, selectedCombatCharacter.character.hitPoints?.maximum ?? 0) * 100)) + "%" }} /></div>
-                          {(selectedCombatCharacter.character.hitPoints?.temporary ?? 0) > 0 && <small>+{selectedCombatCharacter.character.hitPoints?.temporary} temporários</small>}
-                        </div>
-                        <div className="vtt-combat-vital resource">
-                          <div><span>{(selectedCombatCharacter.character.resource?.name || "RECURSO").toUpperCase()}</span><strong>{selectedCombatCharacter.character.resource?.current ?? 0} / {selectedCombatCharacter.character.resource?.maximum ?? 0}</strong></div>
-                          <div className="vtt-combat-meter"><span style={{ width: Math.max(0, Math.min(100, (selectedCombatCharacter.character.resource?.current ?? 0) / Math.max(1, selectedCombatCharacter.character.resource?.maximum ?? 0) * 100)) + "%" }} /></div>
-                        </div>
-                      </div>
-                      <div className="vtt-combat-carry">
-                        <strong>Carga</strong>
-                        <span>{(selectedCombatCharacter.carrying?.totalWeightKg ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} / {(selectedCombatCharacter.carrying?.capacityKg ?? selectedCombatCharacter.character.carryingCapacityKg ?? 30).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</span>
-                        {selectedCombatCharacter.carrying?.overloaded && <strong className="atlas-warning">SOBRECARREGADO · 1/3 MOVIMENTO</strong>}
-                      </div>
-                      {(() => {
-                        const baseStrength = selectedCombatCharacter.character.abilities?.strength ?? 10;
-                        const bonus = (selectedCombatCharacter.activeEffects ?? []).filter((effect) => effect.effectType === "strength" && Date.parse(effect.expiresAt) > effectClock).reduce((total, effect) => total + effect.value, 0);
-                        return <div className="vtt-combat-attribute"><span>FORÇA</span><strong>{baseStrength}{bonus > 0 ? " → " + (baseStrength + bonus) + " (+" + bonus + ")" : ""}</strong></div>;
-                      })()}
-                      <div className="vtt-combat-effects">
-                        <strong>Efeitos ativos</strong>
-                        {(selectedCombatCharacter.activeEffects ?? []).length === 0
-                          ? <small>Nenhum efeito ativo.</small>
-                          : selectedCombatCharacter.activeEffects?.map((effect) => (
-                            <span key={effect.id} className={"vtt-combat-effect " + effect.effectType}>
-                              {effect.name} · {effect.effectType === "speed" ? "+" + effect.value + " casas" : effect.effectType === "celerity" ? "+" + effect.value + "%" : effect.effectType === "strength" ? "+" + effect.value + " força" : "Cura"}
-                              <small>{Math.max(0, Math.ceil((Date.parse(effect.expiresAt) - effectClock) / 1000))} s</small>
-                            </span>
-                          ))}
-                      </div>
-                      <div className="vtt-combat-inventory">
-                        <strong>Inventário · {selectedCombatCharacter.inventory?.length ?? 0}</strong>
-                        {(selectedCombatCharacter.inventory ?? []).length === 0
-                          ? <small>Mochila vazia.</small>
-                          : selectedCombatCharacter.inventory?.map((item) => (
-                            <div key={item.id}>
-                              {item.imageUrl && <img src={item.imageUrl} alt="" />}
-                              <span>{item.name} ×{item.quantity}</span>
-                              <small>{(item.weightKg * item.quantity).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</small>
-                            </div>
-                          ))}
-                        <small>Moedas: {((selectedCombatCharacter.wallet?.balanceCp ?? 0) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} PO equivalente · {(selectedCombatCharacter.carrying?.coinWeightKg ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</small>
-                      </div>
-                    </>
-                  ) : selectedCombatToken.entityType === "enemy" ? (
+                  {selectedCombatToken.entityType === "enemy" ? (
                     <>
                       <div className="vtt-combat-vitals">
                         <div className="vtt-combat-vital hp">
@@ -2427,16 +2389,22 @@ export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, cu
                         type="button"
                         key={token.id}
                         data-vtt-token
-                        className={"vtt-token" + ((isMaster || token.playerId === currentUserId) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (isMaster && selectedCombatTokenId === token.id ? " combat-selected" : "") + (token.entityType === "enemy" ? " enemy-token" : "") + (healingGlow ? " healing-glow" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
+                        className={"vtt-token" + (canDrag(token) ? " editable" : "") + (isMaster && selectedTokenId === token.id ? " selected" : "") + (isMaster && selectedCombatTokenId === token.id ? " combat-selected" : "") + (token.entityType === "enemy" ? " enemy-token" : "") + (healingGlow ? " healing-glow" : "") + (draggedTokenId.current === token.id && dragging ? " following" : "")}
                         style={{ left: token.x, top: token.y, background: token.color, width: visualSize, height: visualSize, borderWidth: Math.max(1, visualSize / 21) }}
-                        title={token.name}
+                        aria-label={token.name}
                         onPointerDown={(event) => startTokenDrag(event, token)}
                         onPointerMove={(event) => moveToken(event, token)}
                         onPointerUp={(event) => void finishTokenDrag(event)}
                         onPointerCancel={(event) => void finishTokenDrag(event)}
                         onClick={(event) => {
                           event.stopPropagation();
-                          if (isBuilding) {
+                          if (isMaster && token.playerId && !isPreviewing) {
+                            setSelectedCombatTokenId(token.id);
+                            if (isBuilding) setSelectedTokenId(token.id);
+                            setSelectedObjectId(null);
+                            setSelectedSegmentId(null);
+                            setSelectedSecretDoorId(null);
+                          } else if (isBuilding) {
                             setSelectedTokenId(token.id);
                             setSelectedObjectId(null);
                             setSelectedSegmentId(null);
@@ -2461,7 +2429,7 @@ export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, cu
                   <span>{Math.round(viewport.zoom * 100)}%</span>
                   <button type="button" aria-label="Diminuir zoom" onClick={() => setViewport((value) => ({ ...value, zoom: Math.max(0.12, value.zoom / 1.2) }))}>−</button>
                 </div>
-                <span className="vtt-canvas-hint">{isBuilding ? drawMode === "erase" ? "Pincel: arraste sobre paredes, portas, janelas e objetos para remover." : drawMode === "wall" || drawMode === "door" || drawMode === "window" ? "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede." : drawMode === "door" ? "uma porta." : "uma janela.") : "Selecione um elemento para editar ou excluir; arraste objetos e tokens para reposicionar." : isPreviewing ? "Prévia da perspectiva do personagem selecionado · sem alterações no cenário." : isMaster ? "Modo de jogo · arraste tokens e clique em portas ou mecanismos para interagir." : fogEnabled ? "Visão atual iluminada; áreas visitadas permanecem na memória." : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem."} {!isMaster ? "· Movimento: " + movementRange + " casas · Visão: " + visionRange + " casas" : ""} · {gridEnabled ? "Grade ativa" : "Movimento livre"}</span>
+                <span className="vtt-canvas-hint">{isBuilding ? drawMode === "erase" ? "Pincel: arraste sobre paredes, portas, janelas e objetos para remover." : drawMode === "wall" || drawMode === "door" || drawMode === "window" ? "Clique e arraste para desenhar " + (drawMode === "wall" ? "uma parede." : drawMode === "door" ? "uma porta." : "uma janela.") : "Arraste objetos e inimigos. Clique em um personagem para consultar a ficha." : isPreviewing ? "Prévia da perspectiva do personagem selecionado · sem alterações no cenário." : isMaster ? "Arraste inimigos e clique em portas ou mecanismos para interagir." : fogEnabled ? "Visão atual iluminada; áreas visitadas permanecem na memória." : "Segure e arraste seu personagem; paredes e janelas bloqueiam a passagem."} {!isMaster ? "· Movimento: " + movementRange + " casas · Visão: " + visionRange + " casas" : ""} · {gridEnabled ? "Grade ativa" : "Movimento livre"}</span>
               </div>
             </>
           ) : (

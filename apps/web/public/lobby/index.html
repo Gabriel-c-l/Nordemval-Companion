@@ -4696,7 +4696,8 @@ canvas {
               : "Jogar com o Viajante";
     }),
   );
-  document.getElementById("startAdventure").addEventListener("click", () => {
+  document.getElementById("startAdventure").addEventListener("click", () => { if (master) startAdventure(); });
+  function startAdventure() {
     if (!selectedCharacter || !online) return;
     world=playerSpawn.map;
     activeCharacter = selectedCharacter;
@@ -4709,7 +4710,7 @@ canvas {
     p.y = playerSpawn.y;
     p.dir = "down";
     keys.clear();
-  });
+  }
   function npcPointInPoly(x, y, pts) {
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -5380,11 +5381,16 @@ canvas {
       data.players.forEach(receivePose);
       if(data.config) window.applyGameEditorData(data.config);
       document.querySelector('[data-character="master"]').hidden=!master;
+      if(!master){
+        selectedCharacter=activeCharacter=data.skin;
+        if(selectionOpen) startAdventure();
+      }
       byId("masterEditorButton").hidden=!master||selectionOpen;
       byId("characterSelect").hidden=!selectionOpen;
       previous="";
       roster();
     }
+    if(type==="skin" && !master){activeCharacter=selectedCharacter=data;previous=""}
     if(type==="lost"){online=false;peers.clear();roster()}
     if(type==="pose"){const fresh=!peers.has(data.id);receivePose(data);if(fresh)roster()}
     if(type==="left"){peers.delete(data);roster()}

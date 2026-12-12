@@ -841,7 +841,7 @@ export function CampaignEconomy({selectedPlayerId,setSelectedPlayerId,view,focus
 }
 
 export function MasterKit({campaignId, playerId, onManage}: {
-  campaignId: string; playerId: string; onManage: () => void;
+  campaignId: string; playerId: string; onManage?: () => void;
 }) {
   const [players, setPlayers] = useState<PlayerEconomy[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -886,7 +886,7 @@ export function MasterKit({campaignId, playerId, onManage}: {
   if (!player) return <p>Carregando mochila…</p>;
   const {carrying, inventory} = player;
   return <section className="sheet-kit" key={playerId}>
-    <header><h3>Equipamentos e mochila</h3><button className="secondary-button" onClick={onManage}>Gerenciar itens e moedas</button></header>
+    <header><h3>Equipamentos e mochila</h3>{onManage && <button className="secondary-button" onClick={onManage}>Gerenciar itens e moedas</button>}</header>
     <div className="sheet-metrics">
       <div><small>Carteira</small><strong>{formatCoins(player.balanceCp)}</strong></div>
       {carrying && <>

@@ -439,6 +439,26 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.deepEqual(new Set(playerTwoCampaigns.data.campaigns.map((item) => item.id)), new Set([campaignA, campaignB]));
   });
 
+  await t.test("GM moves enemies only and saving the scene does not move players", async () => {
+    const path="/api/campaigns/"+campaignA+"/vtt/maps/vtt-collision-map";
+    const move=id=>api.request(path+"/tokens/"+id+"/move",{method:"POST",cookie:master.cookie,body:{x:250,y:250}});
+    assert.equal((await move("vtt-player-one-token")).response.status,403);
+    const db=new DatabaseSync(join(dataDirectory,"nordemval.sqlite"));
+    const read=()=>JSON.parse(db.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id=?").get("vtt-collision-map").state_json);
+    const original=read();
+    try {
+      const state=read();
+      state.tokens[0].x=320;
+      state.tokens.push({id:"test-enemy",entityType:"enemy",x:300,y:400,name:"Lobo"});
+      assert.equal((await api.request(path,{method:"PATCH",cookie:master.cookie,body:{state}})).response.status,200);
+      assert.equal(read().tokens[0].x,original.tokens[0].x);
+      assert.equal((await move("test-enemy")).response.status,200);
+    } finally {
+      db.prepare("UPDATE campaign_vtt_maps SET state_json=? WHERE id=?").run(JSON.stringify(original),"vtt-collision-map");
+      db.close();
+    }
+  });
+
   await t.test("blocks player token movement through walls, windows and closed doors", async () => {
     const mapId = "vtt-collision-map";
     const mapPath = "/api/campaigns/" + campaignA + "/vtt/maps/" + mapId;
@@ -854,12 +874,13 @@ test("security integration: campaign isolation, private data, files and sessions
       secret: true,
       revealed: false,
     };
+    const nearby = existingMap.state.tokens.find(t => t.id === "vtt-player-one-token");
     const hiddenLever = {
       id: "vtt-hidden-lever",
       type: "lever",
       name: "Alavanca oculta",
-      x: 180,
-      y: 100,
+      x: nearby.x + (nearby.x > 250 ? -30 : 30),
+      y: nearby.y,
       active: false,
       hidden: true,
       revealed: false,
@@ -871,7 +892,6 @@ test("security integration: campaign isolation, private data, files and sessions
       body: {
         state: {
           ...existingMap.state,
-          tokens: existingMap.state.tokens.map(t => t.id === "vtt-player-one-token" ? { ...t, x: 150, y: 100 } : t),
           segments: [...(existingMap.state.segments ?? []), secretDoor],
           objects: [...(existingMap.state.objects ?? []), hiddenLever],
         },
@@ -1369,12 +1389,24 @@ test("security integration: campaign isolation, private data, files and sessions
     try {
       await request(one,"lobby:join",campaignB,"lobby:error");
       for(const s of clients) await request(s,"lobby:join",campaignA,"lobby:state");
+      const path="/api/campaigns/"+campaignA+"/sprites/"+playerOne.account.id;
+      const assign=(user,skin)=>api.request(path,{method:"PUT",cookie:user.cookie,body:{skin}});
+      assert.equal((await assign(playerOne,"nox")).response.status,403);
+      assert.equal((await assign(master,"master")).response.status,400);
+      const received=once(one,"lobby:skin");
+      assert.equal((await assign(master,"nox")).response.status,200);
+      assert.equal(await received,"nox");
+      assert.equal((await request(one,"lobby:join",campaignA,"lobby:state")).skin,"nox");
       const pose={world:"outside",dir:"up",moving:true,skin:"nox",x:300,y:400};
       const seen=once(two,"lobby:pose");
       one.emit("lobby:move",{...pose,x:-1});
       one.emit("lobby:move",{...pose,skin:"master"});
+      one.emit("lobby:move",{...pose,skin:"eryndor"});
       one.emit("lobby:move",{...pose,id:master.account.id});
       assert.deepEqual(await seen,{...pose,id:playerOne.account.id,name:"Aventureiro Um"});
+      const changed = once(two,"lobby:pose");
+      assert.equal((await assign(master,"eryndor")).response.status,200);
+      assert.equal((await changed).skin,"eryndor");
       const maps={outside:[],house:[],library:[],forest:[],chapel:[]};
       const config={collisions:maps,occluders:maps,doors:maps,playerSpawn:{map:"outside",x:640,y:440},
         interactionPoints:{...maps,library:[{name:"Livros",menu:"library",x:310,y:250,radius:70}]}};

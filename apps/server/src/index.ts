@@ -2724,7 +2724,8 @@ type LobbyEvents = {
   "lobby:save": (config:unknown) => void;
 };
 type LobbyUpdates = {
-  "lobby:state": (data:{campaignId:string; players:Avatar[]; config:unknown}) => void;
+  "lobby:skin": (skin:string) => void;
+  "lobby:state": (data:{skin:string; campaignId:string; players:Avatar[]; config:unknown}) => void;
   "lobby:config": (config:unknown) => void;
   "lobby:pose": (pose:Avatar) => void;
   "lobby:left": (id:string) => void;
@@ -2732,7 +2733,64 @@ type LobbyUpdates = {
 };
 
 database.exec("CREATE TABLE IF NOT EXISTS campaign_lobbies (campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE, config TEXT NOT NULL)");
-const lobbies = new Map<string, Map<string,{socket:SessionSocket; pose?:Avatar}>>();
+const lobbies = new Map<string, Map<string,{socket:SessionSocket; skin:string; pose?:Avatar}>>();
+database.exec(`CREATE TABLE IF NOT EXISTS campaign_sprites (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  player_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  skin TEXT NOT NULL CHECK (skin IN ('nox','eryndor','traveler')),
+  PRIMARY KEY(campaign_id,player_id)
+)`);
+
+function lobbySkin(campaignId:string, playerId:string) {
+  const row = database.prepare(`SELECT s.skin, u.display_name, u.character_name, c.data_json
+    FROM users u LEFT JOIN campaign_sprites s ON s.player_id=u.id AND s.campaign_id=?
+    LEFT JOIN campaign_characters c ON c.player_user_id=u.id AND c.campaign_id=?
+    WHERE u.id=?`).get(campaignId,campaignId,playerId) as {
+      skin:string|null; display_name:string; character_name:string|null; data_json:string|null
+    } | undefined;
+  if (row?.skin) return row.skin;
+  if (row) {
+    let initial = "traveler";
+    for (const value of [row.display_name, row.character_name, parseCharacterSheet(row.data_json)?.name]) {
+      const name = value?.trim().toLowerCase().split(/\s+/)[0];
+      if (name === "nox" || /^felipe[0-9]*$/.test(name ?? "")) {initial = "nox"; break;}
+      if (name === "eryndor" || /^eryck[0-9]*$/.test(name ?? "")) {initial = "eryndor"; break;}
+    }
+    return initial;
+  }
+  return "traveler";
+}
+
+app.route("/api/campaigns/:campaignId/sprites/:playerId").all(requireAuth, (req,res) => {
+  const account = getAccount(req);
+  const campaignId = String(req.params.campaignId), playerId = String(req.params.playerId);
+  if (account.role !== "master" || !campaignForQuests(campaignId,account) ||
+      !getCampaignQuestPlayers(campaignId).some(p => p.id === playerId)) {
+    res.status(403).json({error:"Apenas o mestre pode definir o sprite de um jogador da campanha."});
+    return;
+  }
+  if (req.method === "GET") {
+    res.json({skin:lobbySkin(campaignId,playerId)});
+    return;
+  }
+  const skin = req.body?.skin;
+  if (req.method !== "PUT" || !["nox","eryndor","traveler"].includes(skin)) {
+    res.status(400).json({error:"Escolha um sprite de jogador válido."});
+    return;
+  }
+  database.prepare("INSERT OR REPLACE INTO campaign_sprites(campaign_id,player_id,skin) VALUES (?,?,?)").run(campaignId,playerId,skin);
+  const member = lobbies.get(campaignId)?.get(playerId);
+  if (member) {
+    member.skin = skin;
+    member.socket.emit("lobby:skin",skin);
+    if (member.pose) {
+      member.pose.skin = skin;
+      member.socket.to("lobby:"+campaignId).emit("lobby:pose",member.pose);
+    }
+  }
+  res.json({skin});
+});
+
 function validLobby(config:unknown) {
   if (!config || typeof config !== "object") return false;
   const data = config as Record<string,Record<string,unknown>>;
@@ -2769,10 +2827,11 @@ function attachLobby(socket:SessionSocket, account:Account) {
       void previous.socket.leave("lobby:"+id);
       previous.socket.emit("lobby:error","Lobby aberto em outra aba.");
     }
-    members.set(account.id,{socket,pose:previous?.pose});
+    const skin = account.role==="master" ? "master" : lobbySkin(id,account.id);
+    members.set(account.id,{socket,skin,pose:previous?.pose && {...previous.pose,skin}});
     void socket.join("lobby:"+id);
     const row=database.prepare("SELECT config FROM campaign_lobbies WHERE campaign_id=?").get(id) as {config:string}|undefined;
-    socket.emit("lobby:state",{campaignId:id,config:row?JSON.parse(row.config):null,
+    socket.emit("lobby:state",{campaignId:id,skin,config:row?JSON.parse(row.config):null,
       players:Array.from(members.values()).flatMap(m=>m.pose && m.socket!==socket?[m.pose]:[])});
   });
   socket.on("lobby:move",pose=>{
@@ -2781,7 +2840,7 @@ function attachLobby(socket:SessionSocket, account:Account) {
     if(!member || member.socket!==socket || now-lastMove<35 || !pose) return;
     const {world,x,y,dir,skin,moving}=pose;
     if(!lobbyMaps.includes(world)||!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1280||y<0||y>720||
-      !["up","down","left","right"].includes(dir)||!["traveler","eryndor","nox",...(account.role==="master"?["master"]:[])].includes(skin)) return;
+      !["up","down","left","right"].includes(dir)||(account.role==="master" ? !["traveler","eryndor","nox","master"].includes(skin) : skin!==member.skin)) return;
     lastMove=now;
     member.pose={id:account.id,name:account.characterName||account.name,world,x,y,dir,skin,moving:!!moving};
     socket.to("lobby:"+current).emit("lobby:pose",member.pose);

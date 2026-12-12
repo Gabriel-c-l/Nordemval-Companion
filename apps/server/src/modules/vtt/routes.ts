@@ -602,6 +602,15 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       return;
     }
 
+    // A map edit may have started before a player moved. Keep the latest player coordinates.
+    const previous = JSON.parse(existing.state_json) as VttStateObject;
+    if (Array.isArray(previous.tokens) && Array.isArray(state.tokens)) {
+      const positions = new Map(previous.tokens.filter(t => t?.playerId).map(t => [t.playerId, t]));
+      for (const token of state.tokens) {
+        const prior = positions.get(token?.playerId);
+        if (prior) { token.x = prior.x; token.y = prior.y; }
+      }
+    }
     const updatedAt = new Date().toISOString();
     database.prepare(`
       UPDATE campaign_vtt_maps
@@ -762,6 +771,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     const nextState = normalizeVttState({ ...state, tokens: [...tokens, token] }, map.width, map.height);
     const savedTokens = Array.isArray(nextState.tokens) ? nextState.tokens as Array<Record<string, unknown>> : [];
     const savedToken = savedTokens.find((item) => item.id === token.id) ?? token;
+    nextState.tokens = [...tokens, savedToken];
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(nextState), new Date().toISOString(), mapId);
     emitMapUpdate(campaignId, mapId);
@@ -793,8 +803,8 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     const state = JSON.parse(map.state_json) as Record<string, unknown>;
     const tokens = Array.isArray(state.tokens) ? state.tokens as Array<Record<string, unknown>> : [];
     const token = tokens.find((item) => item.id === tokenId);
-    if (!token || (account.role !== "master" && token.playerId !== account.id)) {
-      response.status(403).json({ error: "Você só pode mover o token do seu personagem." });
+    if (!token || (account.role === "master" ? (token.entityType !== "enemy" || !!token.playerId) : token.playerId !== account.id)) {
+      response.status(403).json({ error: account.role === "master" ? "O mestre só pode mover inimigos." : "Você só pode mover o token do seu personagem." });
       return;
     }
     if (account.role === "master" && campaign.owner_user_id !== account.id) {
@@ -933,7 +943,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       active: false,
       ...(type === "lever" ? { hidden: true, revealed: false, linkedSegmentId: null } : {}),
     };
-    const nextState = normalizeVttState({ ...state, objects: [...objects, object] }, map.width, map.height);
+    const nextState = { ...state, objects: [...objects, object] };
     const savedObjects = Array.isArray(nextState.objects) ? nextState.objects as Array<Record<string, unknown>> : [];
     const savedObject = savedObjects.find((item) => item.id === object.id) ?? object;
     database.prepare("UPDATE campaign_vtt_maps SET state_json = ?, updated_at = ? WHERE id = ?")

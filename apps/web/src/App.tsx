@@ -183,6 +183,40 @@ type MasterCharacterCardProps = {
   saving: boolean;
 };
 
+function LobbySprite({item}:{item:CampaignCharacter}) {
+  const [skin,setSkin] = useState("");
+  const [saving,setSaving] = useState(false);
+  const [notice,setNotice] = useState("");
+  const url = "/api/campaigns/"+item.campaignId+"/sprites/"+item.playerId;
+  useEffect(() => {
+    let active = true;
+    apiRequest<{skin:string}>(url).then(result => {
+      if (active) setSkin(result.skin);
+    }).catch(() => { if (active) setNotice("Não foi possível consultar o sprite."); });
+    return () => {active = false};
+  }, [url]);
+  async function assign(value:string) {
+    setSaving(true);
+    try {
+      const result = await apiRequest<{skin:string}>(url,{method:"PUT",body:JSON.stringify({skin:value})});
+      setSkin(result.skin);
+      setNotice("Sprite atualizado no lobby.");
+    } catch {
+      setNotice("Não foi possível salvar. Tente novamente.");
+    } finally { setSaving(false); }
+  }
+  return <div className="sprite-picker">
+    {skin && <span className={"sprite-art "+skin} aria-hidden="true"/>}
+    <label>Sprite de {item.playerName} no lobby
+      <select disabled={saving} value={skin} onChange={e=>void assign(e.currentTarget.value)}>
+        {!skin && <option disabled value="">Escolher sprite</option>}
+        <option value="nox">Nox</option><option value="eryndor">Eryndor</option><option value="traveler">Viajante</option>
+      </select>
+    </label>
+    <small role="status">{saving ? "Salvando…" : notice || "A escolha vale para esta campanha. O jogador entra direto."}</small>
+  </div>;
+}
+
 function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps) {
   const character = item.character;
   const [editing, setEditing] = useState(false);
@@ -596,7 +630,7 @@ export default function App() {
       setCharacterDirty(false);
       return;
     }
-    if (activeSection !== "character") return;
+    if (activeSection !== "character" && !(account.role === "master" && activeSection === "vtt")) return;
 
     let cancelled = false;
     setCharacterReady(false);
@@ -1329,6 +1363,7 @@ export default function App() {
                 <div className="party-strip">{partySheets.map(item=><button type="button" key={item.playerId} onClick={()=>setPartyMember(item.playerId)} aria-pressed={item.playerId===currentSheet?.playerId}>
                   <span className="crest-letter">{item.playerName.charAt(0)}</span><span><strong>{item.playerName}</strong><small>{item.character ? (item.character.name||"Ficha")+" · Nível "+item.character.level : "Sem ficha"}</small></span>
                 </button>)}</div>
+                {currentSheet && <LobbySprite key={selectedCampaignId+":"+currentSheet.playerId} item={currentSheet}/>}
                 {partySheets.map((item) => (
                   <div hidden={item.playerId!==currentSheet?.playerId} key={item.playerId}>
                   <MasterCharacterCard
@@ -1543,7 +1578,19 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "vtt" && (
         <Suspense fallback={<section className="panel"><p>Carregando mesa virtual…</p></section>}>
-          <VttWorkspace initialMap={focusId} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} currentUserId={account?.id ?? ""} />
+          <VttWorkspace renderSheet={playerId => {
+            const item = partySheets.find(p => p.playerId === playerId);
+            if (!charactersReady) return <p>Carregando ficha…</p>;
+            if (!item) return <p>Ficha indisponível nesta campanha.</p>;
+            return <div className="party-sheets">
+              <MasterCharacterCard item={item} onSave={saveMasterCharacter} saving={savingCharacterPlayerId === playerId}/>
+              <div id="sheet-kit" style={{scrollMarginTop:72}}>
+                <Suspense fallback={<p>Carregando mochila…</p>}>
+                  <MasterKit campaignId={item.campaignId} playerId={item.playerId}/>
+                </Suspense>
+              </div>
+            </div>;
+          }} initialMap={focusId} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} currentUserId={account?.id ?? ""} />
         </Suspense>
       )}
 
