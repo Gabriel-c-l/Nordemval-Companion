@@ -96,6 +96,7 @@ const currencyOptions: Array<{ value: Currency; label: string; copper: number }>
   { value: "pp", label: "PL · Platina", copper: 1000 },
 ];
 
+const equipmentSlots = [["head", "Cabeça"], ["body", "Peitoral"], ["hands", "Mãos"], ["feet", "Pés"], ["main_hand", "Mão principal"], ["off_hand", "Mão secundária"], ["accessory", "Acessório"]] as const;
 const categoryOptions = [
   ["equipment", "Equipamento"],
   ["weapon", "Arma"],
@@ -505,7 +506,7 @@ export function CampaignEconomy({selectedPlayerId,setSelectedPlayerId,view,focus
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/stores/" + store.id, { method: "PATCH", body: JSON.stringify({ enabled: !store.enabled }) }), store.enabled ? "A loja foi fechada para os jogadores." : "A loja foi liberada para os jogadores.");
   }
 
-  const equipmentSlots = [["head", "Cabeça"], ["body", "Peitoral"], ["hands", "Mãos"], ["feet", "Pés"], ["main_hand", "Mão principal"], ["off_hand", "Mão secundária"], ["accessory", "Acessório"]] as const;
+
   function equipItem(item: InventoryItem, slot: string | null) {
     if (!data.currentPlayerId) return;
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + data.currentPlayerId + "/inventory/" + item.id + "/equip", { method: "PATCH", body: JSON.stringify({ slot }) }), slot ? item.name + " equipado." : item.name + " guardado na mochila.");
@@ -837,4 +838,83 @@ export function CampaignEconomy({selectedPlayerId,setSelectedPlayerId,view,focus
       </details>}
     </section>
   );
+}
+
+export function MasterKit({campaignId, playerId, onManage}: {
+  campaignId: string; playerId: string; onManage: () => void;
+}) {
+  const [players, setPlayers] = useState<PlayerEconomy[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let controller: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      controller?.abort();
+      clearTimeout(timer);
+      controller = new AbortController();
+      const {signal} = controller;
+      try {
+        const result = await request<{players: PlayerEconomy[]}>("/api/campaigns/" + campaignId + "/economy", {signal});
+        if (signal.aborted) return;
+        setPlayers(result.players);
+        setFailed(false);
+        const expirations = result.players.flatMap(p => (p.activeEffects ?? []).map(e => Date.parse(e.expiresAt) - Date.now())).filter(ms => ms > 0);
+        if (expirations.length) timer = setTimeout(refresh, Math.min(2147483647, Math.min(...expirations) + 500));
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      }
+    }
+    function changed(event: {campaignId: string}) {
+      if (campaignId === event.campaignId) void refresh();
+    }
+    void refresh();
+    campaignSocket.on("campaign:economy:update", changed);
+    campaignSocket.on("campaign:character:update", changed);
+    campaignSocket.on("connect", refresh);
+    return () => {
+      controller?.abort();
+      clearTimeout(timer);
+      campaignSocket.off("campaign:economy:update", changed);
+      campaignSocket.off("campaign:character:update", changed);
+      campaignSocket.off("connect", refresh);
+    };
+  }, [campaignId, retry]);
+
+  const player = players?.find(p => p.playerId === playerId);
+  if (failed || (players && !player)) return <p role="alert">Inventário indisponível. <button className="secondary-button" onClick={() => setRetry(n => n + 1)}>Tentar de novo</button></p>;
+  if (!player) return <p>Carregando mochila…</p>;
+  const {carrying, inventory} = player;
+  return <section className="sheet-kit" key={playerId}>
+    <header><h3>Equipamentos e mochila</h3><button className="secondary-button" onClick={onManage}>Gerenciar itens e moedas</button></header>
+    <div className="sheet-metrics">
+      <div><small>Carteira</small><strong>{formatCoins(player.balanceCp)}</strong></div>
+      {carrying && <>
+        <div><small>Carga total</small><strong>{formatWeight(carrying.totalWeightKg)} / {formatWeight(carrying.capacityKg)}</strong></div>
+        <div><small>Peso dos itens</small><strong>{formatWeight(carrying.inventoryWeightKg)}</strong></div>
+        <div><small>Peso das moedas</small><strong>{formatWeight(carrying.coinWeightKg)}</strong></div>
+      </>}
+    </div>
+    {carrying?.overloaded && <p className="sheet-warning">Sobrecarregado · deslocamento reduzido</p>}
+    {player.activeEffects?.map(effect => <p key={effect.id}>{effect.name} · {effect.value} · até {formatDate(effect.expiresAt)}</p>)}
+    <div className="sheet-kit-groups">
+      {[true,false].map(equipped => {
+        const items = inventory.filter(i => Boolean(i.equipmentSlot) === equipped);
+        return <div key={String(equipped)}>
+          <h4>{equipped ? "Em uso" : "Na mochila"} · {items.reduce((n,i) => n+i.quantity,0)}</h4>
+          {!items.length && <p>{equipped ? "Nenhum item equipado." : "Mochila vazia."}</p>}
+          {items.map(i => <details key={i.id}>
+            <summary>
+              {i.imageAssetId ? <img alt="" src={campaignImageUrl(campaignId,i.imageAssetId) ?? undefined}/> : <Sigil name="item"/>}
+              <span>{i.name} × {i.quantity}<small>{equipmentSlots.find(([slot]) => slot === i.equipmentSlot)?.[1] ?? categoryLabels[i.category]} · {formatWeight(i.weightKg * i.quantity)}</small></span>
+              <span aria-hidden="true">⌄</span>
+            </summary>
+            {i.description && <p>{i.description}</p>}
+            {i.traits && <p>{i.traits}</p>}
+            <p>Por unidade · {formatWeight(i.weightKg)} · Venda por {formatCoins(i.saleCp)}</p>
+          </details>)}
+        </div>;
+      })}
+    </div>
+  </section>;
 }

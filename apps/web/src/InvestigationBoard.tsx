@@ -101,6 +101,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
   const [notebook,setNotebook] = useState("");
   const [boardType, setBoardType] = useState<"general" | "personal">("general");
   const [selectedBoardOwnerId, setSelectedBoardOwnerId] = useState("");
+  const [tool, setTool] = useState("");
   const [sourceCardId, setSourceCardId] = useState("");
   const [targetCardId, setTargetCardId] = useState("");
   const [connectionLabel, setConnectionLabel] = useState("");
@@ -770,7 +771,12 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
 
       {!boardReady && <div className="empty-state compact-empty"><strong>Selecione um jogador</strong><p>O Mestre pode abrir o quadro pessoal de qualquer jogador da campanha.</p></div>}
 
-      {boardReady && <form className="investigation-create" onSubmit={createCard}>
+      {boardReady && !immersive && <div className="board-actions">
+        {[["create","Nova descoberta"],["link","Vincular conteúdo"],["connect","Conectar pistas"]].map(([id,label]) =>
+          <button type="button" key={id} className={tool === id ? "primary-button" : "secondary-button"} aria-expanded={tool === id}
+            onClick={() => setTool(tool === id ? "" : id)}>{label}</button>)}
+      </div>}
+      {boardReady && <form hidden={tool !== "create"} className="investigation-create" onSubmit={createCard}>
         <div className="investigation-create-heading">
           <div>
             <strong>Adicionar descoberta</strong>
@@ -794,7 +800,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
         </div>
       </form>}
 
-      {boardReady && <div className="investigation-import-notes">
+      {boardReady && <div hidden={tool !== "link"} className="investigation-import-notes">
         <label>Adicionar do conteúdo da campanha
           <select value={selectedSourceKey} onChange={(event) => setSelectedSourceKey(event.target.value)} disabled={sourcesLoading || availableSources.length === 0}>
             <option value="">{sourcesLoading ? "Carregando conteúdo…" : availableSources.length ? "Escolher missão, item, NPC ou anotação" : "Nenhum conteúdo disponível para este quadro"}</option>
@@ -816,7 +822,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
         <span>{visibleCards.length} de {data.cards.length} cartões visíveis</span>
       </div>}
 
-      {boardReady && <form className="investigation-connect" onSubmit={createConnection}>
+      {boardReady && <form hidden={tool !== "connect"} className="investigation-connect" onSubmit={createConnection}>
         <div>
           <strong>Conectar descobertas</strong>
           <span>Crie uma relação entre dois cartões. Ex.: “aponta para”, “contradiz”, “foi visto em”.</span>

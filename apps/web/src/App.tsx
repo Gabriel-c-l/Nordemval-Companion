@@ -6,6 +6,7 @@ import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
+const MasterKit = lazy(() => import("./CampaignEconomy").then(module => ({ default: module.MasterKit })));
 const CampaignEconomy = lazy(() => import("./CampaignEconomy").then((module) => ({ default: module.CampaignEconomy })));
 const CampaignLibrary = lazy(() => import("./CampaignLibrary").then((module) => ({ default: module.CampaignLibrary })));
 const VttWorkspace = lazy(() => import("./VttWorkspace").then((module) => ({ default: module.VttWorkspace })));
@@ -208,6 +209,7 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
 
   return (
     <article className="master-character-card" key={item.playerId} id={"source-character-" + item.playerId}>
+      <header className="dossier-heading">
       {character.portraitImageId && <img className="master-character-portrait" src={campaignImageUrl(item.campaignId, character.portraitImageId) ?? undefined} alt={character.name || item.playerName} />}
       <div className="master-character-heading">
         <div>
@@ -216,14 +218,23 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
         </div>
         <span className="character-level">Nv. {character.level}</span>
       </div>
+      </header>
+      <div className="sheet-metrics">
+        <div><small>Antecedente</small><strong>{character.background || "Não informado"}</strong></div>
+        <div><small>Deslocamento base</small><strong>{character.movementRange} casas</strong></div>
+        <div><small>Visão</small><strong>{character.visionRange} casas</strong></div>
+        <div><small>Capacidade</small><strong>{character.carryingCapacityKg.toLocaleString("pt-BR")} kg</strong></div>
+      </div>
       <div className="character-live-stats">
         <div className="live-stat">
           <span>Vida</span><strong>{character.hitPoints.current} / {character.hitPoints.maximum}</strong>
           <div className="character-progress"><span className="hp-progress" style={{ width: hpPercent + "%" }} /></div>
-          {character.hitPoints.temporary > 0 && <small>+{character.hitPoints.temporary} temporários</small>}
+          <small>Vida temporária · {character.hitPoints.temporary}</small>
         </div>
-        <div className="live-stat"><span>{character.resource.name || "Recurso"}</span><strong>{character.resource.current} / {character.resource.maximum}</strong></div>
-        <div className="live-stat"><span>Experiência</span><strong>{character.experience.toLocaleString("pt-BR")} XP</strong></div>
+        <div className="live-stat"><span>{character.resource.name || "Recurso"}</span><strong>{character.resource.current} / {character.resource.maximum}</strong>
+          <div className="character-progress"><span className="resource-progress" style={{ width: Math.max(0, Math.min(100, character.resource.current / Math.max(1, character.resource.maximum) * 100))+"%" }}/></div>
+        </div>
+        <div className="live-stat"><span>Experiência</span><strong>{character.experience.toLocaleString("pt-BR")} XP</strong><small>{nextLevel ? "Próximo nível · "+nextLevel.experience.toLocaleString("pt-BR")+" XP" : "Nível máximo"}</small></div>
       </div>
       {item.levelUpRequested && nextLevel && (
         <div className="level-up-request-banner">
@@ -231,9 +242,16 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
           {item.playerName} pediu para avançar ao nível {nextLevel.level}. Converse com o jogador e atualize o nível quando estiver pronto.
         </div>
       )}
-      {character.entries.length > 0 && <p className="master-character-entries">{character.entries.slice(0, 4).map((entry) => entry.name).join(" · ")}{character.entries.length > 4 ? " · +" + (character.entries.length - 4) : ""}</p>}
+      <div className="sheet-abilities">
+        {(Object.keys(abilityLabels) as (keyof CharacterSheet["abilities"])[]).map(key => {
+          const score = character.abilities[key];
+          const modifier = Math.floor((score - 10) / 2);
+          return <div key={key}><small>{abilityLabels[key]}</small><strong>{score}</strong><span>{modifier >= 0 ? "+" : ""}{modifier}</span></div>;
+        })}
+      </div>
       <span className="note-updated-at">{item.updatedAt ? "Ficha atualizada em " + formatDate(item.updatedAt) : ""}</span>
       <div className="master-character-actions">
+        <button type="button" className="secondary-button compact-button" onClick={() => document.getElementById("sheet-kit")?.scrollIntoView({block:"start"})}>Ver equipamentos e mochila</button>
         <button className="secondary-button compact-button" type="button" onClick={() => setEditing((value) => !value)}>
           {editing ? "Fechar administração" : "Administrar ficha"}
         </button>
@@ -246,8 +264,8 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
             <NumericInput label="Vida atual" value={draft.currentHitPoints} max={9999} onCommit={(value) => updateDraft("currentHitPoints", value)} />
             <NumericInput label="Vida máxima" value={draft.maximumHitPoints} max={9999} onCommit={(value) => updateDraft("maximumHitPoints", value)} />
             <NumericInput label="Vida temporária" value={draft.temporaryHitPoints} max={9999} onCommit={(value) => updateDraft("temporaryHitPoints", value)} />
-            <NumericInput label="Recurso atual" value={draft.currentResource} max={9999} onCommit={(value) => updateDraft("currentResource", value)} />
-            <NumericInput label="Recurso máximo" value={draft.maximumResource} max={9999} onCommit={(value) => updateDraft("maximumResource", value)} />
+            <NumericInput label={(character.resource.name || "Recurso")+" atual"} value={draft.currentResource} max={9999} onCommit={(value) => updateDraft("currentResource", value)} />
+            <NumericInput label={(character.resource.name || "Recurso")+" · limite"} value={draft.maximumResource} max={9999} onCommit={(value) => updateDraft("maximumResource", value)} />
             <NumericInput label="Deslocamento (casas)" value={draft.movementRange} min={1} max={20} onCommit={(value) => updateDraft("movementRange", value)} />
             <NumericInput label="Alcance de visão (casas)" value={draft.visionRange} min={1} max={20} onCommit={(value) => updateDraft("visionRange", value)} />
             <label className="character-field">Capacidade de carga (kg)
@@ -263,6 +281,15 @@ function MasterCharacterCard({ item, onSave, saving }: MasterCharacterCardProps)
           </div>
         </div>
       )}
+      <section className="sheet-entries">
+        <h3>Habilidades, magias e talentos · {character.entries.length}</h3>
+        {!character.entries.length && <p>Nenhum registro na ficha.</p>}
+        {character.entries.map(entry => <div key={entry.id} id={"source-character_entry-"+item.playerId+":"+entry.id}>
+          <small>{entryCategoryLabels[entry.category]}{entry.source && " · "+entry.source}</small>
+          <strong>{entry.name}</strong>
+          {entry.notes && <p>{entry.notes}</p>}
+        </div>)}
+      </section>
     </article>
   );
 }
@@ -809,12 +836,13 @@ export default function App() {
   function navigateSection(section: string, id = "") {
     setOperationMessage("");
     setFocusId(id);
-    setSheetPage(section==="inventory"?"pack":"sheet");
+    const openingPack = section === "inventory";
+    setSheetPage(openingPack ? "pack" : "sheet");
     if(section==="inventory") section="character";
     setActiveSection(section);
     document.querySelector("main.lobby-panel")?.scrollTo(0,0);
     window.scrollTo({ top: 0, behavior: "instant" });
-    const nextActivity: Activity = section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
+    const nextActivity: Activity = openingPack ? "managing-inventory" : section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
     updateActivity(nextActivity);
     playMagicChime();
   }
@@ -1310,6 +1338,10 @@ export default function App() {
                     saving={savingCharacterPlayerId === item.playerId}
                   /></div>
                 ))}
+                {currentSheet && <div id="sheet-kit" style={{scrollMarginTop:100}}><Suspense fallback={<p>Carregando equipamentos…</p>}>
+                  <MasterKit key={selectedCampaignId} campaignId={selectedCampaignId} playerId={currentSheet.playerId}
+                    onManage={() => { setPartyMember(currentSheet.playerId); navigateSection("inventory"); }} />
+                </Suspense></div>}
                 {campaignCharacters.filter((item) => item.campaignId === selectedCampaignId).length === 0 && (
                   <div className="empty-state compact-empty">
                     <strong>Nenhum jogador nesta campanha</strong>

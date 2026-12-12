@@ -225,3 +225,64 @@ main.dev-shell.atlas :is(.backpack-item-glyph,.campaign-image-upload-action,.cam
 main.dev-shell.atlas .economy-inventory-card div :is(small,span),main.dev-shell.atlas .campaign-image-upload-copy small{color:#b5c8bf}
 main.dev-shell.atlas .economy-inventory-card strong{color:#f8e7bf}
 main.dev-shell.atlas .campaign-image-upload-action{font-size:14px}
+
+/* Ficha completa do mestre */
+main.atlas .party-sheets {display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+main.atlas .party-sheets .party-strip {margin:0}
+main.atlas .party-sheets :is(.master-character-card,.sheet-kit) {
+  display:block;min-width:0;background:var(--paper);color:var(--body);border:1px solid var(--edge);
+  border-radius:4px;padding:clamp(14px,2vw,25px);overflow-wrap:anywhere
+}
+main.atlas .party-sheets :is(.dossier-heading,.sheet-kit header,.master-character-heading){
+  display:flex;align-items:center;gap:14px;justify-content:space-between;flex-wrap:wrap;margin:0 0 14px
+}
+main.atlas .party-sheets .master-character-heading {flex:1;margin:0;min-width:0}
+main.atlas .party-sheets .master-character-heading strong {font:28px var(--display);color:var(--vellum);display:block}
+main.atlas .party-sheets .master-character-heading span {color:var(--gold);font-size:15px}
+main.atlas .party-sheets .master-character-portrait {width:76px;height:90px;object-fit:contain;float:none;margin:0;background:var(--ink);border:1px solid #907548}
+main.atlas .party-sheets :is(.sheet-metrics,.sheet-abilities,.character-live-stats,.sheet-kit-groups) {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+main.atlas .party-sheets .character-live-stats {grid-template-columns:repeat(3,minmax(0,1fr))}
+main.atlas .party-sheets .sheet-abilities {grid-template-columns:repeat(6,minmax(0,1fr));text-align:center}
+main.atlas .party-sheets :is(.sheet-abilities,.character-live-stats)>div {border:1px solid var(--edge);background:var(--ink);padding:12px;border-radius:3px}
+main.atlas .party-sheets :is(small,.note-updated-at) {display:block;font-size:13px;line-height:1.5;color:var(--soft)}
+main.atlas .party-sheets :is(.sheet-abilities,.character-live-stats) strong {font:23px var(--display);color:var(--vellum);display:block;margin:4px 0}
+main.atlas .party-sheets .sheet-abilities span {font-weight:600;color:var(--jade)}
+main.atlas .party-sheets .character-progress {height:7px;margin:10px 0 6px;background:#364742}
+main.atlas .party-sheets .hp-progress {background:#dc8272}
+main.atlas .party-sheets .resource-progress {background:#72c8b7}
+main.atlas .party-sheets .sheet-kit-groups {grid-template-columns:repeat(2,minmax(0,1fr))}
+main.atlas .party-sheets :is(h3,h4){margin:0;font:22px var(--display);color:var(--vellum)}
+main.atlas .party-sheets h4 {font-size:18px;color:var(--gold);margin:10px 0}
+main.atlas .sheet-entries {margin-top:20px;display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+main.atlas .sheet-entries h3 {grid-column:1/-1}
+main.atlas .sheet-entries>div,main.atlas .sheet-kit details {border-left:2px solid #987e4c;background:var(--ink);padding:12px}
+main.atlas .sheet-kit details {margin:6px 0}
+main.atlas .sheet-kit summary {cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--vellum)}
+main.atlas .sheet-kit summary span:last-child {margin-left:auto;color:var(--gold)}
+main.atlas .sheet-kit summary img {width:44px;height:44px;object-fit:contain}
+main.atlas :is(.sheet-entries,.sheet-kit) p {font-size:14px;color:var(--soft);white-space:pre-wrap;margin:6px 0;line-height:1.5}
+main.atlas .sheet-kit p.sheet-warning {color:#ffb18b}
+/* Mural e ferramentas */
+main.atlas .board-actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+main.atlas .investigation-panel :is(.investigation-create,.investigation-connect,.investigation-import-notes)[hidden]{display:none!important}
+main.atlas .investigation-panel :is(.investigation-create,.investigation-connect,.investigation-import-notes,.investigation-tools,.investigation-board-picker,.investigation-relations-list){
+  background:var(--paper);border:1px solid var(--edge);border-radius:3px;color:var(--body);padding:14px;gap:12px;box-shadow:none;flex-wrap:wrap
+}
+main.atlas .investigation-panel :is(.investigation-import-notes,.investigation-create,.investigation-connect) small {color:var(--soft);font-size:13px;max-width:55ch}
+main.atlas .investigation-panel .investigation-board-viewport,main.atlas .investigation-panel .investigation-board-canvas{
+  background-color:#11201e;background-image:radial-gradient(#63796865 1px,transparent 1px);background-size:22px 22px;border-color:var(--edge);box-shadow:none
+}
+main.atlas .investigation-panel .investigation-board-help {color:var(--soft);font-size:13px;background:none;border:none;margin:8px 0}
+@media(max-width:960px){
+  main.atlas .party-sheets .sheet-abilities{grid-template-columns:repeat(3,minmax(0,1fr))}
+  main.atlas .party-sheets .sheet-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:660px){
+  main.atlas .party-sheets :is(.character-live-stats,.sheet-kit-groups){grid-template-columns:minmax(0,1fr)}
+  main.atlas .party-sheets .sheet-abilities>div{padding:8px 2px}
+  main.atlas .party-sheets .sheet-abilities small{font-size:11px}
+  main.atlas .board-actions button{flex:1 1 130px}
+}
+
+main.atlas .party-sheets .master-character-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+main.atlas .investigation-panel.is-immersive .investigation-import-notes{display:none}
