@@ -1,9 +1,13 @@
+import { existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 
+const installed = "C:/Program Files (x86)/cloudflared/cloudflared.exe";
+const binary = process.platform === "win32" && existsSync(installed) ? installed : "cloudflared";
+
 export async function invitedEmails(): Promise<string[]> {
-  const version = spawnSync("cloudflared", ["--version"], { encoding: "utf8", windowsHide: true });
+  const version = spawnSync(binary, ["--version"], { encoding: "utf8", windowsHide: true });
   if (version.error || version.status !== 0) {
     throw new Error("Instale o cloudflared com winget install -e --id Cloudflare.cloudflared e reabra o PowerShell.");
   }
@@ -24,13 +28,31 @@ export async function invitedEmails(): Promise<string[]> {
   }
 }
 
-export function openTunnel(port: number, emails: string[]) {
-  if (!emails.length) throw new Error("A sessão requer pelo menos um convidado.");
+export function openTunnel(port: number, access: {emails:string[]} | {code:string}) {
+  const emails = "emails" in access ? access.emails : [];
+  if ("emails" in access && !emails.length) throw new Error("A sessão requer pelo menos um convidado.");
   const url = "http://127.0.0.1:" + port;
   console.log("Mestre: abra http://localhost:" + port + " neste PC.");
   console.log("Compartilhe apenas o link https://…trycloudflare.com com os convidados. Ctrl+C encerra a sessão.");
-  const child = spawn("cloudflared", ["tunnel", "--url", url, ...emails.flatMap(email => ["--allowed-mail", email])],
-    { windowsHide: true, stdio: ["ignore", "inherit", "inherit"] });
+  if ("code" in access) {
+    console.log("Modo por convite sem PIN de e-mail. O link abre a tela do código. Envie o código em privado.");
+    console.log("Código da mesa: " + access.code);
+  }
+  const child = spawn(binary, ["tunnel", "--url", url, ...emails.flatMap(email => ["--allowed-mail", email])],
+    { windowsHide: true, stdio: ["ignore", "inherit", "code" in access ? "pipe" : "inherit"] });
+  if ("code" in access) {
+    // Repeat the invite after cloudflared prints its connection checks.
+    let log = "";
+    child.stderr?.on("data", chunk => {
+      process.stderr.write(chunk);
+      log = (log + chunk.toString()).slice(-16384);
+      const link = log.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i)?.[0];
+      if (link && log.includes("Registered tunnel connection")) {
+        console.log("\nLink da mesa: " + link + "\nCódigo privado: " + access.code);
+        log = "";
+      }
+    });
+  }
   const stop = () => { if (child.exitCode === null && !child.killed) child.kill(); };
   process.once("exit", stop);
   process.once("SIGINT", () => { stop(); process.exit(0); });

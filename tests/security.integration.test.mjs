@@ -125,6 +125,32 @@ function connectSocket(baseUrl, cookie, origin) {
   });
 }
 
+test("session invite protects the game and expires with the server", async t => {
+  const { tsImport } = await import("tsx/esm/api");
+  const { createInvite } = await tsImport("../apps/server/src/invite.ts",import.meta.url);
+  const { default: express } = await import("express");
+  const app = express();
+  const invite = createInvite();
+  invite.install(app);
+  app.get("/api/setup", (_req,res) => res.json({ok:true}));
+  const server = app.listen(0,"127.0.0.1");
+  t.after(() => server.close());
+  await once(server,"listening");
+  const url = "http://127.0.0.1:" + server.address().port;
+  const enter = code => fetch(url+"/mesa/entrar",{method:"POST",redirect:"manual",body:new URLSearchParams({code})});
+  assert.equal((await fetch(url+"/api/setup")).status,401);
+  assert.equal((await enter("invalid")).status,403);
+  const reply = await enter(invite.code);
+  assert.equal(reply.status,303);
+  const header = reply.headers.get("set-cookie");
+  assert.match(header,/HttpOnly/);
+  assert.match(header,/Secure/);
+  const cookie = header.split(";")[0];
+  assert.equal(invite.accepts(cookie),true);
+  assert.equal(createInvite().accepts(cookie),false);
+  assert.equal((await fetch(url+"/api/setup",{headers:{cookie}})).status,200);
+});
+
 test("security integration: campaign isolation, private data, files and sessions", async (t) => {
   const temporaryRoot = mkdtempSync(join(tmpdir(), "nordemval-security-"));
   const dataDirectory = join(temporaryRoot, "data");

@@ -1,3 +1,4 @@
+import { createInvite } from "./invite.js";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -78,9 +79,12 @@ type InterServerEvents = Record<string, never>;
 type SocketData = { account: Account };
 type SessionSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
+const invite = process.argv.includes("--online") && process.argv.includes("--invite") ? createInvite() : null;
 const app = express();
 const httpServer = createServer(app);
-const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(httpServer);
+const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(httpServer, {
+  allowRequest: (request, done) => done(null, !invite || invite.accepts(request.headers.cookie)),
+});
 
 const projectRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const dataDirectory = resolve(process.env.NORDEMVAL_DATA_DIR ?? join(projectRoot, "data"));
@@ -530,6 +534,7 @@ app.use((request, response, next) => {
   next();
 });
 
+invite?.install(app);
 app.use(express.json({ limit: "1mb" }));
 app.use((error: unknown, _request: Request, response: Response, next: express.NextFunction) => {
   const type = (error as {type?:string} | null)?.type;
@@ -2914,8 +2919,12 @@ if (online) {
   }
   const { invitedEmails, openTunnel } = await import("./online.js");
   try {
-    const emails = await invitedEmails();
-    startTunnel = () => openTunnel(port, emails);
+    if (invite) {
+      startTunnel = () => openTunnel(port, { code: invite.code });
+    } else {
+      const emails = await invitedEmails();
+      startTunnel = () => openTunnel(port, { emails });
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

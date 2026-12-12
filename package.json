@@ -18,6 +18,7 @@
     "build": "npm run build --workspace @nordemval/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "node --test tests/security.integration.test.mjs",
+    "mesa": "npm run build && node --import tsx apps/server/src/index.ts --online --invite",
     "online": "npm run build && node --import tsx apps/server/src/index.ts --online"
   },
   "devDependencies": {
