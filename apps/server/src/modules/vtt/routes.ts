@@ -512,6 +512,12 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     }
 
     const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
+    const background = request.body?.backgroundAssetId ?? null;
+    if (background !== null && (typeof background !== "string" ||
+        !database.prepare("SELECT 1 FROM campaign_assets WHERE id = ? AND campaign_id = ?").get(background, campaignId))) {
+      response.status(400).json({ error: "A imagem de fundo não pertence a esta campanha." });
+      return;
+    }
     const width = Number(request.body?.width ?? 2000);
     const height = Number(request.body?.height ?? 1400);
     if (name.length < 2 || name.length > 80) {
@@ -528,9 +534,9 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
     const id = randomUUID();
     database.prepare(`
       INSERT INTO campaign_vtt_maps
-        (id, campaign_id, name, width, height, created_by_user_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, campaignId, name, width, height, account.id, now, now);
+        (id, campaign_id, name, width, height, background_asset_id, created_by_user_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, campaignId, name, width, height, background, account.id, now, now);
 
     emitMapUpdate(campaignId, id);
     const row = database.prepare("SELECT * FROM campaign_vtt_maps WHERE id = ?").get(id) as VttMapRow;

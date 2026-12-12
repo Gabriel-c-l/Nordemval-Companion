@@ -807,8 +807,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     setMaps((current) => current.map((item) => item.id === map.id ? result.map : item));
   }
 
-  async function importMapImage(file: File) {
-    if (!selectedMap || !isMaster) return;
+  async function importMapImage(file: File, target: VttMap | null) {
+    if (!isMaster || busy) return;
+    setNotice("");
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
       setError("Escolha uma imagem PNG, JPG ou WebP.");
       return;
@@ -833,17 +834,32 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error("Não foi possível ler as dimensões da imagem.")); };
         image.src = objectUrl;
       });
-      await persistMap(selectedMap, {
+      const imageFields = {
         backgroundAssetId: uploaded.imageId,
         width: Math.max(320, Math.min(10000, dimensions.width)),
         height: Math.max(240, Math.min(10000, dimensions.height)),
-      });
+      };
+      if (target) {
+        await persistMap(target, imageFields);
+      } else {
+        const base = newMapName.trim() || file.name.replace(/\.[^.]+$/, "").trim();
+        const name = base.length < 2 ? "Mapa " + base : base.slice(0, 80);
+        const { map } = await request<{ map: VttMap }>("/api/campaigns/" + campaignId + "/vtt/maps", {
+          method: "POST", body: JSON.stringify({ name, ...imageFields }),
+        });
+        setNewMapName("");
+        setMaps(current => [map, ...current.filter(item => item.id !== map.id)]);
+        setSelectedMapId(map.id);
+        changeWorkspaceMode("build");
+        setBuildFolder("map");
+        setNotice("Mapa importado em modo privado. Use Publicar mapa para mostrar aos jogadores.");
+      }
       setViewport({ x: 28, y: 28, zoom: Math.min(0.8, 760 / dimensions.width, 480 / dimensions.height) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Falha ao importar o mapa.");
     } finally {
       setBusy(false);
-      if (fileRef.current) fileRef.current.value = "";
+
     }
   }
 
@@ -1718,6 +1734,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
           <p>{isBuilding ? "Monte o cenário, posicione elementos e edite cada detalhe." : isPreviewing ? "Confira o que um personagem consegue perceber no mapa." : isMaster ? "Conduza a sessão, mova personagens e acione os mecanismos." : "Explore o cenário e interaja com seus elementos."}</p>
         </div>
         <div className="vtt-heading-actions">
+          {isMaster && <>
+            <input hidden type="file" ref={fileRef} accept="image/png,image/jpeg,image/webp" aria-label="Imagem do novo mapa"
+              onChange={event => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void importMapImage(file, null);
+              }} />
+            <button type="button" className="primary-button" disabled={busy} onClick={() => fileRef.current?.click()}>Importar mapa</button>
+          </>}
           {isMaster ? (
             <nav className="vtt-mode-switch" aria-label="Modo do mestre">
               <button type="button" className={workspaceMode === "build" ? "active" : ""} aria-pressed={workspaceMode === "build"} onClick={() => changeWorkspaceMode("build")}><span>⌘</span><strong>Construção</strong><small>Editar cenário</small></button>
@@ -1731,6 +1756,12 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
         </div>
       </header>
 
+      {isBuilding && !selectedMap && !loading && (
+        <form className="vtt-create-map-folder" onSubmit={createMap}>
+          <input value={newMapName} onChange={event => setNewMapName(event.target.value)} placeholder="Nome do mapa" aria-label="Nome do mapa" minLength={2} maxLength={80} required />
+          <button type="submit" className="secondary-button" disabled={busy}>Criar em branco</button>
+        </form>
+      )}
       {error && <p className="vtt-error" role="alert">{error}</p>}
       {notice && <p className="vtt-success" role="status">{notice}</p>}
 
@@ -1875,13 +1906,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       {buildFolder === "map" && (
                         <>
                           <div className="vtt-folder-intro"><strong>Configurações do mapa</strong><span>Imagem de fundo, publicação e gerenciamento.</span></div>
-                          <form className="vtt-create-map vtt-create-map-folder" onSubmit={createMap}>
-                            <input value={newMapName} onChange={(event) => setNewMapName(event.target.value)} placeholder="Nome do novo mapa…" minLength={2} maxLength={80} required aria-label="Nome do novo mapa" />
-                            <button className="vtt-tool-chip vtt-tool-primary" type="submit" disabled={busy}>+ Criar mapa</button>
-                          </form>
                           <div className="vtt-folder-controls">
-                            <input ref={fileRef} className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMapImage(file); }} />
-                            <button type="button" className="vtt-tool-chip" disabled={busy} onClick={() => fileRef.current?.click()}>Importar imagem</button>
+                            <form className="vtt-create-map-folder" onSubmit={createMap}>
+                              <input value={newMapName} onChange={event => setNewMapName(event.target.value)} placeholder="Nome do novo mapa" aria-label="Nome do novo mapa" minLength={2} maxLength={80} required />
+                              <button type="submit" className="vtt-tool-chip" disabled={busy}>Criar em branco</button>
+                            </form>
+                            <input id="vtt-replace-image" className="vtt-file-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ""; if (file) void importMapImage(file, selectedMap); }} />
+                            <button type="button" className="vtt-tool-chip" disabled={busy} onClick={() => document.getElementById("vtt-replace-image")?.click()}>Trocar imagem</button>
                             <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy} onClick={() => void togglePublished(selectedMap)}>{selectedMap.published ? "Retirar publicação" : "Publicar mapa"}</button>
                             <button type="button" className="vtt-danger-button" disabled={busy} onClick={() => void deleteMap(selectedMap)}>Excluir mapa</button>
                           </div>
@@ -2412,7 +2443,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
               </div>
             </>
           ) : (
-            <div className="vtt-empty-stage"><span>✧</span><h2>{isMaster ? "Prepare o primeiro cenário" : "Aguardando o mestre"}</h2><p>{isMaster ? "Crie um mapa para começar a montar a mesa virtual desta campanha." : "O mestre ainda não publicou um mapa para esta campanha."}</p></div>
+            <div className="vtt-empty-stage"><span>✧</span><h2>{isMaster ? "Prepare o primeiro cenário" : "Aguardando o mestre"}</h2><p>{isMaster ? "Use Importar mapa no topo da tela. Escolha um PNG, JPG ou WebP de até 8 MB." : "O mestre ainda não publicou um mapa para esta campanha."}</p></div>
           )}
         </section>
       </div>

@@ -1523,6 +1523,21 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.equal(await masterPrivateAllowed.text(), "Conteúdo privado");
   });
 
+  await t.test("imports a private map in one step and rejects unavailable backgrounds", async () => {
+    const path = "/api/campaigns/" + campaignA + "/vtt/maps";
+    const body = { name: "Ruínas", width: 1280, height: 720, backgroundAssetId: sharedNpcAssetId };
+    const create = (cookie, data) => api.request(path, { method: "POST", cookie, body: data });
+    assert.equal((await create(playerOne.cookie, body)).response.status, 404);
+    assert.equal((await create(master.cookie, { ...body, backgroundAssetId: "missing" })).response.status, 400);
+    const result = await create(master.cookie, body);
+    assert.equal(result.response.status, 201, result.text);
+    const map = result.data.map;
+    assert.equal(map.published, false);
+    const saved = (await api.request(path, { cookie: master.cookie })).data.maps.find(m => m.id === map.id);
+    for (const key of Object.keys(body)) assert.equal(saved[key], body[key]);
+    assert.ok(!(await api.request(path, { cookie: playerOne.cookie })).data.maps.some(m => m.id === map.id));
+  });
+
   await t.test("creates consistent backups and restores the database with campaign assets", async () => {
     const anonymousCannotListBackups = await api.request("/api/backups");
     assert.equal(anonymousCannotListBackups.response.status, 401);
