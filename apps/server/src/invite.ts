@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import express, { type Express } from "express";
+import express, { type Express, type Response } from "express";
 
 const cookie = "__Host-nordemval_invite";
 const form = (failed: boolean) => `<!doctype html>
@@ -28,12 +28,17 @@ export function createInvite() {
       next();
     });
     const policy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'";
+    function showInvite(res: Response, failed: boolean) {
+      // no-referrer makes browsers send Origin: null on native form POSTs.
+      res.setHeader("Referrer-Policy", "same-origin");
+      res.setHeader("Content-Security-Policy", policy);
+      res.status(failed ? 403 : 200).send(form(failed));
+    }
     app.post("/mesa/entrar", express.urlencoded({extended:false,limit:"1kb"}), (req,res) => {
       const entered = req.body?.code;
       const value = typeof entered === "string" ? Buffer.from(entered.trim().toLowerCase()) : Buffer.alloc(0);
       if (value.length !== code.length || !timingSafeEqual(value, Buffer.from(code))) {
-        res.setHeader("Content-Security-Policy", policy);
-        res.status(403).send(form(true));
+        showInvite(res, true);
         return;
       }
       res.cookie(cookie, token, {httpOnly:true, secure:true, sameSite:"lax", path:"/"});
@@ -42,8 +47,7 @@ export function createInvite() {
     app.use((req,res,next)=>{
       if (accepts(req.headers.cookie)) return next();
       if (req.method === "GET" && req.path === "/") {
-        res.setHeader("Content-Security-Policy", policy);
-        res.send(form(false));
+        showInvite(res, false);
         return;
       }
       res.status(401).json({error:"Abra o link atual da mesa e informe o código do mestre."});

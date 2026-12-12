@@ -131,6 +131,7 @@ test("session invite protects the game and expires with the server", async t => 
   const { default: express } = await import("express");
   const app = express();
   const invite = createInvite();
+  app.use((_req,res,next) => { res.setHeader("Referrer-Policy","no-referrer"); next(); });
   invite.install(app);
   app.get("/api/setup", (_req,res) => res.json({ok:true}));
   const server = app.listen(0,"127.0.0.1");
@@ -139,7 +140,11 @@ test("session invite protects the game and expires with the server", async t => 
   const url = "http://127.0.0.1:" + server.address().port;
   const enter = code => fetch(url+"/mesa/entrar",{method:"POST",redirect:"manual",body:new URLSearchParams({code})});
   assert.equal((await fetch(url+"/api/setup")).status,401);
-  assert.equal((await enter("invalid")).status,403);
+  const page = await fetch(url + "/");
+  assert.equal(page.headers.get("referrer-policy"), "same-origin");
+  const retry = await enter("invalid");
+  assert.equal(retry.status, 403);
+  assert.equal(retry.headers.get("referrer-policy"), "same-origin");
   const reply = await enter(invite.code);
   assert.equal(reply.status,303);
   const header = reply.headers.get("set-cookie");
@@ -1387,6 +1392,13 @@ test("security integration: campaign isolation, private data, files and sessions
     } finally {for(const s of clients) s.close();}
   });
 
+
+  await t.test("rejects null and foreign origins on the invite endpoint", async () => {
+    for (const origin of ["null", "https://other.example"]) {
+      const result = await api.request("/mesa/entrar", {method:"POST",origin});
+      assert.equal(result.response.status,403);
+    }
+  });
 
   await t.test("rejects cross-origin mutations and Socket.IO handshakes", async () => {
     const crossOriginMutation = await api.request(
