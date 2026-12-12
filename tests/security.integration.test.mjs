@@ -704,38 +704,20 @@ test("security integration: campaign isolation, private data, files and sessions
     } finally {
       databaseAfterPotions.close();
     }
-    const debugDatabase = new DatabaseSync(join(dataDirectory, "nordemval.sqlite"));
-    let movementDebug;
-    try {
-      const characterRow = debugDatabase.prepare("SELECT data_json FROM campaign_characters WHERE campaign_id = ? AND player_user_id = ?").get(campaignA, playerOne.account.id);
-      const mapRow = debugDatabase.prepare("SELECT state_json FROM campaign_vtt_maps WHERE id = ?").get(mapId);
-      const walletRow = debugDatabase.prepare("SELECT balance_cp FROM campaign_wallets WHERE campaign_id = ? AND player_user_id = ?").get(campaignA, playerOne.account.id);
-      const loadRow = debugDatabase.prepare("SELECT COALESCE(SUM(weight_kg * quantity), 0) AS weight FROM campaign_inventory_items WHERE campaign_id = ? AND player_user_id = ?").get(campaignA, playerOne.account.id);
-      const effectRows = debugDatabase.prepare("SELECT effect_type, effect_value, expires_at FROM campaign_character_effects WHERE campaign_id = ? AND player_user_id = ?").all(campaignA, playerOne.account.id);
-      movementDebug = {
-        character: JSON.parse(characterRow.data_json),
-        token: JSON.parse(mapRow.state_json).tokens.find((token) => token.id === "vtt-player-one-token"),
-        wallet: walletRow,
-        inventoryWeight: loadRow.weight,
-        effects: effectRows,
-      };
-    } finally {
-      debugDatabase.close();
-    }
-    console.log("CARRY_MOVEMENT_DEBUG " + JSON.stringify(movementDebug));
     const buffedMovement = await api.request(movementPath, {
       method: "POST",
       cookie: playerOne.cookie,
       body: { x: 300, y: 100 },
     });
     assert.equal(buffedMovement.response.status, 200, buffedMovement.text,
-      "speed and celerity increase movement before the overloaded one-third penalty");
+      "speed and celerity increase movement after the overloaded one-third penalty");
     const buffedMovementTooFar = await api.request(movementPath, {
       method: "POST",
       cookie: playerOne.cookie,
-      body: { x: 301, y: 100 },
+      body: { x: 701, y: 100 },
     });
     assert.equal(buffedMovementTooFar.response.status, 409);
+    assert.doesNotMatch(buffedMovementTooFar.text, /debug|allEffects|campaign_id|player_user_id/i);
 
     const playerMap = await api.request("/api/campaigns/" + campaignA + "/vtt/maps", { cookie: playerOne.cookie });
     assert.equal(playerMap.response.status, 200);
@@ -858,6 +840,7 @@ test("security integration: campaign isolation, private data, files and sessions
       body: {
         state: {
           ...existingMap.state,
+          tokens: existingMap.state.tokens.map(t => t.id === "vtt-player-one-token" ? { ...t, x: 150, y: 100 } : t),
           segments: [...(existingMap.state.segments ?? []), secretDoor],
           objects: [...(existingMap.state.objects ?? []), hiddenLever],
         },

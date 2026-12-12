@@ -390,9 +390,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const lastExplorationVisionKey = useRef<string | null>(null);
   const explorationSaving = useRef(false);
 
+  const mapVersion = useRef(0);
+  const pendingRefresh = useRef<number | undefined>(undefined);
   const loadMaps = useCallback(async () => {
+    window.clearTimeout(pendingRefresh.current);
+    const version = ++mapVersion.current;
     try {
       const result = await request<{ maps: VttMap[] }>("/api/campaigns/" + campaignId + "/vtt/maps");
+      if (version !== mapVersion.current) return;
       setMaps(result.maps);
       setSelectedMapId((current) =>
         current && result.maps.some((map) => map.id === current)
@@ -401,9 +406,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       );
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível carregar os mapas.");
+      if (version === mapVersion.current) setError(cause instanceof Error ? cause.message : "Não foi possível carregar os mapas.");
     } finally {
-      setLoading(false);
+      if (version === mapVersion.current) setLoading(false);
     }
   }, [campaignId]);
 
@@ -421,7 +426,9 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
   }, [campaignId, isMaster]);
 
+  const groundVersion = useRef(0);
   const loadGroundItems = useCallback(async (mapId: string | null) => {
+    const version = ++groundVersion.current;
     if (!mapId) {
       setGroundItems([]);
       latestGroundItems.current = [];
@@ -429,9 +436,11 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     }
     try {
       const result = await request<{ items: VttGroundItem[] }>("/api/campaigns/" + campaignId + "/vtt/maps/" + mapId + "/ground-items");
+      if (version !== groundVersion.current || selectedMapIdRef.current !== mapId) return;
       setGroundItems(result.items);
       latestGroundItems.current = result.items;
     } catch (cause) {
+      if (version !== groundVersion.current || selectedMapIdRef.current !== mapId) return;
       setGroundItems([]);
       latestGroundItems.current = [];
       setError(cause instanceof Error ? cause.message : "Não foi possível carregar os itens deste mapa.");
@@ -478,9 +487,18 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   }, [campaignId, isMaster]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setEffectClock(Date.now()), 1000);
+    const end = characters.reduce((latest, character) =>
+      (character.activeEffects ?? []).reduce((time, effect) =>
+        Math.max(time, Date.parse(effect.expiresAt) || 0), latest), 0);
+    if (end <= Date.now()) return;
+    setEffectClock(Date.now());
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (!document.hidden || now >= end) setEffectClock(now);
+      if (now >= end) window.clearInterval(timer);
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [characters]);
 
   useEffect(() => {
     const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === workspaceRef.current);
@@ -493,10 +511,21 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     void loadCharacters();
     if (isMaster) void loadCatalogItems();
     const socket = campaignSocket as unknown as Socket<VttEvents>;
+    let groundTimer: number | undefined;
+    const syncAfterReconnect = () => {
+      void loadMaps();
+      void loadCharacters();
+      void loadGroundItems(selectedMapIdRef.current);
+      if (isMaster) void loadCatalogItems();
+    };
     const handleUpdate = (payload: { campaignId: string; mapId: string }) => {
       if (payload.campaignId === campaignId) {
-        void loadMaps();
-        if (payload.mapId === selectedMapIdRef.current) void loadGroundItems(payload.mapId);
+        window.clearTimeout(pendingRefresh.current);
+        pendingRefresh.current = window.setTimeout(() => void loadMaps(), 80);
+        if (payload.mapId === selectedMapIdRef.current) {
+          window.clearTimeout(groundTimer);
+          groundTimer = window.setTimeout(() => void loadGroundItems(selectedMapIdRef.current), 100);
+        }
       }
     };
     const handleEconomyUpdate = (payload: { campaignId: string }) => {
@@ -508,10 +537,14 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const handleCharacterUpdate = (payload: { campaignId: string }) => {
       if (payload.campaignId === campaignId) void loadCharacters();
     };
+    socket.on("connect", syncAfterReconnect);
     socket.on("campaign:vtt:update", handleUpdate);
     socket.on("campaign:character:update", handleCharacterUpdate);
     socket.on("campaign:economy:update", handleEconomyUpdate);
     return () => {
+      window.clearTimeout(pendingRefresh.current);
+      window.clearTimeout(groundTimer);
+      socket.off("connect", syncAfterReconnect);
       socket.off("campaign:vtt:update", handleUpdate);
       socket.off("campaign:character:update", handleCharacterUpdate);
       socket.off("campaign:economy:update", handleEconomyUpdate);
@@ -2039,7 +2072,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                       <div className="vtt-combat-carry">
                         <strong>Carga</strong>
                         <span>{(selectedCombatCharacter.carrying?.totalWeightKg ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} / {(selectedCombatCharacter.carrying?.capacityKg ?? selectedCombatCharacter.character.carryingCapacityKg ?? 30).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg</span>
-                        {selectedCombatCharacter.carrying?.overloaded && <badge color="warning">SOBRECARREGADO · 1/3 MOVIMENTO</badge>}
+                        {selectedCombatCharacter.carrying?.overloaded && <strong className="atlas-warning">SOBRECARREGADO · 1/3 MOVIMENTO</strong>}
                       </div>
                       {(() => {
                         const baseStrength = selectedCombatCharacter.character.abilities?.strength ?? 10;

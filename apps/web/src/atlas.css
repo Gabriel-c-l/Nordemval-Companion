@@ -1,0 +1,146 @@
+/* Nordemval — atlas of the campaign */
+:root {
+  --arcane-panel: #211e30;
+  --arcane-panel-deep: #15141f;
+  --arcane-panel-raised: #2e293d;
+  --arcane-panel-soft: #30293e;
+  --arcane-lilac: #efe5cf;
+  --arcane-muted: #c4bdce;
+  --arcane-gold: #dfb978;
+  --arcane-border: #463d51;
+  --arcane-radius: 5px;
+  --arcane-shadow: none;
+  --arcane-glow: none;
+  --vellum: #f6e6c9;
+  --brass: #e1bd80;
+  --line: #544559;
+  --land: url("./nordemval.webp");
+}
+html {scroll-behavior:auto}
+body {background:#12111c;color:#eeeaf0}
+body::before,body::after,.dev-shell .topbar h1::after,
+.dev-shell .auth-hero::before,.dev-shell .auth-hero::after,.auth-hero .auth-emblem {display:none}
+.dev-shell.atlas,.dev-shell.auth-journey,.atlas[data-section] [data-screen],
+.dev-shell .topbar,.dev-shell .panel,.dev-shell .auth-panel,.dev-shell .auth-hero {
+  animation:none!important;backdrop-filter:none;filter:none
+}
+.dev-shell.atlas {
+  display:block;width:100%;max-width:1680px;margin:auto;
+  padding:0 clamp(16px,3vw,52px) 42px;min-height:100vh;
+}
+.atlas[data-campaign=true] {padding-left:258px}
+.dev-shell .topbar {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  padding:18px 0;margin:0 0 22px;gap:12px;border-bottom:1px solid var(--line);
+}
+.dev-shell .topbar h1 {font:normal clamp(24px,2.4vw,36px)/1.18 Georgia,serif;color:var(--vellum);letter-spacing:0;text-shadow:none}
+.atlas .header-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dev-shell .eyebrow,.atlas-nav small {
+  font:600 11px/1.45 system-ui;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--brass);margin:0 0 6px;overflow-wrap:anywhere
+}
+.dev-shell .account-subtitle {font-size:14px;color:#c9c1d2;margin-top:4px}
+.atlas-nav {
+  position:fixed;inset:0 auto 0 max(0px,calc(50vw - 840px));width:230px;
+  padding:20px 14px 30px;background:#1c1928;border-right:1px solid #564459;
+  overflow:auto;z-index:5
+}
+.atlas-nav strong {display:block;font:22px/1.25 Georgia,serif;color:var(--vellum);overflow-wrap:anywhere;margin:12px 10px 18px}
+.atlas-nav small {display:block;margin:21px 12px 6px}
+.atlas-nav button,.atlas-switch button {
+  display:block;text-align:left;width:100%;padding:10px 12px;
+  font:500 15px/1.3 system-ui;color:#ddd6e8;background:none;
+  border:0;border-left:2px solid transparent;border-radius:0;cursor:pointer
+}
+.atlas-nav button:first-child,.atlas-switch button {color:var(--brass)}
+.atlas-nav button:hover,.atlas-index button:hover {background:#31293e;color:white}
+.atlas-nav [aria-current=page] {background:#403044;border-color:var(--brass);color:var(--vellum)}
+.atlas-switch {display:none}
+.atlas-horizon,.auth-journey .auth-hero {
+  background:linear-gradient(90deg,#13121ef5,rgba(20,16,31,.67) 36%,transparent 78%),var(--land) center 44% / cover;
+  border:1px solid #806545;border-radius:5px;box-shadow:inset 0 0 0 5px #16111d55;
+  padding:clamp(22px,3vw,46px);text-align:left;margin:0 0 20px
+}
+.atlas-horizon h2,.auth-journey .auth-hero h2 {
+  max-width:68%;font:normal clamp(32px,4vw,58px)/1.1 Georgia,serif;
+  color:var(--vellum);text-shadow:0 2px 6px #090810;margin:6px 0;overflow-wrap:anywhere
+}
+.atlas-horizon button {margin-top:18px}
+.atlas-index {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;margin-bottom:26px}
+.atlas-index button {
+  background:transparent;border:0;border-bottom:1px solid var(--line);
+  display:grid;grid-template-columns:42px 1fr auto;align-items:center;
+  text-align:left;cursor:pointer;padding:16px 8px;gap:5px
+}
+.atlas-index span {grid-row:1/3;color:var(--brass);font:italic 17px Georgia,serif}
+.atlas-index button::after {content:"→";grid-area:1/3/3/4;color:var(--brass);font-size:20px}
+.atlas-index strong {font:21px Georgia,serif;color:var(--vellum)}
+.atlas-index small {grid-column:2;font:14px/1.4 system-ui;color:#c7bfd0}
+.dev-shell .panel,.dev-shell .auth-panel,.dev-shell .activity-panel {
+  background:#1d1a29;border:1px solid var(--line);border-radius:6px;box-shadow:none;
+  margin-bottom:16px;min-width:0
+}
+.dev-shell .panel::before,.dev-shell .auth-panel::before {display:none}
+.dev-shell .panel-heading h2,.dev-shell .panel h3 {color:var(--vellum);font-family:Georgia,serif;letter-spacing:0;text-shadow:none}
+.dev-shell .panel label,.dev-shell .auth-panel label {color:#e2dbe7;font-size:14px}
+.dev-shell :is(input:not([type=range],[type=checkbox],[type=radio],[type=color]),textarea,select) {
+  background:#12111c;color:#f5eff5;border:1px solid #695c77;border-radius:4px;box-shadow:none;font-size:15px
+}
+.dev-shell option {background:#1d1a29;color:#f7f2f9}
+.dev-shell ::placeholder {color:#aca3bd}
+.dev-shell :is(.primary-button,.secondary-button,.tab-button,.sound-toggle,.danger-button) {
+  border-radius:4px;min-height:38px;box-shadow:none;text-shadow:none;
+  transition:background-color .15s,border-color .15s;transform:none;font-size:14px
+}
+.dev-shell :is(.secondary-button,.sound-toggle,.tab-button) {background:#2c2639;border:1px solid #62546d;color:#f0eaf5}
+.dev-shell :is(.primary-button,.tab-button.active) {background:#dfbc80;color:#241927;border:1px solid #edcf96;font-weight:700}
+.dev-shell :is(.primary-button,.secondary-button,.sound-toggle,.tab-button):hover {border-color:#ffdfab;filter:brightness(1.1);transform:none}
+.dev-shell :focus-visible {outline:2px solid #ffdb98!important;outline-offset:3px}
+.atlas-warning {color:#ffca81}
+.atlas .campaign-book-list {display:grid;grid-template-columns:1fr;gap:10px;background:none;padding:0}
+.atlas .campaign-book-place {display:flex;align-items:center;gap:10px;flex-direction:row;min-width:0;padding:12px;background:#272234;border:1px solid var(--line)}
+.atlas .campaign-book-select {display:flex;align-items:flex-start;flex-direction:column;min-height:0;flex:1;min-width:0;padding:4px;gap:8px}
+.atlas .campaign-book-object {display:none}
+.atlas .campaign-book-select .record-info {text-align:left;align-items:flex-start;overflow-wrap:anywhere}
+.atlas .campaign-book-select .record-info strong {font-size:21px}
+.atlas .campaign-book-select .record-info span,.atlas .campaign-open-hint {font-size:13px}
+.atlas .campaign-book-place>.danger-button {width:auto;margin:0}
+.auth-journey .auth-hero {display:flex;align-items:flex-start;justify-content:flex-end;flex-direction:column;min-height:460px;background-position:65% center}
+.auth-journey .auth-hero>p:not(.eyebrow) {font:16px/1.6 system-ui;color:#fff3db;text-shadow:0 1px 4px #000;max-width:370px}
+@media(max-width:1100px){
+  .atlas[data-campaign=true]{padding-left:16px;padding-right:16px}
+  .atlas-nav {display:none}
+  .atlas-switch {position:sticky;top:0;display:flex;align-items:center;background:#191523;z-index:6;padding:8px 0;gap:10px;margin-bottom:12px}
+  .atlas-switch button {width:auto;white-space:nowrap;padding:8px}
+  .atlas-switch select {min-width:0;flex:1;height:44px}
+  .atlas .dashboard-grid {grid-template-columns:1fr}
+}
+@media(max-width:760px){
+  .atlas-index {grid-template-columns:1fr}
+  .atlas-horizon h2 {max-width:94%}
+  .dev-shell .topbar {padding:12px 0;margin-bottom:10px;gap:8px}
+  .atlas .header-actions {gap:6px}
+  .atlas .header-actions>* {font-size:12px;padding:7px}
+  .auth-journey .auth-hero {min-height:135px;margin:0}
+  .auth-journey .auth-hero>p {display:none}
+  .auth-journey .auth-hero h2 {font-size:28px}
+  .dev-shell.auth-journey {display:flex;flex-direction:column;width:calc(100% - 28px);gap:12px;padding:0 0 24px}
+  .auth-journey>* {width:100%}
+  .dev-shell :is(input,textarea,select) {font-size:16px}
+}
+
+/* Give the map the entire viewport width and keep its own controls visible. */
+.atlas[data-section=vtt] {max-width:none;padding-inline:14px}
+.atlas[data-section=vtt] .atlas-nav {display:none}
+.atlas[data-section=vtt] .atlas-switch {display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.atlas[data-section=vtt] .atlas-switch button {width:auto;white-space:nowrap}
+.atlas[data-section=vtt] .atlas-switch select {width:min(280px,55vw);min-width:0}
+.atlas .vtt-workspace:not(.is-fullscreen) {padding:0;gap:12px}
+.atlas .vtt-heading h1 {font-size:23px;color:var(--vellum)}
+.atlas .vtt-workspace {--accent:var(--brass);--text-muted:#c8bfd0;--text-primary:#f4edf5}
+.atlas .vtt-create-map {background:#201c2c;border-color:var(--line)}
+.atlas .vtt-create-map input {min-width:0}
+.atlas .vtt-status {font-size:12px}
+.atlas .vtt-heading {flex-wrap:wrap}
+.atlas .vtt-workspace button {text-shadow:none;box-shadow:none}
+@media(max-width:760px){.atlas-horizon{background-position:80% center}}

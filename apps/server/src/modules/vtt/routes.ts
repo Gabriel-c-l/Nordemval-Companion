@@ -819,7 +819,7 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       const nowIso = new Date().toISOString();
       const buffs = database.prepare(
         "SELECT effect_type, effect_value FROM campaign_character_effects WHERE campaign_id = ? AND player_user_id = ? AND expires_at > ?",
-      ).all(campaignId, account.id) as Array<{ effect_type: string; effect_value: number }>;
+      ).all(campaignId, account.id, nowIso) as Array<{ effect_type: string; effect_value: number }>;
       const speedBonus = buffs.filter((effect) => effect.effect_type === "speed")
         .reduce((total, effect) => total + Math.max(0, effect.effect_value), 0);
       const celerityMultiplier = buffs.filter((effect) => effect.effect_type === "celerity")
@@ -839,9 +839,8 @@ export function registerVttRoutes(app: Application, dependencies: VttDependencie
       movementRange = Math.max(1, Math.floor((movementAfterLoad + speedBonus) * celerityMultiplier));
       const movementUnit = gridSizeOf(state);
       const requestedDistance = Math.hypot(x - oldX, y - oldY);
-      console.log("VTT_MOVE_DEBUG", JSON.stringify({ oldX, oldY, x, y, movementRange, movementUnit, requestedDistance, speedBonus, celerityMultiplier, totalWeightKg, carryingCapacityKg, grid: state.grid }));
       if (requestedDistance > movementRange * movementUnit + 0.5) {
-        response.status(409).json({ error: "Esse movimento ultrapassa o deslocamento disponível na sua ficha. [debug distance=" + requestedDistance + ", max=" + movementRange * movementUnit + ", movement=" + movementRange + ", unit=" + movementUnit + ", speed=" + speedBonus + ", celerity=" + celerityMultiplier + ", campaign=" + campaignId + ", account=" + account.id + ", now=" + nowIso + ", rawEffects=" + JSON.stringify(database.prepare("SELECT campaign_id, player_user_id, effect_type, effect_value, expires_at, expires_at > ? AS is_active, typeof(expires_at) AS expiry_type FROM campaign_character_effects WHERE campaign_id = ? AND player_user_id = ?").all(nowIso, campaignId, account.id)) + ", allEffects=" + JSON.stringify(database.prepare("SELECT campaign_id, player_user_id, effect_type, effect_value, expires_at FROM campaign_character_effects").all()) + ", buffs=" + JSON.stringify(buffs) + "]" });
+        response.status(409).json({ error: "Esse movimento ultrapassa o deslocamento disponível na sua ficha." });
         return;
       }
     }

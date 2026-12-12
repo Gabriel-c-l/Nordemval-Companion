@@ -325,7 +325,6 @@ export default function App() {
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState("home");
   const [soundEnabled, setSoundEnabled] = useState(false);
-  const [doorTransition, setDoorTransition] = useState(false);
   const [campaignNotes, setCampaignNotes] = useState<CampaignNote[]>([]);
   const [noteDraft, setNoteDraft] = useState("");
   const [notesReady, setNotesReady] = useState(false);
@@ -361,6 +360,7 @@ export default function App() {
     ])
       .then(([setup, auth]) => {
         setHasMaster(setup.hasMaster);
+        setAuthMode(setup.hasMaster ? "login" : "register");
         setRole(setup.registrationRole);
         if (auth) setAccount(auth.account);
       })
@@ -370,12 +370,7 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  useEffect(() => {
-    if (!account) { setDoorTransition(false); return; }
-    setDoorTransition(true);
-    const timer = window.setTimeout(() => setDoorTransition(false), 1550);
-    return () => window.clearTimeout(timer);
-  }, [account?.id]);
+
 
   useEffect(() => {
     if (!account) {
@@ -778,6 +773,7 @@ export default function App() {
 
   function navigateSection(section: string) {
     setActiveSection(section);
+    window.scrollTo({ top: 0, behavior: "instant" });
     const nextActivity: Activity = section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
     updateActivity(nextActivity);
     playMagicChime();
@@ -905,7 +901,7 @@ export default function App() {
         <header className="topbar">
           <div>
             <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
-            <h1>Nordemval Companion</h1>
+            <h1>Nordemval</h1>
           </div>
           <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Ativar sons"}</button>
           <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
@@ -913,16 +909,16 @@ export default function App() {
 
         <section className="auth-hero">
           <p className="eyebrow">UM GRIMÓRIO PARA CADA CRÔNICA</p>
-          <h2>Toda grande lenda começa com um segredo.</h2>
-          <p>Guarde os segredos do mundo, reúna sua companhia e acompanhe cada decisão que transforma a história.</p>
+          <h2>Crônicas de Nordemval</h2>
+          <p>Reúna sua mesa, consulte o mapa e registre a história da companhia.</p>
           <div className="auth-emblem" aria-hidden="true"><svg viewBox="0 0 120 96" className="magical-book"><path className="book-glow" d="M60 12 65 31 83 24 74 42 94 47 75 54 83 73 64 64 58 84 53 63 32 70 43 52 24 44 45 39 38 19 55 30Z"/><path className="book-pages" d="M13 36Q36 29 59 43V84Q36 70 13 77Z"/><path className="book-pages" d="M107 36Q84 29 61 43V84Q84 70 107 77Z"/><path className="book-cover" d="M9 31Q35 25 60 40V89Q35 73 9 80Z"/><path className="book-cover" d="M111 31Q85 25 60 40V89Q85 73 111 80Z"/><path className="book-rune" d="M27 44Q40 41 51 49M27 53Q40 50 51 58M93 44Q80 41 69 49M93 53Q80 50 69 58M60 43V84"/><circle className="book-spark" cx="16" cy="17" r="2"/><circle className="book-spark" cx="101" cy="19" r="2.5"/><circle className="book-spark" cx="105" cy="92" r="1.8"/></svg></div>
-          <span>ABRA O GRIMÓRIO · DESPERTE O MUNDO · CONDUZA A LENDA</span>
+
         </section>
         <section className="auth-panel">
           <div className="panel-heading">
             <div>
               <p className="eyebrow">{authMode === "register" ? "CRIAR CONTA" : "ACESSAR CONTA"}</p>
-              <h2>{authMode === "register" ? (hasMaster ? "Criar conta de jogador" : "Despertar como Mestre") : "A aventura espera"}</h2>
+              <h2>{authMode === "register" ? (hasMaster ? "Criar conta de jogador" : "Criar conta de Mestre") : "Entrar em Nordemval"}</h2>
             </div>
           </div>
 
@@ -958,7 +954,7 @@ export default function App() {
 
             {authError && <p className="error-message">{authError}</p>}
             <button className="primary-button" type="submit" disabled={busy}>
-              {busy ? "Preparando…" : authMode === "register" ? "Criar minha conta" : "Abrir o portal"}
+              {busy ? "Preparando…" : authMode === "register" ? "Criar minha conta" : "Entrar"}
             </button>
           </form>
 
@@ -969,25 +965,29 @@ export default function App() {
     );
   }
 
-  if (doorTransition) {
-    return <main className="house-entry-scene" aria-label="Entrando na casa de campanha">
-      <div className="house-entry-starlight" />
-      <div className="house-entry-caption"><span>UM NOVO CAPÍTULO COMEÇA</span><strong>Bem-vindo à Casa de Nordemval</strong><small>As portas se abrem para a sua próxima história…</small></div>
-      <div className="house-door-frame"><div className="house-doorway"><div className="house-door-inner-glow" /><div className="house-door left"><span>✦</span><i /></div><div className="house-door right"><span>✧</span><i /></div></div></div>
-      <button className="house-entry-skip" type="button" onClick={() => setDoorTransition(false)}>Entrar agora <span>→</span></button>
-    </main>;
-  }
-
   const onlinePlayers = participants.filter((participant) => participant.role === "player");
   const isMaster = account.role === "master";
+  const destinations = [
+    ["Mesa", "vtt", "Mapa e tokens", "Abrir a mesa virtual"],
+    ["Mesa", "character", isMaster ? "Fichas" : "Minha ficha", "Atributos e recursos"],
+    ["Mesa", "economy", "Inventário e lojas", "Equipamentos, moedas e trocas"],
+    ["Aventura", "quests", "Missões", "Objetivos e recompensas"],
+    ["Aventura", "investigation", "Investigação", "Relacionar pistas no mural"],
+    ["Aventura", "npcs", "Personagens", "Contatos e observações"],
+    ["Registros", "library", "Biblioteca", "Arquivos e ilustrações"],
+    ["Registros", "journal", "Diário", "Memórias dos personagens"],
+    ["Registros", "notes", "Anotações", "Notas da companhia"],
+    ...(isMaster ? [["Registros", "planning", "Planejamento", "Arcos e sessões privadas"]] : []),
+  ];
+  const campaignTitle = campaigns.find(c => c.id === selectedCampaignId)?.name;
   const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
 
   return (
-    <main className="dev-shell app-shell" data-section={activeSection}>
+    <main className="dev-shell app-shell atlas" data-campaign={!!selectedCampaignId} data-section={activeSection}>
       <header className="topbar">
         <div>
-          <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
-          <h1>Nordemval Companion</h1>
+          <p className="eyebrow">{campaignTitle || "Companhia"}</p>
+          <h1>{destinations.find(d => d[1] === activeSection)?.[2] || "Nordemval"}</h1>
           <p className="account-subtitle">{account.name}{account.characterName ? " · " + account.characterName : ""} · {isMaster ? "Mestre" : "Jogador"}</p>
         </div>
         <div className="header-actions">
@@ -999,51 +999,40 @@ export default function App() {
         </div>
       </header>
 
-      <nav className="campaign-navigation" aria-label="Menu da campanha">
-        <button className={activeSection === "home" ? "active" : ""} onClick={() => navigateSection("home")} type="button"><span>⌂</span>Hall de entrada</button>
-        {selectedCampaignId && <>
-          <span className="navigation-divider" />
-          <button className={activeSection === "character" ? "active" : ""} onClick={() => navigateSection("character")} type="button"><span>♙</span>Espelho do herói</button>
-          <button className={activeSection === "library" ? "active" : ""} onClick={() => navigateSection("library")} type="button"><span>▤</span>Biblioteca</button>
-          <button className={activeSection === "economy" ? "active" : ""} onClick={() => navigateSection("economy")} type="button"><span>◈</span>Sala do espelho</button>
-          <button className={activeSection === "investigation" ? "active" : ""} onClick={() => navigateSection("investigation")} type="button"><span>⌕</span>Gabinete de pistas</button>
-          <button className={activeSection === "quests" ? "active" : ""} onClick={() => navigateSection("quests")} type="button"><span>⚑</span>Salão de missões</button>
-          <button className={activeSection === "npcs" ? "active" : ""} onClick={() => navigateSection("npcs")} type="button"><span>♧</span>Galeria de retratos</button>
-          <button className={activeSection === "journal" ? "active" : ""} onClick={() => navigateSection("journal")} type="button"><span>✎</span>Escritório do diário</button>
-          {isMaster && <button className={activeSection === "planning" ? "active" : ""} onClick={() => navigateSection("planning")} type="button"><span>✧</span>Observatório</button>}
-          <button className={activeSection === "notes" ? "active" : ""} onClick={() => navigateSection("notes")} type="button"><span>☷</span>Escritório do Mestre</button>
-        </>}
-      </nav>
-
-      {selectedCampaignId && <div className="active-campaign-ribbon"><span>REGISTRO ATUAL</span><strong>{campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name}</strong><button type="button" onClick={() => { setSelectedCampaignId(null); navigateSection("home"); }}>Trocar campanha</button></div>}
-
-      <section className="dev-banner" style={{ display: activeSection === "home" ? undefined : "none" }}>
-        <strong>Servidor local</strong>
-        <span>Contas, convites e campanhas são armazenados no computador que hospeda o Nordemval.</span>
-      </section>
+      {selectedCampaignId && <>
+        <nav className="atlas-nav" aria-label="Campanha">
+          <button type="button" onClick={() => {setSelectedCampaignId(null); navigateSection("home");}}>← Campanhas</button>
+          <strong>{campaignTitle}</strong>
+          <button type="button" aria-current={activeSection === "home" ? "page" : undefined} onClick={() => navigateSection("home")}>Visão geral</button>
+          {["Mesa", "Aventura", "Registros"].map(group => <div key={group}>
+            <small>{group}</small>
+            {destinations.filter(d => d[0] === group).map(([,id,label]) =>
+              <button type="button" key={id} aria-current={activeSection === id ? "page" : undefined} onClick={() => navigateSection(id)}>{label}</button>)}
+          </div>)}
+        </nav>
+        <div className="atlas-switch">
+          <button type="button" onClick={() => {setSelectedCampaignId(null); navigateSection("home");}}>← Campanhas</button>
+          <select aria-label="Navegar na campanha" value={activeSection} onChange={e => navigateSection(e.target.value)}>
+            <option value="home">Visão geral</option>
+            {destinations.map(([,id,label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </div>
+      </>}
 
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
 
-      <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}>
-      {selectedCampaignId ? <section className="house-room-hub">
-        <div className="house-room-hub-heading"><span>✧ VOCÊ ESTÁ EM CASA ✧</span><h2>Onde vamos explorar?</h2><p>Escolha uma porta. Cada sala guarda uma parte desta campanha.</p></div>
-        <div className="house-room-grid">
-          <button type="button" className="house-room-card room-library" onClick={() => navigateSection("library")}><span className="room-object">▤</span><strong>A Grande Biblioteca</strong><small>Livros, mapas e registros</small></button>
-          <button type="button" className="house-room-card room-vtt" onClick={() => navigateSection("vtt")}><span className="room-object">⌖</span><strong>Mesa de Cartografia</strong><small>Mapas e cenários da campanha</small></button>
-          <button type="button" className="house-room-card room-investigation" onClick={() => navigateSection("investigation")}><span className="room-object">⌕</span><strong>Gabinete dos Mistérios</strong><small>Pistas e ligações</small></button>
-          <button type="button" className="house-room-card room-character" onClick={() => navigateSection("character")}><span className="room-object">♙</span><strong>Espelho do Herói</strong><small>Identidade e atributos</small></button>
-          <button type="button" className="house-room-card room-economy" onClick={() => navigateSection("economy")}><span className="room-object">◈</span><strong>Sala do Espelho</strong><small>Mochila, equipamentos e lojas</small></button>
-          <button type="button" className="house-room-card room-quests" onClick={() => navigateSection("quests")}><span className="room-object">⚑</span><strong>Salão dos Editais</strong><small>Missões e objetivos</small></button>
-          <button type="button" className="house-room-card room-npcs" onClick={() => navigateSection("npcs")}><span className="room-object">♧</span><strong>Galeria de Retratos</strong><small>Quem povoa este mundo</small></button>
-          <button type="button" className="house-room-card room-journal" onClick={() => navigateSection("journal")}><span className="room-object">✎</span><strong>Escritório do Diário</strong><small>Memórias da jornada</small></button>
-          {isMaster && <button type="button" className="house-room-card room-planning" onClick={() => navigateSection("planning")}><span className="room-object">✧</span><strong>Observatório</strong><small>Arcos e preparação privada</small></button>}
-          <button type="button" className="house-room-card room-notes" onClick={() => navigateSection("notes")}><span className="room-object">☷</span><strong>Sala de Anotações</strong><small>Notas da companhia</small></button>
-        </div>
-      </section> : <section className="campaign-arrival">
-        <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>O destino de Nordemval ainda está sendo escrito.</h2><p>Prepare os caminhos, reúna sua companhia e descubra o que aguarda além do próximo horizonte.</p><small>O MESTRE TECE OS FIOS · A COMPANHIA ESCREVE A LENDA</small></div>
-        <div className="campaign-portal" aria-hidden="true"><i /><i /><i /><span>✦</span><b>✧</b><em>◈</em></div>
-      </section>}
-      <div className="dashboard-grid">
+      {activeSection === "home" && <div data-screen="home">
+        <section className="atlas-horizon">
+          <p className="eyebrow">{selectedCampaignId ? "Campanha atual" : "Nordemval"}</p>
+          <h2>{campaignTitle || "Suas campanhas"}</h2>
+          {selectedCampaignId && <button type="button" className="primary-button" onClick={() => navigateSection("vtt")}>Abrir mesa virtual →</button>}
+        </section>
+        {selectedCampaignId && <div className="atlas-index">
+          {destinations.slice(1).map(([,id,label,hint],i) => <button type="button" key={id} onClick={() => navigateSection(id)}>
+            <span>{String(i+1).padStart(2,"0")}</span><strong>{label}</strong><small>{hint}</small>
+          </button>)}
+        </div>}
+      {!selectedCampaignId && <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-heading">
             <div>
@@ -1072,7 +1061,7 @@ export default function App() {
             <ul className={selectedCampaignId ? "record-list campaign-book-list" : "record-list campaign-book-list"}>
               {campaigns.map((campaign) => (
                 <li className="campaign-book-place" key={campaign.id}>
-                  <button className="campaign-book-select" type="button" onClick={() => { setSelectedCampaignId(campaign.id); navigateSection("home"); playMagicChime(); }}>
+                  <button className="campaign-book-select" type="button" onClick={() => { setSelectedCampaignId(campaign.id); navigateSection("home"); }}>
                     <span className="campaign-book-object" aria-hidden="true"><i /><b>✧</b><strong>{campaign.name}</strong><small>✦ NORDEMVAL ✦</small></span>
                     <span className="record-info">
                       <strong>{campaign.name}</strong>
@@ -1181,13 +1170,12 @@ export default function App() {
             )}
           </section>
         )}
-      </div>
-
+      </div>}
       <section className="panel activity-panel" data-screen="home">
         <div className="panel-heading">
           <div>
             <p className="eyebrow">PRESENÇA NO REINO</p>
-            <h2>Usuários conectados a este servidor</h2>
+            <h2>Presença no servidor</h2>
           </div>
           <span className="count-badge">{participants.length}</span>
         </div>
@@ -1209,14 +1197,12 @@ export default function App() {
           <div className="activity-control"><strong>Sua presença</strong><span className="presence-status online">{activityLabels[activity]}</span><p>O app atualiza esta atividade conforme você navega entre as áreas.</p></div>
         </div>
       </section>
-      {isMaster && activeSection === "home" && (
+      {isMaster && !selectedCampaignId && (
         <Suspense fallback={<section className="panel"><p>Carregando backups…</p></section>}>
           <BackupManager />
         </Suspense>
       )}
-      </div>
-
-
+      </div>}
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "character" && (
         isMaster ? (
@@ -1580,10 +1566,7 @@ export default function App() {
         </section>
       )}
 
-      <footer className="dev-footer">
-        <span>Nordemval Companion · Local prototype</span>
-        <span>Local accounts · SQLite storage · Campaign folders</span>
-      </footer>
+
     </main>
   );
 }
