@@ -83,25 +83,29 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
   ensureColumn("campaign_inventory_items", "effect_duration_seconds", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn("campaign_shop_items", "weight_kg", "REAL NOT NULL DEFAULT 0");
 
+  function details(body: Record<string,unknown>) {
+    const value = Number(body.saleCp ?? 0);
+    return [Number.isFinite(value) ? Math.max(0,Math.min(100000000,Math.round(value))) : 0, String(body.traits ?? "").trim().slice(0,1500)] as const;
+  }
   const itemCategories = ["equipment", "weapon", "armor", "consumable", "treasure", "quest", "thrown", "other"];
 
   function getCatalogItems(campaignId: string): Array<Record<string, unknown>> {
     const rows = database.prepare(
-      "SELECT id, name, description, category, inventory_image_asset_id, map_image_asset_id, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at " +
+      "SELECT id, map_id,region,sale_cp, traits, name, description, category, inventory_image_asset_id, map_image_asset_id, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at " +
       "FROM campaign_item_catalog WHERE campaign_id = ? ORDER BY name COLLATE NOCASE",
     ).all(campaignId) as Array<{
       id: string; name: string; description: string; category: string;
-      inventory_image_asset_id: string | null; map_image_asset_id: string | null;
-      weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number;
+      region:string;map_id:string|null;inventory_image_asset_id: string | null; map_image_asset_id: string | null;
+      sale_cp:number; traits:string; weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number;
       created_at: string; updated_at: string;
     }>;
     return rows.map((row) => ({
       id: row.id, name: row.name, description: row.description, category: row.category,
-      inventoryImageAssetId: row.inventory_image_asset_id,
+      region:row.region,mapId:row.map_id,inventoryImageAssetId: row.inventory_image_asset_id,
       inventoryImageUrl: campaignImageUrl(campaignId, row.inventory_image_asset_id),
       mapImageAssetId: row.map_image_asset_id,
       mapImageUrl: campaignImageUrl(campaignId, row.map_image_asset_id),
-      weightKg: row.weight_kg,
+      weightKg: row.weight_kg, saleCp:row.sale_cp, traits:row.traits,
       effectType: row.effect_type,
       effectValue: row.effect_value,
       effectDurationSeconds: row.effect_duration_seconds,
@@ -161,9 +165,9 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const id = randomUUID();
     const now = new Date().toISOString();
     database.prepare(
-      "INSERT INTO campaign_item_catalog (id, campaign_id, name, description, category, inventory_image_asset_id, map_image_asset_id, weight_kg, effect_type, effect_value, effect_duration_seconds, created_by_user_id, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, campaign.id, item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, item.weightKg, item.effectType, item.effectValue, item.effectDurationSeconds, account.id, now, now);
+      "INSERT INTO campaign_item_catalog (sale_cp,traits,id, campaign_id, name, description, category, inventory_image_asset_id, map_image_asset_id, weight_kg, effect_type, effect_value, effect_duration_seconds, created_by_user_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(...details(request.body),id, campaign.id, item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, item.weightKg, item.effectType, item.effectValue, item.effectDurationSeconds, account.id, now, now);
     emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.status(201).json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === id) });
   });
@@ -189,9 +193,9 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     }
     const now = new Date().toISOString();
     database.prepare(
-      "UPDATE campaign_item_catalog SET name = ?, description = ?, category = ?, inventory_image_asset_id = ?, map_image_asset_id = ?, weight_kg = ?, effect_type = ?, effect_value = ?, effect_duration_seconds = ?, updated_at = ? " +
+      "UPDATE campaign_item_catalog SET sale_cp=?, traits=?,name = ?, description = ?, category = ?, inventory_image_asset_id = ?, map_image_asset_id = ?, weight_kg = ?, effect_type = ?, effect_value = ?, effect_duration_seconds = ?, updated_at = ? " +
       "WHERE id = ? AND campaign_id = ?",
-    ).run(item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, item.weightKg, item.effectType, item.effectValue, item.effectDurationSeconds, now, itemId, campaign.id);
+    ).run(...details(request.body),item.name, item.description, item.category, item.inventoryImageAssetId, item.mapImageAssetId, item.weightKg, item.effectType, item.effectValue, item.effectDurationSeconds, now, itemId, campaign.id);
     emitEconomyUpdate(campaign.id, campaign.owner_user_id, campaign.owner_user_id);
     response.json({ ok: true, item: getCatalogItems(campaign.id).find((entry) => entry.id === itemId) });
   });
@@ -225,16 +229,16 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
 
   function getInventoryForPlayer(campaignId: string, playerId: string): Array<Record<string, unknown>> {
     const rows = database.prepare(
-      "SELECT id, name, description, category, image_asset_id, quantity, equipment_slot, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at FROM campaign_inventory_items " +
+      "SELECT id, sale_cp, traits, name, description, category, image_asset_id, quantity, equipment_slot, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at FROM campaign_inventory_items " +
       "WHERE campaign_id = ? AND player_user_id = ? ORDER BY name COLLATE NOCASE",
     ).all(campaignId, playerId) as Array<{
       id: string; name: string; description: string; category: string; image_asset_id: string | null; quantity: number; equipment_slot: string | null;
-      weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number; created_at: string;
+      sale_cp:number; traits:string; weight_kg: number; effect_type: string; effect_value: number; effect_duration_seconds: number; created_at: string;
     }>;
     return rows.map((row) => ({
       id: row.id, name: row.name, description: row.description, category: row.category,
       imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), quantity: row.quantity,
-      equipmentSlot: row.equipment_slot, weightKg: row.weight_kg,
+      equipmentSlot: row.equipment_slot, weightKg: row.weight_kg, saleCp:row.sale_cp, traits:row.traits,
       effectType: row.effect_type, effectValue: row.effect_value, effectDurationSeconds: row.effect_duration_seconds,
       createdAt: row.created_at,
     }));
@@ -288,19 +292,27 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
 
   function getShopItems(campaignId: string, includeDisabled: boolean): Array<Record<string, unknown>> {
     const rows = database.prepare(
-      "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.weight_kg, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
+      "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.stock, i.sale_cp, i.traits, i.weight_kg, i.enabled, i.store_id, s.name AS store_name, s.region AS store_region, s.enabled AS store_enabled, i.created_at FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id " +
       "WHERE i.campaign_id = ? " + (includeDisabled ? "" : "AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1) ") + "ORDER BY s.name COLLATE NOCASE, i.name COLLATE NOCASE",
     ).all(campaignId) as Array<{
-      id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; weight_kg: number; enabled: number; store_id: string | null; store_name: string | null; store_region: string | null; store_enabled: number | null; created_at: string;
+      id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; stock:number|null; sale_cp:number; traits:string; weight_kg: number; enabled: number; store_id: string | null; store_name: string | null; store_region: string | null; store_enabled: number | null; created_at: string;
     }>;
     return rows.map((row) => ({
       id: row.id, name: row.name, description: row.description, category: row.category,
-      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), priceCp: row.price_cp, weightKg: row.weight_kg, enabled: row.enabled === 1, storeId: row.store_id, storeName: row.store_name, storeRegion: row.store_region, storeEnabled: row.store_enabled == null || row.store_enabled === 1, createdAt: row.created_at,
+      imageAssetId: row.image_asset_id, imageUrl: campaignImageUrl(campaignId, row.image_asset_id), stock:row.stock,priceCp: row.price_cp, weightKg: row.weight_kg, saleCp:row.sale_cp, traits:row.traits, enabled: row.enabled === 1, storeId: row.store_id, storeName: row.store_name, storeRegion: row.store_region, storeEnabled: row.store_enabled == null || row.store_enabled === 1, createdAt: row.created_at,
     }));
   }
   
-  function getCampaignStores(campaignId: string): Array<Record<string, unknown>> {
-    return (database.prepare("SELECT id, name, region, enabled, created_at, updated_at FROM campaign_stores WHERE campaign_id = ? ORDER BY name COLLATE NOCASE, region COLLATE NOCASE").all(campaignId) as Array<{ id: string; name: string; region: string; enabled: number; created_at: string; updated_at: string }>).map((store) => ({ id: store.id, name: store.name, region: store.region, enabled: store.enabled === 1, createdAt: store.created_at, updatedAt: store.updated_at }));
+  function notifyShops(campaignId:string) {
+    for(const member of database.prepare("SELECT user_id FROM campaign_members WHERE campaign_id=?").all(campaignId)){
+      io.to("account:"+member.user_id).emit("campaign:economy:update",{campaignId,playerId:""});
+    }
+  }
+
+  function getCampaignStores(campaignId: string, viewer?:string): Array<Record<string, unknown>> {
+    return (database.prepare("SELECT id, name, region, art,npc_id,map_id, enabled, created_at, updated_at FROM campaign_stores WHERE campaign_id = ? ORDER BY name COLLATE NOCASE, region COLLATE NOCASE").all(campaignId) as Array<{ id: string; name: string; region: string; art:string|null; npc_id:string|null;map_id:string|null; enabled: number; created_at: string; updated_at: string }>).map((store) => ({ id: store.id, name: store.name, region: store.region, art:store.art,
+      keeper:database.prepare("SELECT name,image_asset_id AS portrait FROM campaign_npcs WHERE campaign_id=? AND id=? AND (? IS NULL OR access_level='all' OR EXISTS(SELECT 1 FROM campaign_npc_access WHERE npc_id=? AND player_user_id=?))").get(campaignId,store.npc_id,viewer??null,store.npc_id,viewer??null),
+      map:database.prepare("SELECT name FROM campaign_vtt_maps WHERE campaign_id=? AND id=? AND (? IS NULL OR is_published=1)").get(campaignId,store.map_id,viewer??null), enabled: store.enabled === 1, createdAt: store.created_at, updatedAt: store.updated_at }));
   }
   
   function getEconomyTransactions(campaignId: string, playerId?: string): Array<Record<string, unknown>> {
@@ -395,7 +407,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       carrying: getCarryingSummary(campaign.id, account.id),
       activeEffects: getActiveCharacterEffects(campaign.id, account.id),
       shopItems: getShopItems(campaign.id, false),
-      stores: getCampaignStores(campaign.id).filter((store) => store.enabled === true),
+      stores: getCampaignStores(campaign.id,account.id).filter((store) => store.enabled === true),
       transactions: getEconomyTransactions(campaign.id, account.id),
     });
   });
@@ -536,9 +548,9 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const now = new Date().toISOString();
     const itemId = randomUUID();
     database.prepare(
-      "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at) " +
-      "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(itemId, campaign.id, playerId, name, description, category, imageAssetId, quantity, weightKg, effectType, effectValue, effectDurationSeconds, now, now);
+      "INSERT INTO campaign_inventory_items (sale_cp,traits,id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, effect_type, effect_value, effect_duration_seconds, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(...details(body),itemId, campaign.id, playerId, name, description, category, imageAssetId, quantity, weightKg, effectType, effectValue, effectDurationSeconds, now, now);
     database.prepare(
       "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
       "VALUES (?, ?, ?, ?, 'grant', 0, ?, ?)",
@@ -730,9 +742,10 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     const now = new Date().toISOString();
     const id = randomUUID();
     database.prepare(
-      "INSERT INTO campaign_shop_items (id, campaign_id, name, description, category, image_asset_id, price_cp, weight_kg, enabled, created_by_user_id, store_id, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
-    ).run(id, campaign.id, name, description, category, imageAssetId, priceCp, weightKg, account.id, storeId, now, now);
+      "INSERT INTO campaign_shop_items (sale_cp,traits,id, campaign_id, name, description, category, image_asset_id, price_cp, weight_kg, enabled, created_by_user_id, store_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+    ).run(...details(body),id, campaign.id, name, description, category, imageAssetId, priceCp, weightKg, account.id, storeId, now, now);
+    notifyShops(campaign.id);
     response.status(201).json({ ok: true, id });
   });
   
@@ -754,12 +767,13 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     }
     const itemId = String(request.params.itemId);
     const result = database.prepare(
-      "UPDATE campaign_shop_items SET enabled = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+      "UPDATE campaign_shop_items SET enabled = ?, updated_at = ? WHERE id = ? AND campaign_id = ? AND (stock IS NULL OR stock>0)",
     ).run(request.body.enabled ? 1 : 0, new Date().toISOString(), itemId, campaign.id);
     if (result.changes === 0) {
-      response.status(404).json({ error: "Item não encontrado nesta loja." });
+      response.status(404).json({ error: "Item não encontrado ou esgotado." });
       return;
     }
+    notifyShops(campaign.id);
     response.json({ ok: true });
   });
   
@@ -790,12 +804,16 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
     database.exec("BEGIN IMMEDIATE");
     try {
       const item = database.prepare(
-        "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.weight_kg FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id WHERE i.id = ? AND i.campaign_id = ? AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1)",
-      ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; weight_kg: number } | undefined;
+        "SELECT i.id, i.name, i.description, i.category, i.image_asset_id, i.price_cp, i.stock, i.sale_cp, i.traits, i.weight_kg FROM campaign_shop_items i LEFT JOIN campaign_stores s ON s.id = i.store_id WHERE i.id = ? AND i.campaign_id = ? AND i.enabled = 1 AND (i.store_id IS NULL OR s.enabled = 1)",
+      ).get(itemId, campaign.id) as { id: string; name: string; description: string; category: string; image_asset_id: string | null; price_cp: number; stock:number|null; sale_cp:number; traits:string; weight_kg: number } | undefined;
       if (!item) {
         database.exec("ROLLBACK");
         response.status(404).json({ error: "Este item não está disponível para compra." });
         return;
+      }
+      if(item.stock!==null){
+        if(item.stock<quantity){database.exec("ROLLBACK");response.status(409).json({error:"Estoque insuficiente."});return;}
+        database.prepare("UPDATE campaign_shop_items SET stock=stock-?, enabled=CASE WHEN stock=? THEN 0 ELSE enabled END WHERE id=?").run(quantity,quantity,item.id);
       }
       const totalPrice = item.price_cp * quantity;
       if (!Number.isSafeInteger(totalPrice)) {
@@ -827,9 +845,9 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
         ).run(existing.quantity + quantity, item.image_asset_id, item.weight_kg, now, existing.id);
       } else {
         database.prepare(
-          "INSERT INTO campaign_inventory_items (id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ).run(randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, item.image_asset_id, quantity, item.weight_kg, now, now);
+          "INSERT INTO campaign_inventory_items (sale_cp,traits,id, campaign_id, player_user_id, source_shop_item_id, name, description, category, image_asset_id, quantity, weight_kg, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(item.sale_cp,item.traits,randomUUID(), campaign.id, account.id, item.id, item.name, item.description, item.category, item.image_asset_id, quantity, item.weight_kg, now, now);
       }
       database.prepare(
         "INSERT INTO campaign_economy_transactions (id, campaign_id, player_user_id, actor_user_id, kind, amount_cp, description, created_at) " +
@@ -837,6 +855,7 @@ export function registerEconomyRoutes(app: Application, dependencies: EconomyDep
       ).run(randomUUID(), campaign.id, account.id, account.id, -totalPrice, "Compra: " + item.name + " ×" + quantity, now);
       database.exec("COMMIT");
       emitEconomyUpdate(campaign.id, account.id, campaign.owner_user_id);
+      if(item.stock!==null) notifyShops(campaign.id);
       response.json({ ok: true, balanceCp: newBalance, totalPriceCp: totalPrice });
     } catch (error) {
       database.exec("ROLLBACK");

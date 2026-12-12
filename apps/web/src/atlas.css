@@ -144,3 +144,58 @@ body::before,body::after,.dev-shell .topbar h1::after,
 .atlas .vtt-heading {flex-wrap:wrap}
 .atlas .vtt-workspace button {text-shadow:none;box-shadow:none}
 @media(max-width:760px){.atlas-horizon{background-position:80% center}}
+
+/* Campaign index and private preparation desk */
+.world{display:grid;grid-template-columns:minmax(155px,19%) minmax(0,1fr);gap:24px}
+.world aside{border-right:1px solid var(--line);padding-right:12px}
+.world aside button,.world-entry{cursor:pointer;display:block;text-align:left;width:100%;background:transparent;border:none;border-bottom:1px solid var(--line);color:#f3ebdf;padding:13px 10px;overflow-wrap:anywhere;font:16px/1.45 system-ui}
+.world aside .chosen,.world aside button:hover,.world-entry:hover{background:#382b40;color:#ffdb9b}
+.world aside button:last-child{color:var(--brass)}
+.world-page,.world-groups section,.ledger,.world-entry,.known-character-heading>div{min-width:0}
+.world-page>p,.ledger p,.journey-tip{color:#d1ccd9;line-height:1.65;max-width:78ch}
+.world-text,.ledger p{white-space:pre-wrap;overflow-wrap:anywhere}
+.world-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px;margin-top:24px}
+.world-page h3,.ledger h3{font:22px Georgia,serif;color:var(--vellum);margin:0}
+.world-entry strong,.world-entry small,.shop-sign span{display:block}
+.world-entry small,.shop-sign small,.economy-section small{color:#c7bfd4;line-height:1.45}
+.ledger{padding:16px;margin:14px 0;border:1px solid #544559;background:#211c2b;border-radius:5px;overflow-wrap:anywhere}
+.ledger summary{cursor:pointer;color:#edcd94;font:600 15px/1.5 system-ui}
+.ledger label,.token-health label{display:block;margin:8px 0;font:14px/1.5 system-ui}
+.ledger :is(select,input:not([type=checkbox]),textarea),.world-page>input,.token-health input{display:block;width:100%;max-width:100%;padding:10px;margin-top:5px}
+.ledger textarea{min-height:105px;resize:vertical}
+.ledger-line,.token-health{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin:10px 0}
+.ledger-line.sheet-tabs{justify-content:flex-start;border-bottom:1px solid var(--line);padding:0 0 14px}
+.shop-sign{display:grid;gap:8px;margin:8px 0;max-width:640px}
+.shop-sign>img{width:100%;height:clamp(95px,16vw,210px);object-fit:cover;border-radius:4px}
+.shop-sign span img{width:42px;height:42px;border-radius:50%;vertical-align:middle;object-fit:cover;margin-right:8px}
+.atlas .known-character-heading{flex-wrap:wrap}
+.atlas .known-character-heading>div:first-child{flex:1 1 270px}
+.atlas .investigation-board-picker{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.atlas .investigation-board-picker select{max-width:100%;padding:9px}
+.atlas .token-health{border-bottom:1px solid var(--line);padding-bottom:10px}
+.token-health label{flex:1 1 100px;min-width:0}
+.atlas .vtt-enemy-create{max-height:48vh;overflow:auto}
+.atlas .vtt-combat-panel{overflow:auto}
+.atlas .economy-store-card{flex-wrap:wrap}
+.atlas .economy-store-card .shop-sign{max-width:180px}
+.atlas .economy-store-card .shop-sign>img{height:92px}
+.atlas .journey-tip{border-left:2px solid var(--brass);padding-left:16px}
+.atlas .world .atlas-horizon{padding:24px}
+.atlas .world .atlas-horizon h2{font-size:clamp(28px,3vw,40px)}
+.atlas .world .atlas-horizon button{margin-top:10px}
+@media(max-width:800px){
+  .world{grid-template-columns:1fr;gap:12px}
+  .world aside{display:flex;gap:6px;overflow:auto;border:0;padding:0 0 6px}
+  .world aside button{white-space:nowrap;width:auto;font-size:14px;padding:10px}
+  .world aside .eyebrow{display:none}
+  .ledger{padding:12px}
+  .sheet-tabs button{flex:1}
+}
+
+.session-guide {margin:20px 0 30px;border-top:1px solid var(--line)}
+.session-guide button {display:grid;align-items:center;text-align:left;width:100%;grid-template-columns:minmax(140px,1fr) 1.7fr 2fr;gap:22px;padding:20px 12px;background:transparent;border:0;border-bottom:1px solid var(--line);cursor:pointer}
+.session-guide button:hover{background:#282335}
+.session-guide button strong{font:21px/1.35 Georgia,serif;color:var(--vellum)}
+.session-guide button small{font:14px/1.5 system-ui;color:#ccc4d7}
+.session-guide button .eyebrow{margin:0}
+@media(max-width:850px){.session-guide button{grid-template-columns:1fr;gap:6px;padding:16px 4px}}

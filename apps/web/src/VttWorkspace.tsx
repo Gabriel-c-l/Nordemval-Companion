@@ -1,3 +1,4 @@
+import { CampaignImageField } from "./CampaignImageField";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent, type WheelEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
@@ -11,6 +12,7 @@ type VttToken = {
   inventoryText?: string;
 };
 type VttCatalogItem = {
+  mapId?:string;region?:string;
   id: string; name: string; description: string; category: string;
   inventoryImageAssetId: string | null; inventoryImageUrl: string | null;
   mapImageAssetId: string | null; mapImageUrl: string | null;
@@ -65,7 +67,7 @@ type VttEvents = {
   "campaign:character:update": (payload: { campaignId: string; playerId: string }) => void;
   "campaign:economy:update": (payload: { campaignId: string; playerId: string }) => void;
 };
-type Props = { campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
+type Props = { initialMap?:string; campaignId: string; campaignName: string; isMaster: boolean; currentUserId: string };
 type Viewport = { x: number; y: number; zoom: number };
 type DragState = { pointerId: number; startX: number; startY: number; originX: number; originY: number } | null;
 
@@ -317,7 +319,7 @@ function moveTokenWithCollision(
   return current;
 }
 
-export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId }: Props) {
+export function VttWorkspace({ initialMap,campaignId, campaignName, isMaster, currentUserId }: Props) {
   const [maps, setMaps] = useState<VttMap[]>([]);
   const [characters, setCharacters] = useState<VttCharacter[]>([]);
   const [catalogItems, setCatalogItems] = useState<VttCatalogItem[]>([]);
@@ -331,7 +333,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [notice, setNotice] = useState("");
   const [effectClock, setEffectClock] = useState(Date.now());
   const [selectedCharacterId, setSelectedCharacterId] = useState("");
-  const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
+  const [selectedMapId, setSelectedMapId] = useState<string | null>(initialMap||null);
   const [newMapName, setNewMapName] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -349,6 +351,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedCombatTokenId, setSelectedCombatTokenId] = useState<string | null>(null);
   const [tokenSizeDraft, setTokenSizeDraft] = useState(42);
+  const [portrait,setPortrait]=useState<string|null>(null);
   const [enemyNameDraft, setEnemyNameDraft] = useState("");
   const [enemyHpDraft, setEnemyHpDraft] = useState("20");
   const [enemyCurrentHpDraft, setEnemyCurrentHpDraft] = useState("20");
@@ -1429,14 +1432,15 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
     const maximumHp = Math.max(1, Math.min(99999, Math.trunc(Number(enemyHpDraft) || 1)));
     const maximumResource = Math.max(0, Math.min(99999, Math.trunc(Number(enemyResourceDraft) || 0)));
     const enemy: VttToken = {
-      id: crypto.randomUUID(),
+      id: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join(""),
       entityType: "enemy",
+      portraitImageId:portrait,
       name: enemyNameDraft.trim().slice(0, 60),
       x: selectedMap.width / 2,
       y: selectedMap.height / 2,
       color: "#8f625b",
       size: defaultTokenSize,
-      hitPoints: { current: Math.max(0, Math.min(maximumHp, Math.trunc(Number(enemyCurrentHpDraft) || maximumHp))), maximum: maximumHp, temporary: 0 },
+      hitPoints: { current: Math.max(0, Math.min(maximumHp, Math.trunc(Number(enemyCurrentHpDraft) || 0))), maximum: maximumHp, temporary: 0 },
       resource: { name: enemyResourceNameDraft.trim().slice(0, 40) || "Mana", current: Math.max(0, Math.min(maximumResource, Math.trunc(Number(enemyCurrentResourceDraft) || 0))), maximum: maximumResource },
       inventoryText: enemyInventoryDraft.trim().slice(0, 1500),
     };
@@ -1448,6 +1452,7 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
       latestMapState.current = nextState;
       await persistMap(selectedMap, { state: nextState });
       setSelectedCombatTokenId(enemy.id);
+      setPortrait(null);
       setEnemyHpDraft(String(maximumHp));
       setEnemyResourceDraft(String(maximumResource));
       setBuildFolder(null);
@@ -1798,10 +1803,10 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                 <section className="vtt-build-dock" aria-label="Pastas de construção">
                   <nav className="vtt-build-folders" aria-label="Pastas de ferramentas">
                     <button type="button" className={buildFolder === "geometry" ? "active" : ""} aria-expanded={buildFolder === "geometry"} onClick={() => toggleBuildFolder("geometry")}>
-                      <span className="vtt-folder-icon">⌖</span><span><strong>Geometria</strong><small>Paredes e portas</small></span><span className="vtt-folder-chevron">⌄</span>
+                      <span className="vtt-folder-icon">⌖</span><span><strong>Paredes e portas</strong><small>Janelas e bloqueios</small></span><span className="vtt-folder-chevron">⌄</span>
                     </button>
                     <button type="button" className={buildFolder === "objects" ? "active" : ""} aria-expanded={buildFolder === "objects"} onClick={() => toggleBuildFolder("objects")}>
-                      <span className="vtt-folder-icon">◈</span><span><strong>Objetos</strong><small>Tokens e mecanismos</small></span><span className="vtt-folder-chevron">⌄</span>
+                      <span className="vtt-folder-icon">◈</span><span><strong>Tokens e itens</strong><small>Objetos e mecanismos</small></span><span className="vtt-folder-chevron">⌄</span>
                     </button>
                     <button type="button" className={buildFolder === "visibility" ? "active" : ""} aria-expanded={buildFolder === "visibility"} onClick={() => toggleBuildFolder("visibility")}>
                       <span className="vtt-folder-icon">◐</span><span><strong>Visibilidade</strong><small>Névoa e descoberta</small></span><span className="vtt-folder-chevron">⌄</span>
@@ -1855,12 +1860,13 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                             <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy} onClick={() => void addInteractiveObject()}>+ Criar objeto</button>
                             <label className="vtt-folder-select vtt-ground-catalog-select"><span>Item cadastrado</span><select className="vtt-character-select" value={selectedCatalogItemId} onChange={(event) => setSelectedCatalogItemId(event.target.value)}>
                               <option value="">Escolher item do acervo…</option>
-                              {catalogItems.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                              {[...catalogItems].sort((a,b)=>Number(b.mapId===selectedMap.id)-Number(a.mapId===selectedMap.id)).map((item) => <option key={item.id} value={item.id}>{item.mapId===selectedMap.id?"Neste mapa · ":""}{item.name}{item.region?" · "+item.region:""}</option>)}
                             </select></label>
                             <button type="button" className="vtt-tool-chip vtt-tool-primary" disabled={busy || !selectedCatalogItemId} onClick={() => void placeCatalogItemOnMap()}>+ Colocar no mapa</button>
-                            {catalogItems.length === 0 && <span className="vtt-folder-empty-hint">Cadastre itens em Inventário & Economia para colocá-los aqui.</span>}
+                            {catalogItems.length === 0 && <span className="vtt-folder-empty-hint">Cadastre itens em Acervo de itens para colocá-los aqui.</span>}
                             <div className="vtt-enemy-create">
                               <strong>Adicionar inimigo</strong>
+                              <CampaignImageField campaignId={campaignId} imageId={portrait} onChange={setPortrait} label="Retrato do token"/>
                               <input value={enemyNameDraft} maxLength={60} onChange={(event) => setEnemyNameDraft(event.target.value)} placeholder="Nome do inimigo" />
                               <label>Vida atual<input type="number" min="0" max="99999" value={enemyCurrentHpDraft} onChange={(event) => setEnemyCurrentHpDraft(event.target.value)} /></label>
                               <label>Vida máxima<input type="number" min="1" max="99999" value={enemyHpDraft} onChange={(event) => setEnemyHpDraft(event.target.value)} /></label>
@@ -2089,6 +2095,22 @@ export function VttWorkspace({ campaignId, campaignName, isMaster, currentUserId
                   </header>
                   {selectedCombatCharacter?.character ? (
                     <>
+                      <form key={selectedCombatCharacter.playerId+"-"+selectedCombatCharacter.character.hitPoints?.current} className="token-health" onSubmit={async e=>{
+                        e.preventDefault();
+                        const d=new FormData(e.currentTarget);
+                        setBusy(true);
+                        try{
+                          await request("/api/campaigns/"+campaignId+"/characters/"+selectedCombatCharacter.playerId+"/admin",{
+                            method:"PUT",body:JSON.stringify({currentHitPoints:Number(d.get("hp")),movementRange:Number(d.get("move"))})
+                          });
+                          await loadCharacters();
+                        }catch(err){setError(err instanceof Error?err.message:"Erro ao atualizar ficha.")}
+                        finally{setBusy(false)}
+                      }}>
+                        <label>Vida atual<input name="hp" type="number" required min="0" max={selectedCombatCharacter.character.hitPoints?.maximum??9999} defaultValue={selectedCombatCharacter.character.hitPoints?.current??0}/></label>
+                        <label>Movimento em casas<input name="move" type="number" required min="1" max="20" defaultValue={selectedCombatCharacter.character.movementRange??6}/></label>
+                        <button className="secondary-button" disabled={busy}>Atualizar ficha</button>
+                      </form>
                       <div className="vtt-combat-vitals">
                         <div className="vtt-combat-vital hp">
                           <div><span>VIDA</span><strong>{selectedCombatCharacter.character.hitPoints?.current ?? 0} / {selectedCombatCharacter.character.hitPoints?.maximum ?? 0}</strong></div>

@@ -1538,6 +1538,61 @@ test("security integration: campaign isolation, private data, files and sessions
     assert.ok(!(await api.request(path, { cookie: playerOne.cookie })).data.maps.some(m => m.id === map.id));
   });
 
+  await t.test("organizes private regions, NPC possessions, stores and independent notebooks", async () => {
+    const root="/api/campaigns/"+campaignA;
+    const call=async(path,body,cookie=master.cookie,method=body?"POST":"GET")=>{
+      const r=await api.request(root+path,{cookie,method,body:body??undefined});
+      assert.ok(r.response.ok,path+" "+r.text);
+      return r.data;
+    };
+    const player=playerOne.cookie;
+    await call("/atlas",{action:"region",region:"Pinhal",visible:true,secrets:"Segredo",summary:"Floresta"});
+    const publicView=await call("/atlas",null,player);
+    assert.equal(publicView.regions[0].summary,"Floresta");
+    assert.ok(!JSON.stringify(publicView).includes("Segredo"));
+    const npc=await call("/npcs",{name:"Alva",occupation:"Guia",region:"Pinhal",accessLevel:"private"});
+    assert.ok(!(await call("/npcs",null,player)).npcs.some(n=>n.id===npc.id));
+    const item=(await call("/economy/items",{name:"Anel de luz",weightKg:0.4,saleCp:25,traits:"+2 visão"})).item;
+    assert.equal(item.saleCp,25);
+    await call("/atlas",{action:"item",id:item.id,mapId:"vtt-collision-map",region:"Pinhal"});
+    await call("/atlas",{action:"assign",npcId:npc.id,id:item.id,purpose:"Bolso",quantity:1});
+    const stock=(await call("/atlas")).stock[0];
+    assert.equal((await api.request(root+"/atlas",{method:"POST",cookie:player,body:{action:"deliver",id:stock.id,playerId:playerOne.account.id}})).response.status,403);
+    await call("/atlas",{action:"deliver",id:stock.id,playerId:playerOne.account.id});
+    assert.equal((await call("/atlas")).stock.length,0);
+    assert.equal((await call("/economy",null,player)).inventory.find(i=>i.name===item.name).traits,item.traits);
+    const store=await call("/economy/stores",{name:"Bruma",region:"Pinhal"});
+    await call("/atlas",{action:"store",id:store.id,region:"Pinhal",npcId:npc.id,mapId:"vtt-collision-map"});
+    await call("/atlas",{action:"assign",npcId:npc.id,id:item.id,purpose:"Venda",quantity:1});
+    await call("/atlas",{action:"offer",id:(await call("/atlas")).stock[0].id,storeId:store.id});
+    assert.ok(!(await call("/economy",null,player)).stores.some(s=>s.id===store.id));
+    await call("/economy/stores/"+store.id,{enabled:true},master.cookie,"PATCH");
+    assert.ok(!(await call("/economy",null,player)).stores.find(s=>s.id===store.id).keeper);
+    await call("/npcs/"+npc.id,{name:"Alva",accessLevel:"all",region:"Pinhal",occupation:"Guia"},master.cookie,"PATCH");
+    assert.equal((await call("/economy",null,player)).stores.find(s=>s.id===store.id).keeper.name,"Alva");
+    const limited=(await call("/economy")).shopItems.find(i=>i.storeId===store.id);
+    assert.equal(limited.stock,1);
+    assert.equal(limited.enabled,false);
+    await call("/economy/shop/"+limited.id,{enabled:true},master.cookie,"PATCH");
+    await call("/economy/shop/"+limited.id+"/purchase",{quantity:1},player);
+    assert.ok(!(await call("/economy",null,player)).shopItems.some(i=>i.id===limited.id));
+    assert.equal((await call("/economy")).shopItems.find(i=>i.id===limited.id).stock,0);
+    await call("/economy/shop",{storeId:store.id,name:"Chave",priceGp:0.1,weightKg:0.2,saleCp:5,traits:"Runa"});
+    const offer=(await call("/economy",null,player)).shopItems.find(i=>i.name==="Chave");
+    await call("/economy/shop/"+offer.id+"/purchase",{quantity:1},player);
+    assert.equal((await call("/economy",null,player)).inventory.find(i=>i.name==="Chave").saleCp,5);
+    for(const notebook of ["Ruínas","Cais"]){
+      await call("/investigation/notebooks",{name:notebook},player);
+      await call("/investigation/cards",{boardType:"personal",notebook,title:notebook,kind:"note",content:"Uma pista"},player);
+    }
+    const getBoard=name=>call("/investigation?board=personal&notebook="+encodeURIComponent(name),null,player);
+    const a=await getBoard("Ruínas"), b=await getBoard("Cais");
+    assert.deepEqual(a.cards.map(c=>c.title),["Ruínas"]);
+    assert.deepEqual(b.cards.map(c=>c.title),["Cais"]);
+    assert.equal((await api.request(root+"/investigation?board=personal&notebook=Cais",{cookie:playerTwo.cookie})).response.status,404);
+    assert.equal((await api.request(root+"/investigation/connections",{method:"POST",cookie:player,body:{boardType:"personal",notebook:"Cais",sourceCardId:a.cards[0].id,targetCardId:b.cards[0].id}})).response.status,404);
+  });
+
   await t.test("creates consistent backups and restores the database with campaign assets", async () => {
     const anonymousCannotListBackups = await api.request("/api/backups");
     assert.equal(anonymousCannotListBackups.response.status, 401);

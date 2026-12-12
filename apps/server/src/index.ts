@@ -63,6 +63,7 @@ type ServerToClientEvents = {
   "campaign:note:update": (note: CampaignNote) => void;
   "campaign:character:update": (payload: { campaignId: string; playerId: string; playerName: string; character: CharacterSheetData; updatedAt: string; levelUpRequested: boolean }) => void;
   "campaign:notes:saved": (payload: { campaignId: string; savedAt: string }) => void;
+  "campaign:atlas:update": (payload:{campaignId:string})=>void;
   "campaign:economy:update": (payload: { campaignId: string; playerId: string }) => void;
   "campaign:library:update": (payload: { campaignId: string; fileId: string; fileName: string }) => void;
   "campaign:journal:update": (payload: { campaignId: string; playerId: string; entryId: string }) => void;
@@ -441,6 +442,11 @@ ensureColumn("campaign_shop_items", "image_asset_id", "TEXT");
 ensureColumn("campaign_quests", "image_asset_id", "TEXT");
 ensureColumn("campaign_quests", "npc_id", "TEXT REFERENCES campaign_npcs(id) ON DELETE SET NULL");
 ensureColumn("campaign_quest_objectives", "image_asset_id", "TEXT");
+ensureColumn("campaign_investigation_cards", "notebook", "TEXT NOT NULL DEFAULT ''");
+database.exec(`CREATE TABLE IF NOT EXISTS personal_notebooks(
+  campaign_id TEXT REFERENCES campaigns(id) ON DELETE CASCADE,
+  owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, PRIMARY KEY(campaign_id,owner_id,name))`);
 ensureColumn("campaign_investigation_cards", "image_asset_id", "TEXT");
 ensureColumn("campaign_investigation_cards", "board_type", "TEXT NOT NULL DEFAULT 'general'");
 ensureColumn("campaign_investigation_cards", "owner_player_id", "TEXT REFERENCES users(id) ON DELETE CASCADE");
@@ -952,6 +958,8 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
   ).get(imageId, campaignId) as { uploaded_by_user_id: string } | undefined;
   if (!asset) return false;
 
+  if(database.prepare("SELECT 1 FROM campaign_stores WHERE campaign_id=? AND enabled=1 AND art=?").get(campaignId,imageId)) return true;
+  if(database.prepare("SELECT 1 FROM campaign_vtt_maps m, json_each(m.state_json,'$.tokens') t WHERE m.campaign_id=? AND m.is_published=1 AND json_extract(t.json,t.fullkey||'.portraitImageId')=?").get(campaignId,imageId)) return true;
   // A referenced asset inherits the permissions of its owning resource. The uploader
   // does not retain access after the Master attaches it to a resource they cannot see.
   if (database.prepare(
@@ -999,22 +1007,23 @@ function campaignImageCanAccess(campaignId: string, imageId: unknown, account: A
   ).get(campaignId, imageId)) return true;
 
   if (database.prepare(
-    "SELECT 1 AS found FROM campaign_investigation_cards c WHERE c.campaign_id = ? AND c.image_asset_id = ? " +
+    "SELECT 1 AS found FROM campaign_investigation_cards c WHERE c.campaign_id = ? AND c.image_asset_id = ? AND c.source_type IS NULL " +
     "AND (c.board_type = 'general' OR (c.board_type = 'personal' AND c.owner_player_id = ?))",
   ).get(campaignId, imageId, account.id)) return true;
 
-  // Linking a source to the general board is an explicit share by the Master.
+  // A link does not override the visibility of the underlying record.
   const sharedSources = database.prepare(
     "SELECT source_type, source_id FROM campaign_investigation_cards " +
     "WHERE campaign_id = ? AND board_type = 'general' AND source_type IS NOT NULL AND source_id IS NOT NULL",
   ).all(campaignId) as Array<{ source_type: InvestigationSourceType; source_id: string }>;
   if (sharedSources.some((item) =>
-    resolveInvestigationSource(campaignId, item.source_type, item.source_id)?.imageAssetId === imageId,
+    investigationSourceVisibleToPlayer(campaignId,item.source_type,item.source_id,account.id) && resolveInvestigationSource(campaignId, item.source_type, item.source_id)?.imageAssetId === imageId,
   )) return true;
 
   // Uploaders may preview their own newly uploaded image until it is attached. Once a
   // resource references it, access is decided only by that resource's visibility.
   const referenced =
+    Boolean(database.prepare("SELECT 1 FROM campaign_stores WHERE campaign_id=? AND art=?").get(campaignId,imageId)) ||
     Boolean(database.prepare("SELECT 1 FROM campaign_npcs WHERE campaign_id = ? AND image_asset_id = ?")
       .get(campaignId, imageId)) ||
     Boolean(database.prepare("SELECT 1 FROM campaign_quests WHERE campaign_id = ? AND image_asset_id = ?")
@@ -1456,9 +1465,7 @@ app.get("/api/campaigns/:campaignId/library/:fileId/download", requireAuth, (req
   if (account.role === "player") {
     const allowed = file.access_level === "all" || (file.access_level === "selected" && Boolean(database.prepare(
       "SELECT 1 AS found FROM campaign_library_file_access WHERE file_id = ? AND player_user_id = ?",
-    ).get(file.id, account.id))) || Boolean(database.prepare(
-      "SELECT 1 AS found FROM campaign_investigation_cards c WHERE c.campaign_id = ? AND c.source_type = 'library' AND c.source_id = ? AND c.board_type = 'general'",
-    ).get(campaign.id, file.id));
+    ).get(file.id, account.id)));
     if (!allowed) {
       response.status(404).json({ error: "Arquivo não encontrado ou sem permissão." });
       return;
@@ -2077,6 +2084,102 @@ registerVttRoutes(app, {
 });
 
 type InvestigationCardKind = "clue" | "theory" | "person" | "place" | "event" | "note";
+// Regions are campaign-scoped. The public projection never includes preparation notes.
+database.exec(`CREATE TABLE IF NOT EXISTS campaign_regions (
+ campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, summary TEXT NOT NULL, secrets TEXT NOT NULL, visible INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,name));
+ CREATE TABLE IF NOT EXISTS npc_possessions (
+ id TEXT PRIMARY KEY, npc_id TEXT NOT NULL REFERENCES campaign_npcs(id) ON DELETE CASCADE,
+ item_id TEXT NOT NULL REFERENCES campaign_item_catalog(id) ON DELETE CASCADE,
+ purpose TEXT NOT NULL, quantity INTEGER NOT NULL
+ )`);
+for (const table of ["campaign_npcs","campaign_item_catalog","campaign_vtt_maps"]) ensureColumn(table,"region","TEXT NOT NULL DEFAULT ''");
+ensureColumn("campaign_npcs","occupation","TEXT NOT NULL DEFAULT ''");
+ensureColumn("campaign_item_catalog","map_id","TEXT REFERENCES campaign_vtt_maps(id) ON DELETE SET NULL");
+ensureColumn("campaign_stores","map_id","TEXT REFERENCES campaign_vtt_maps(id) ON DELETE SET NULL");
+ensureColumn("campaign_stores","npc_id","TEXT REFERENCES campaign_npcs(id) ON DELETE SET NULL");
+ensureColumn("campaign_shop_items","stock","INTEGER");
+ensureColumn("campaign_stores","art","TEXT");
+for (const table of ["campaign_item_catalog","campaign_inventory_items","campaign_shop_items"]) {
+  ensureColumn(table,"sale_cp","INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(table,"traits","TEXT NOT NULL DEFAULT ''");
+}
+const atlasPath = "/api/campaigns/:campaignId/atlas";
+app.get(atlasPath,requireAuth,(req,res)=>{
+  const user=getAccount(req);
+  const c=campaignForQuests(String(req.params.campaignId), user);
+  if(!c){res.sendStatus(404);return;}
+  const master=c.owner_user_id===user.id;
+  const list=(sql:string)=>database.prepare(sql).all(c.id);
+  const regions=master ? list("SELECT name,summary,secrets,visible FROM campaign_regions WHERE campaign_id=? ORDER BY name")
+    : list("SELECT name,summary,visible FROM campaign_regions WHERE campaign_id=? AND visible=1 ORDER BY name");
+  if(!master){res.json({regions});return;}
+  res.json({regions,
+    maps:list("SELECT id,name,region,is_published AS visible FROM campaign_vtt_maps WHERE campaign_id=? ORDER BY name"),
+    npcs:list("SELECT id,name,region,occupation FROM campaign_npcs WHERE campaign_id=? ORDER BY name"),
+    items:list("SELECT id,name,region,map_id AS mapId,sale_cp AS saleCp FROM campaign_item_catalog WHERE campaign_id=? ORDER BY name"),
+    quests:list("SELECT id,title AS name,npc_id AS npcId FROM campaign_quests WHERE campaign_id=? ORDER BY title"),
+    stores:list("SELECT id,name,region,map_id AS mapId,npc_id AS npcId,art,enabled FROM campaign_stores WHERE campaign_id=? ORDER BY name"),
+    stock:list("SELECT p.id,p.npc_id AS npcId,p.item_id AS itemId,p.purpose,p.quantity,i.name FROM npc_possessions p JOIN campaign_npcs n ON n.id=p.npc_id JOIN campaign_item_catalog i ON i.id=p.item_id WHERE n.campaign_id=?"),
+    players:getCampaignQuestPlayers(c.id)
+  });
+});
+app.post(atlasPath,requireAuth,(req,res)=>{
+  const user=getAccount(req);
+  const c=campaignForQuests(String(req.params.campaignId),user);
+  if(!c || c.owner_user_id!==user.id){res.sendStatus(403);return;}
+  const b=req.body??{};
+  const str=(key:string,max=100):string=>typeof b[key]==="string"?b[key].trim().slice(0,max):"";
+  const id=str("id"), region=str("region"), map=str("mapId")||null,npc=str("npcId")||null,art=str("art")||null;
+  const has=(table:string,key:string)=>database.prepare("SELECT 1 FROM "+table+" WHERE campaign_id=? AND id=?").get(c.id,key);
+  if ((map&&!has("campaign_vtt_maps",map))||(npc&&!has("campaign_npcs",npc))||(art&&!campaignImageExists(c.id,art))) {res.sendStatus(400);return;}
+  const fail=()=>res.status(400).json({error:"Confira os vínculos e a quantidade disponível."});
+  if(b.action==="region" && region.length>=2){
+    database.prepare("INSERT INTO campaign_regions VALUES(?,?,?,?,?) ON CONFLICT(campaign_id,name) DO UPDATE SET summary=excluded.summary,secrets=excluded.secrets,visible=excluded.visible")
+      .run(c.id,region,str("summary",5000),str("secrets",15000),b.visible===true?1:0);
+  }else if(b.action==="map" && has("campaign_vtt_maps",id)){
+    database.prepare("UPDATE campaign_vtt_maps SET region=? WHERE id=?").run(region,id);
+  }else if(b.action==="store" && has("campaign_stores",id) && region.length>=2){
+    try{database.prepare("UPDATE campaign_stores SET region=?,map_id=?,npc_id=?,art=? WHERE id=?").run(region,map,npc,art,id);}
+    catch{fail();return;}
+  }else if(b.action==="item" && has("campaign_item_catalog",id)){
+    database.prepare("UPDATE campaign_item_catalog SET region=?,map_id=? WHERE id=?").run(region,map,id);
+  }else if(b.action==="assign" && npc && has("campaign_item_catalog",id) && ["Venda","Presente","Bolso"].includes(b.purpose) && Number.isInteger(b.quantity) && b.quantity>0 && b.quantity<=999){
+    database.prepare("INSERT INTO npc_possessions VALUES(?,?,?,?,?)").run(randomUUID(),npc,id,b.purpose,b.quantity);
+  }else if(b.action==="remove" || b.action==="deliver" || b.action==="offer"){
+    const row=database.prepare("SELECT p.item_id,p.quantity,p.npc_id,p.purpose,i.sale_cp FROM npc_possessions p JOIN campaign_item_catalog i ON i.id=p.item_id WHERE p.id=? AND i.campaign_id=?").get(id,c.id) as {item_id:string;quantity:number;npc_id:string;purpose:string;sale_cp:number}|undefined;
+    if(!row){fail();return;}
+    if(b.action==="remove") database.prepare("DELETE FROM npc_possessions WHERE id=?").run(id);
+    else if(b.action==="offer"){
+      const shop=str("storeId");
+      if(row.purpose!=="Venda" || !row.sale_cp || !database.prepare("SELECT 1 FROM campaign_stores WHERE campaign_id=? AND id=? AND npc_id=?").get(c.id,shop,row.npc_id)){fail();return;}
+      const now=new Date().toISOString();
+      database.prepare(`INSERT INTO campaign_shop_items(id,campaign_id,name,description,category,image_asset_id,price_cp,weight_kg,enabled,created_by_user_id,store_id,created_at,updated_at,sale_cp,traits,stock)
+        SELECT ?,campaign_id,name,description,category,inventory_image_asset_id,sale_cp,weight_kg,0,?,?,?,?,sale_cp,traits,? FROM campaign_item_catalog WHERE id=?`).run(randomUUID(),user.id,shop,now,now,row.quantity,row.item_id);
+      database.prepare("DELETE FROM npc_possessions WHERE id=?").run(id);
+    }else{
+      const player=str("playerId");
+      if(!campaignPlayerExists(c.id,player)){fail();return;}
+      const now=new Date().toISOString();
+      database.exec("BEGIN IMMEDIATE");
+      try{
+        database.prepare(`INSERT INTO campaign_inventory_items(id,campaign_id,player_user_id,name,description,category,image_asset_id,quantity,weight_kg,effect_type,effect_value,effect_duration_seconds,sale_cp,traits,created_at,updated_at)
+          SELECT ?,campaign_id,?,name,description,category,inventory_image_asset_id,1,weight_kg,effect_type,effect_value,effect_duration_seconds,sale_cp,traits,?,? FROM campaign_item_catalog WHERE id=?`).run(randomUUID(),player,now,now,row.item_id);
+        if(row.quantity===1) database.prepare("DELETE FROM npc_possessions WHERE id=?").run(id);
+        else database.prepare("UPDATE npc_possessions SET quantity=quantity-1 WHERE id=?").run(id);
+        database.exec("COMMIT");
+      }catch{database.exec("ROLLBACK");fail();return;}
+      emitEconomyUpdate(c.id,player,user.id);
+    }
+  }else{fail();return;}
+  for(const member of database.prepare("SELECT user_id FROM campaign_members WHERE campaign_id=?").all(c.id)){
+    io.to("account:"+member.user_id).emit("campaign:atlas:update",{campaignId:c.id});
+    if(b.action==="store") io.to("account:"+member.user_id).emit("campaign:economy:update",{campaignId:c.id,playerId:String(member.user_id)});
+  }
+  res.json({ok:true});
+});
+
 type InvestigationBoardType = "general" | "personal";
 type InvestigationSourceType = "inventory" | "shop" | "quest" | "objective" | "npc" | "journal" | "character" | "character_entry" | "campaign_note" | "library";
 type InvestigationSourceDetails = { title: string; content: string; imageAssetId: string | null; label: string };
@@ -2146,7 +2249,7 @@ function resolveInvestigationSource(campaignId: string, sourceType: Investigatio
 
 function investigationSourceVisibleToPlayer(campaignId: string, sourceType: InvestigationSourceType, sourceId: string, playerId: string): boolean {
   if (sourceType === "inventory") return Boolean(database.prepare("SELECT 1 AS found FROM campaign_inventory_items WHERE id = ? AND campaign_id = ? AND player_user_id = ?").get(sourceId, campaignId, playerId));
-  if (sourceType === "shop") return Boolean(database.prepare("SELECT 1 AS found FROM campaign_shop_items WHERE id = ? AND campaign_id = ? AND enabled = 1").get(sourceId, campaignId));
+  if (sourceType === "shop") return Boolean(database.prepare("SELECT 1 AS found FROM campaign_shop_items i WHERE id = ? AND campaign_id = ? AND enabled = 1 AND (store_id IS NULL OR EXISTS(SELECT 1 FROM campaign_stores s WHERE s.id=i.store_id AND s.enabled=1 AND s.campaign_id=i.campaign_id))").get(sourceId, campaignId));
   if (sourceType === "quest") {
     const quest = database.prepare("SELECT status, access_level FROM campaign_quests WHERE id = ? AND campaign_id = ?").get(sourceId, campaignId) as { status: QuestStatus; access_level: QuestAccessLevel } | undefined;
     return Boolean(quest && quest.status !== "draft" && playerCanAccessQuest(sourceId, quest.access_level, playerId));
@@ -2229,6 +2332,24 @@ function readInvestigationCardInput(body: unknown): {
   return { title, content, kind, imageAssetId, sourceType, sourceId };
 }
 
+
+app.post("/api/campaigns/:campaignId/investigation/notebooks", requireAuth, (request,response) => {
+  const user = getAccount(request);
+  const campaign = campaignForQuests(String(request.params.campaignId),user);
+  const name = typeof request.body?.name === "string" ? request.body.name.trim() : "";
+  if (!campaign || user.role !== "player") {response.sendStatus(403); return;}
+  if (!name || name.length > 60) {response.sendStatus(400); return;}
+  const added = database.prepare("INSERT OR IGNORE INTO personal_notebooks VALUES (?,?,?)").run(campaign.id,user.id,name);
+  if (!added.changes) {response.status(409).json({error:"Já existe um quadro com esse nome."});return;}
+  emitInvestigationUpdate(campaign.id,campaign.owner_user_id);
+  response.status(201).json({name});
+});
+
+function notebooks(id:string, owner:string|null) {
+  if (!owner) return [];
+  return (database.prepare("SELECT name FROM personal_notebooks WHERE campaign_id=? AND owner_id=? ORDER BY name").all(id,owner) as {name:string}[]).map(row=>row.name);
+}
+
 app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, response) => {
   const account = getAccount(request);
   const campaign = campaignForQuests(String(request.params.campaignId), account);
@@ -2242,12 +2363,15 @@ app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, respo
     response.status(400).json({ error: "Este quadro pessoal não está disponível para esta conta." });
     return;
   }
+  const notebook = String(request.query.notebook ?? "");
+  const names = notebooks(campaign.id,board.ownerPlayerId);
+  if (notebook && !names.includes(notebook)) {response.sendStatus(404);return;}
   const cards = database.prepare(
     "SELECT c.id, c.title, c.content, c.kind, c.image_asset_id, c.board_type, c.owner_player_id, c.source_type, c.source_id, c.x, c.y, c.created_by_user_id, " +
     "u.display_name AS created_by_name, c.created_at, c.updated_at " +
     "FROM campaign_investigation_cards c INNER JOIN users u ON u.id = c.created_by_user_id " +
-    "WHERE c.campaign_id = ? AND c.board_type = ? AND ((? IS NULL AND c.owner_player_id IS NULL) OR c.owner_player_id = ?) ORDER BY c.created_at",
-  ).all(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId) as Array<{
+    "WHERE c.campaign_id = ? AND c.board_type = ? AND ((? IS NULL AND c.owner_player_id IS NULL) OR c.owner_player_id = ?) AND c.notebook = ? ORDER BY c.created_at",
+  ).all(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId, notebook) as Array<{
     id: string; title: string; content: string; kind: InvestigationCardKind; image_asset_id: string | null;
     board_type: InvestigationBoardType; owner_player_id: string | null; source_type: InvestigationSourceType | null; source_id: string | null;
     x: number; y: number; created_by_user_id: string; created_by_name: string;
@@ -2267,10 +2391,10 @@ app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, respo
   response.json({
     currentUserId: account.id,
     isMaster: account.role === "master",
-    board: { type: board.boardType, ownerPlayerId: board.ownerPlayerId },
+    notebooks: names, board: { type: board.boardType, ownerPlayerId: board.ownerPlayerId },
     players: account.role === "master" ? getCampaignQuestPlayers(campaign.id) : [],
     cards: cards.map((card) => {
-      const sourceAllowed = !card.source_type || !card.source_id || board.boardType === "general" ||
+      const sourceAllowed = !card.source_type || !card.source_id || (board.boardType === "general" && (account.role==="master" || investigationSourceVisibleToPlayer(campaign.id,card.source_type,card.source_id,account.id))) ||
         Boolean(board.ownerPlayerId && investigationSourceVisibleToPlayer(campaign.id, card.source_type, card.source_id, board.ownerPlayerId));
       const source = card.source_type && card.source_id && sourceAllowed
         ? resolveInvestigationSource(campaign.id, card.source_type, card.source_id, board.ownerPlayerId ?? undefined)
@@ -2280,8 +2404,8 @@ app.get("/api/campaigns/:campaignId/investigation", requireAuth, (request, respo
         title: card.title,
         content: card.content,
         kind: card.kind,
-        imageAssetId: card.image_asset_id,
-        imageUrl: campaignImageUrl(campaign.id, card.image_asset_id),
+        imageAssetId: sourceAllowed ? card.image_asset_id : null,
+        imageUrl: sourceAllowed ? campaignImageUrl(campaign.id, card.image_asset_id) : null,
         boardType: card.board_type,
         ownerPlayerId: card.owner_player_id,
         sourceType: card.source_type,
@@ -2343,18 +2467,20 @@ app.post("/api/campaigns/:campaignId/investigation/cards", requireAuth, (request
       return;
     }
   }
+  const notebook = String(body.notebook ?? "");
+  if (notebook && !notebooks(campaign.id, board.ownerPlayerId).includes(notebook)) {response.sendStatus(404);return;}
   const position = database.prepare(
-    "SELECT COUNT(*) AS total FROM campaign_investigation_cards WHERE campaign_id = ? AND board_type = ? AND ((? IS NULL AND owner_player_id IS NULL) OR owner_player_id = ?)",
-  ).get(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId) as { total: number };
+    "SELECT COUNT(*) AS total FROM campaign_investigation_cards WHERE campaign_id = ? AND board_type = ? AND ((? IS NULL AND owner_player_id IS NULL) OR owner_player_id = ?) AND notebook = ?",
+  ).get(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId, notebook) as { total: number };
   const index = position.total;
   const x = 48 + (index % 5) * 270;
   const y = 48 + Math.floor(index / 5) * 220;
   const id = randomUUID();
   const now = new Date().toISOString();
   database.prepare(
-    "INSERT INTO campaign_investigation_cards (id, campaign_id, created_by_user_id, title, content, kind, image_asset_id, board_type, owner_player_id, source_type, source_id, x, y, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(id, campaign.id, account.id, input.title, input.content, input.kind, input.imageAssetId, board.boardType, board.ownerPlayerId, input.sourceType, input.sourceId, x, y, now, now);
+    "INSERT INTO campaign_investigation_cards (id, campaign_id, created_by_user_id, title, content, kind, image_asset_id, board_type, owner_player_id, source_type, source_id, x, y, created_at, updated_at, notebook) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(id, campaign.id, account.id, input.title, input.content, input.kind, input.imageAssetId, board.boardType, board.ownerPlayerId, input.sourceType, input.sourceId, x, y, now, now, notebook);
   emitInvestigationUpdate(campaign.id, campaign.owner_user_id);
   response.status(201).json({ ok: true, id });
 });
@@ -2485,8 +2611,8 @@ app.post("/api/campaigns/:campaignId/investigation/connections", requireAuth, (r
     return;
   }
   const matchingCards = database.prepare(
-    "SELECT id FROM campaign_investigation_cards WHERE campaign_id = ? AND board_type = ? AND ((? IS NULL AND owner_player_id IS NULL) OR owner_player_id = ?) AND id IN (?, ?)",
-  ).all(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId, sourceCardId, targetCardId) as Array<{ id: string }>;
+    "SELECT id FROM campaign_investigation_cards WHERE campaign_id = ? AND board_type = ? AND ((? IS NULL AND owner_player_id IS NULL) OR owner_player_id = ?) AND id IN (?, ?) AND notebook = ?",
+  ).all(campaign.id, board.boardType, board.ownerPlayerId, board.ownerPlayerId, sourceCardId, targetCardId, String(body.notebook ?? "")) as Array<{ id: string }>;
   if (matchingCards.length !== 2) {
     response.status(404).json({ error: "Um dos cartões não pertence a esta campanha." });
     return;

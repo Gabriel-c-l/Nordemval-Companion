@@ -32,6 +32,7 @@ type InvestigationConnection = {
   createdAt: string;
 };
 type InvestigationData = {
+  notebooks?: string[];
   currentUserId: string;
   isMaster: boolean;
   cards: InvestigationCard[];
@@ -88,13 +89,16 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
   const [newTitle, setNewTitle] = useState("");
   const [newContent, setNewContent] = useState("");
   const [newKind, setNewKind] = useState<CardKind>("clue");
+  const [kindFilter,setKindFilter]=useState("");
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<CardDraft>({ title: "", content: "", kind: "clue", imageAssetId: null, sourceType: null, sourceId: null });
   const [newImageId, setNewImageId] = useState<string | null>(null);
   const [boardSources, setBoardSources] = useState<BoardSource[]>([]);
+  const [sourceNote,setSourceNote]=useState("");
   const [selectedSourceKey, setSelectedSourceKey] = useState("");
   const [sourcesLoading, setSourcesLoading] = useState(true);
+  const [notebook,setNotebook] = useState("");
   const [boardType, setBoardType] = useState<"general" | "personal">("general");
   const [selectedBoardOwnerId, setSelectedBoardOwnerId] = useState("");
   const [sourceCardId, setSourceCardId] = useState("");
@@ -145,7 +149,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
   const connectionsHeight = canvasHeight - canvasMinY;
 
   async function refresh(): Promise<void> {
-    const query = new URLSearchParams({ board: boardType });
+    const query = new URLSearchParams({ board: boardType, notebook });
     if (boardType === "personal" && isMaster && selectedBoardOwnerId) query.set("playerId", selectedBoardOwnerId);
     const result = await request<InvestigationData>("/api/campaigns/" + encodeURIComponent(campaignId) + "/investigation?" + query.toString());
     setData(result);
@@ -259,7 +263,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
       setLoading(false);
       return () => { active = false; };
     }
-    const query = new URLSearchParams({ board: boardType });
+    const query = new URLSearchParams({ board: boardType, notebook });
     if (boardType === "personal" && isMaster) query.set("playerId", selectedBoardOwnerId);
     const load = async () => {
       const result = await request<InvestigationData>("/api/campaigns/" + encodeURIComponent(campaignId) + "/investigation?" + query.toString());
@@ -292,7 +296,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
       campaignSocket.off("campaign:investigation:update", handleInvestigationUpdate);
       for (const eventName of relatedEventNames) campaignSocket.off(eventName, handleRelatedUpdate);
     };
-  }, [campaignId, boardType, selectedBoardOwnerId, isMaster]);
+  }, [campaignId, boardType, selectedBoardOwnerId, isMaster, notebook]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 820px), (pointer: coarse)");
@@ -332,11 +336,14 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
   }
 
   function selectBoard(nextType: "general" | "personal"): void {
+    if(nextType===boardType&&!notebook && nextType==="general")return;
     const ownerId = nextType === "personal" && isMaster && !selectedBoardOwnerId ? data.players[0]?.id ?? "" : selectedBoardOwnerId;
     if (nextType === "personal" && isMaster && !selectedBoardOwnerId) setSelectedBoardOwnerId(ownerId);
     setData((current) => ({ ...current, cards: [], connections: [], board: { type: nextType, ownerPlayerId: nextType === "personal" ? (isMaster ? ownerId || null : current.currentUserId) : null } }));
+    setNotebook("");
+    setSourceNote("");setNewTitle("");setNewContent("");setNewImageId(null);
     setBoardType(nextType);
-    setSearch("");
+    setKindFilter("");setSearch("");
     setZoom(1);
     setPanX(0);
     setPanY(0);
@@ -491,7 +498,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
           content: newContent.trim(),
           kind: newKind,
           imageAssetId: newImageId,
-          boardType,
+          boardType, notebook,
           ownerPlayerId: boardType === "personal" ? (isMaster ? selectedBoardOwnerId : data.currentUserId) : null,
           sourceType: null,
           sourceId: null,
@@ -533,9 +540,9 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
     await perform(async () => {
       await request("/api/campaigns/" + campaignId + "/investigation/cards", {
         method: "POST",
-        body: JSON.stringify({ title: "Fonte vinculada", content: "", kind: source.kind, imageAssetId: source.imageAssetId, sourceType: source.sourceType, sourceId: source.sourceId, boardType, ownerPlayerId: boardType === "personal" ? (isMaster ? selectedBoardOwnerId : data.currentUserId) : null }),
+        body: JSON.stringify({ title: "Fonte vinculada", content: sourceNote.trim(), kind: source.kind, imageAssetId: source.imageAssetId, sourceType: source.sourceType, sourceId: source.sourceId, boardType, notebook, ownerPlayerId: boardType === "personal" ? (isMaster ? selectedBoardOwnerId : data.currentUserId) : null }),
       });
-      setSelectedSourceKey("");
+      setSelectedSourceKey("");setSourceNote("");
     }, "Conteúdo adicionado ao mural.");
   }
 
@@ -568,7 +575,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
     await perform(async () => {
       await request("/api/campaigns/" + campaignId + "/investigation/connections", {
         method: "POST",
-        body: JSON.stringify({ sourceCardId, targetCardId, label: connectionLabel.trim(), boardType, ownerPlayerId: boardType === "personal" ? (isMaster ? selectedBoardOwnerId : data.currentUserId) : null }),
+        body: JSON.stringify({ sourceCardId, targetCardId, label: connectionLabel.trim(), boardType, notebook, ownerPlayerId: boardType === "personal" ? (isMaster ? selectedBoardOwnerId : data.currentUserId) : null }),
       });
       setConnectionLabel("");
     }, "Relação adicionada ao mural.");
@@ -582,7 +589,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
 
   function openOriginal(card: InvestigationCard): void {
     if (!card.sourceType || !card.sourceId) return;
-    const sectionByType: Record<string, string> = { inventory: "economy", shop: "economy", quest: "quests", objective: "quests", npc: "npcs", library: "library", journal: "journal", character: "character", character_entry: "character", campaign_note: "notes" };
+    const sectionByType: Record<string, string> = { inventory: "inventory", shop: "economy", quest: "quests", objective: "quests", npc: "npcs", library: "library", journal: "journal", character: "character", character_entry: "character", campaign_note: "notes" };
     onNavigate(sectionByType[card.sourceType] ?? "home");
     window.setTimeout(() => {
       const target = document.getElementById("source-" + card.sourceType + "-" + card.sourceId);
@@ -683,6 +690,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
   }
 
   const visibleCards = data.cards.filter((card) => {
+    if(kindFilter && card.kind!==kindFilter)return false;
     const term = search.trim().toLocaleLowerCase("pt-BR");
     if (!term) return true;
     return (card.title + " " + card.content + " " + (card.source?.title ?? "") + " " + (card.source?.content ?? "") + " " + kindLabels[card.kind] + " " + card.createdByName)
@@ -699,7 +707,7 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
     <section ref={boardRef} className={"panel investigation-panel" + (immersive ? " is-immersive" : "")}>
       <div className="panel-heading investigation-heading">
         <div>
-          <p className="eyebrow">INVESTIGATION ROOM / {isMaster ? "MASTER" : "PARTY"}</p>
+          <p className="eyebrow">PISTAS E RELAÇÕES</p>
           <h2>Quadro de investigação</h2>
           <p className="notes-subtitle">{campaignName} · Reúnam pistas, teorias e pessoas. Arrastem os cartões e registrem como as descobertas se relacionam.</p>
         </div>
@@ -728,12 +736,26 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
       </div>
       <div className="investigation-board-picker">
         <div className="investigation-board-tabs" role="tablist" aria-label="Quadro de investigação">
-          <button type="button" role="tab" aria-selected={boardType === "general"} className={boardType === "general" ? "active" : ""} onClick={() => selectBoard("general")}>Geral da campanha</button>
-          <button type="button" role="tab" aria-selected={boardType === "personal"} className={boardType === "personal" ? "active" : ""} onClick={() => selectBoard("personal")}>Pessoal</button>
+          <button type="button" role="tab" aria-selected={boardType === "general"} className={boardType === "general" ? "active" : ""} onClick={() => selectBoard("general")}>Compartilhado com o grupo</button>
+          <button type="button" role="tab" aria-selected={boardType === "personal"} className={boardType === "personal" ? "active" : ""} onClick={() => {if(boardType!=="personal")selectBoard("personal")}}>Quadros pessoais</button>
         </div>
+        {boardType === "personal" && <>
+          <select aria-label="Quadro pessoal" value={notebook} onChange={e=>{selectBoard("personal");setNotebook(e.target.value)}}>
+            <option value="">Principal</option>
+            {data.notebooks?.map(n=><option key={n}>{n}</option>)}
+          </select>
+          {!isMaster && <button type="button" className="secondary-button" onClick={async()=>{
+            const name=window.prompt("Nome da investigação")?.trim();
+            if (!name || name.length>60 || name.toLowerCase()==="principal"){setMessage("Escolha um nome de até 60 caracteres diferente de Principal.");return;}
+            try {
+              await request("/api/campaigns/"+campaignId+"/investigation/notebooks",{method:"POST",body:JSON.stringify({name})});
+              selectBoard("personal"); setNotebook(name);
+            } catch(err){setMessage(err instanceof Error ? err.message : "Erro ao criar quadro");}
+          }}>+ Novo quadro</button>}
+        </>}
         {isMaster && boardType === "personal" && <label>Quadro pessoal de
           <select value={selectedBoardOwnerId} onChange={(event) => {
-            setSelectedBoardOwnerId(event.target.value);
+            selectBoard("personal"); setSelectedBoardOwnerId(event.target.value);
             setData((current) => ({ ...current, cards: [], connections: [], board: { type: "personal", ownerPlayerId: event.target.value || null } }));
           }}>
             <option value="">Selecionar jogador</option>
@@ -781,11 +803,13 @@ export function InvestigationBoard({ campaignId, campaignName, isMaster, onNavig
             </optgroup>)}
           </select>
         </label>
-        <button className="secondary-button compact-button" type="button" onClick={() => void importBoardSource()} disabled={busy || !selectedSourceKey}>Adicionar ao mural</button>
-        <small>O vínculo acompanha as mudanças na origem. Pessoas ainda não cadastradas podem ser criadas como cartões do tipo Pessoa.</small>
+        {selectedSourceKey&&<label>Minha observação sobre a pista<textarea value={sourceNote} onChange={e=>setSourceNote(e.target.value)} maxLength={10000}/></label>}
+        <button className="secondary-button compact-button" type="button" onClick={() => void importBoardSource()} disabled={busy || !selectedSourceKey}>Vincular ao quadro</button>
+        <small>As observações no quadro compartilhado são públicas para a mesa. A fonte vinculada mantém suas permissões. Pessoas ainda não cadastradas podem ser criadas como cartões do tipo Pessoa.</small>
       </div>}
 
       {boardReady && <div className="investigation-tools">
+        <label>Tipo<select value={kindFilter} onChange={e=>setKindFilter(e.target.value)}><option value="">Todos</option>{cardKinds.map(k=><option key={k.value} value={k.value}>{k.label}</option>)}</select></label>
         <label className="investigation-search">Buscar no mural
           <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filtrar por texto, tipo ou autor…" />
         </label>

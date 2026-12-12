@@ -12,13 +12,14 @@ type InventoryItem = {
   imageUrl: string | null;
   quantity: number;
   equipmentSlot: string | null;
-  weightKg: number;
+  saleCp:number;traits:string;weightKg: number;
   effectType: string;
   effectValue: number;
   effectDurationSeconds: number;
   createdAt: string;
 };
 type ShopItem = {
+  stock:number|null;
   id: string;
   name: string;
   description: string;
@@ -26,7 +27,7 @@ type ShopItem = {
   imageAssetId: string | null;
   imageUrl: string | null;
   priceCp: number;
-  weightKg: number;
+  saleCp:number;traits:string;weightKg: number;
   enabled: boolean;
   storeId: string | null;
   storeName: string | null;
@@ -43,7 +44,7 @@ type CatalogItem = {
   inventoryImageUrl: string | null;
   mapImageAssetId: string | null;
   mapImageUrl: string | null;
-  weightKg: number;
+  saleCp:number;traits:string;weightKg: number;
   effectType: string;
   effectValue: number;
   effectDurationSeconds: number;
@@ -82,8 +83,8 @@ type EconomyState = {
   carrying: CarryingSummary | null;
   activeEffects: ActiveEffect[];
 };
-type Store = { id: string; name: string; region: string; enabled: boolean; createdAt: string; updatedAt: string };
-type Props = { campaignId: string; campaignName: string; isMaster: boolean };
+type Store = {art:string|null;keeper?:{name:string;portrait:string|null};map?:{name:string}; id: string; name: string; region: string; enabled: boolean; createdAt: string; updatedAt: string };
+type Props = { focusId:string; view:string; campaignId: string; campaignName: string; isMaster: boolean };
 type ApiError = { error?: string };
 
 const currencyOptions: Array<{ value: Currency; label: string; copper: number }> = [
@@ -150,7 +151,7 @@ function emptyState(): EconomyState {
   return { currentPlayerId: "", wallet: { balanceCp: 0 }, inventory: [], players: [], shopItems: [], catalogItems: [], transactions: [], stores: [], carrying: null, activeEffects: [] };
 }
 
-export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
+export function CampaignEconomy({ view,focusId,campaignId, campaignName, isMaster }: Props) {
   const [data, setData] = useState<EconomyState>(emptyState);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -174,7 +175,25 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   const [purchaseQuantities, setPurchaseQuantities] = useState<Record<string, string>>({});
   const [storeName, setStoreName] = useState("");
   const [storeRegion, setStoreRegion] = useState("");
-  const [selectedStoreId, setSelectedStoreId] = useState("");
+  const [selectedStoreId, setSelectedStoreId] = useState(view==="economy"?focusId:"");
+  const [sale,setSale]=useState("0");
+  const [traits,setTraits]=useState("");
+  const [pending,setPending]=useState(view==="catalog"?focusId:"");
+  useEffect(()=>{
+    const match=data.catalogItems.find(item=>item.id===pending);
+    if(match){editCatalogItem(match);setPending("")}
+  },[pending,data.catalogItems]);
+  const metadata={saleCp:Math.round(Number(sale)*100),traits};
+  const fields=<><label>Valor de venda (PO)<input type="number" min="0" max="1000000" step="0.01" value={sale} onChange={e=>setSale(e.target.value)}/></label>
+    <label>Atributos e bônus<textarea value={traits} maxLength={1500} placeholder="Ex. +2 em percepção, visão no escuro" onChange={e=>setTraits(e.target.value)}/></label></>;
+  const offers=data.shopItems.filter(i=>(i.storeId||"")===selectedStoreId);
+  function sign(store:Store){
+    return <div className="shop-sign">
+      {store.art&&<img src={campaignImageUrl(campaignId,store.art)??""} alt={store.name}/>}
+      {store.keeper&&<span>{store.keeper.portrait&&<img src={campaignImageUrl(campaignId,store.keeper.portrait)??""} alt=""/>}{store.keeper.name}</span>}
+      {store.map&&<small>{store.map.name}</small>}
+    </div>
+  }
   const [selectedInventoryItemId, setSelectedInventoryItemId] = useState("");
   const [catalogName, setCatalogName] = useState("");
   const [catalogDescription, setCatalogDescription] = useState("");
@@ -291,8 +310,9 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
           .catch(() => undefined);
       }
     };
+    campaignSocket.on("campaign:npcs:update",handleEconomyUpdate);
     campaignSocket.on("campaign:economy:update", handleEconomyUpdate);
-    return () => { active = false; campaignSocket.off("campaign:economy:update", handleEconomyUpdate); };
+    return () => { active = false; campaignSocket.off("campaign:npcs:update",handleEconomyUpdate); campaignSocket.off("campaign:economy:update", handleEconomyUpdate); };
   }, [campaignId, isMaster]);
 
   useEffect(() => {
@@ -303,9 +323,11 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
   }, [data.players, selectedPlayerId]);
 
   useEffect(() => {
-    if (!selectedStoreId && data.stores.length > 0) setSelectedStoreId(data.stores[0].id);
+    if(loading)return;
+    if (!selectedStoreId && !data.shopItems.some(i=>!i.storeId) && data.stores.length > 0) setSelectedStoreId(data.stores[0].id);
     if (selectedStoreId && data.stores.length > 0 && !data.stores.some((store) => store.id === selectedStoreId)) setSelectedStoreId(data.stores[0].id);
-  }, [data.stores, selectedStoreId]);
+    if(selectedStoreId&&!data.stores.length)setSelectedStoreId("");
+  }, [loading,data.stores, selectedStoreId,data.shopItems]);
 
   async function perform(action: () => Promise<unknown>, successMessage: string) {
     setBusy(true);
@@ -343,13 +365,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/players/" + selectedPlayerId + "/inventory", {
       method: "POST",
-      body: JSON.stringify({ name: grantName, description: grantDescription, category: grantCategory, quantity, imageAssetId: grantImageId, weightKg: Number(grantWeightKg) }),
+      body: JSON.stringify({ name: grantName, description: grantDescription, category: grantCategory, quantity, imageAssetId: grantImageId, ...metadata,weightKg: Number(grantWeightKg) }),
     }), "Item enviado para o inventário do jogador.");
     setGrantName("");
     setGrantDescription("");
     setGrantQuantity("1");
     setGrantImageId(null);
-    setGrantWeightKg("0");
+    setGrantWeightKg("0"); setSale("0");setTraits("");
   }
 
   function saveCatalogItem(event: FormEvent<HTMLFormElement>) {
@@ -364,7 +386,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
       category: catalogCategory,
       inventoryImageAssetId: catalogInventoryImageId,
       mapImageAssetId: catalogMapImageId,
-      weightKg: Number(catalogWeightKg),
+      ...metadata,weightKg: Number(catalogWeightKg),
       effectType: catalogCategory === "consumable" ? catalogEffectType : "none",
       effectValue: catalogEffectType === "none" ? 0 : Number(catalogEffectValue),
       effectDurationSeconds: catalogEffectType === "none" ? 0 : Number(catalogEffectDurationMinutes) * 60,
@@ -379,7 +401,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setCatalogCategory("other");
     setCatalogInventoryImageId(null);
     setCatalogMapImageId(null);
-    setCatalogWeightKg("0");
+    setCatalogWeightKg("0"); setSale("0");setTraits("");
     setCatalogEffectType("none");
     setCatalogEffectValue("10");
     setCatalogEffectDurationMinutes("10");
@@ -393,6 +415,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setCatalogCategory(item.category);
     setCatalogInventoryImageId(item.inventoryImageAssetId);
     setCatalogMapImageId(item.mapImageAssetId);
+    setTraits(item.traits||"");setSale(String((item.saleCp||0)/100));
     setCatalogWeightKg(String(item.weightKg ?? 0));
     setCatalogEffectType(item.effectType ?? "none");
     setCatalogEffectValue(String(item.effectValue || 10));
@@ -407,7 +430,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     setCatalogCategory("other");
     setCatalogInventoryImageId(null);
     setCatalogMapImageId(null);
-    setCatalogWeightKg("0");
+    setCatalogWeightKg("0"); setSale("0");setTraits("");
     setCatalogEffectType("none");
     setCatalogEffectValue("10");
     setCatalogEffectDurationMinutes("10");
@@ -433,7 +456,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         category: item.category,
         quantity,
         imageAssetId: item.inventoryImageAssetId,
-        weightKg: item.weightKg,
+        saleCp:item.saleCp,traits:item.traits,weightKg: item.weightKg,
         effectType: item.effectType,
         effectValue: item.effectValue,
         effectDurationSeconds: item.effectDurationSeconds,
@@ -450,13 +473,13 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     }
     void perform(() => request("/api/campaigns/" + campaignId + "/economy/shop", {
       method: "POST",
-      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId, storeId: selectedStoreId || null, weightKg: Number(shopWeightKg) }),
+      body: JSON.stringify({ name: shopName, description: shopDescription, category: shopCategory, priceGp, imageAssetId: shopImageId, storeId: selectedStoreId || null, ...metadata,weightKg: Number(shopWeightKg) }),
     }), "Item adicionado ao catálogo da loja.");
     setShopName("");
     setShopDescription("");
     setShopPriceGp("1");
     setShopImageId(null);
-    setShopWeightKg("0");
+    setShopWeightKg("0"); setSale("0");setTraits("");
   }
 
   function toggleShopItem(item: ShopItem) {
@@ -515,9 +538,9 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
     <section className="panel economy-panel">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">CAMPAIGN ECONOMY</p>
-          <h2>Inventário & Economia</h2>
-          <p className="notes-subtitle">{campaignName} · {isMaster ? "Controle de moedas, itens e disponibilidade da loja." : "Sua carteira, seus itens e a loja da campanha."}</p>
+          <p className="eyebrow">{campaignName}</p>
+          <h2>{view==="catalog"?"Acervo de itens":view==="economy"?"Lojas":"Inventário e moedas"}</h2>
+          <p className="notes-subtitle">{view==="economy"?(isMaster?"Vincule o responsável, o mapa e a fachada em Regiões.":"Selecione uma loja aberta para consultar as ofertas."):view==="catalog"?"Cadastre uma vez para colocar no chão, entregar ou vincular a um NPC.":"Veja a carga, os equipamentos e as transações."}</p>
         </div>
         <span className="count-badge">{isMaster ? data.players.length : data.inventory.length}</span>
       </div>
@@ -527,7 +550,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
         <div className="empty-state compact-empty"><p>Carregando inventários e carteira…</p></div>
       ) : isMaster ? (
         <>
-          <section className="economy-section">
+{view==="character"&&<>          <section className="economy-section">
             <div className="character-section-heading">
               <div><h3>Carteiras dos jogadores</h3><p>O Mestre é responsável por adicionar e remover moedas. Os jogadores acompanham o saldo em tempo real.</p></div>
             </div>
@@ -583,6 +606,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                         {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
                       </select></label>
                       <label>Quantidade<input type="number" min="1" max="9999" value={grantQuantity} onChange={(event) => setGrantQuantity(event.target.value)} required /></label>
+                      {fields}
                       <label>Peso unitário (kg)<input type="number" min="0" max="10000" step="0.01" value={grantWeightKg} onChange={(event) => setGrantWeightKg(event.target.value)} /></label>
                     </div>
                     <label>Descrição (opcional)<textarea rows={2} value={grantDescription} onChange={(event) => setGrantDescription(event.target.value)} maxLength={1000} placeholder="Detalhes ou observações do item" /></label>
@@ -592,9 +616,9 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 </div>
               </div>
             )}
-          </section>
+          </section></>}
 
-          <section className="economy-section economy-item-catalog-section">
+{view==="catalog"&&<>          <section className="economy-section economy-item-catalog-section">
             <div className="character-section-heading">
               <div>
                 <h3>Acervo de itens da campanha</h3>
@@ -612,6 +636,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 <label>Tipo de item<select value={catalogCategory} onChange={(event) => setCatalogCategory(event.target.value)}>
                   {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
                 </select></label>
+                {fields}
                 <label>Peso unitário (kg)<input type="number" min="0" max="10000" step="0.01" value={catalogWeightKg} onChange={(event) => setCatalogWeightKg(event.target.value)} /></label>
                 <label className="economy-catalog-description">Descrição<textarea rows={3} value={catalogDescription} onChange={(event) => setCatalogDescription(event.target.value)} maxLength={1000} placeholder="Propriedades, origem ou observações…" /></label>
               </div>
@@ -664,7 +689,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                     <span className="economy-catalog-map-art">{item.mapImageAssetId ? "PNG de mapa ✓" : "Sem PNG de mapa"}</span>
                   </div>
                   <div className="economy-catalog-card-copy">
-                    <strong>{item.name}</strong>
+                    <strong>{item.name}</strong><small>Venda: {formatCoins(item.saleCp)} · {item.traits}</small>
                     <span>{categoryLabels[item.category] || "Outro"} · {formatWeight(item.weightKg || 0)}</span>
                     {item.category === "consumable" && item.effectType !== "none" && <span className="economy-catalog-effect-tag">{effectLabels[item.effectType] || "Efeito"} · {item.effectValue}{item.effectType === "speed" ? " casas" : item.effectType === "celerity" ? "%" : ""} · {item.effectType === "heal" ? "instantâneo" : Math.round(item.effectDurationSeconds / 60) + " min"}</span>}
                     <p>{item.description || "Sem descrição."}</p>
@@ -677,45 +702,46 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 </article>
               ))}
             </div>
-          </section>
+          </section></>}
 
-          <section className="economy-section">
-            <div className="character-section-heading"><div><h3>Lojas do mundo</h3><p>Salve uma loja por região. Os itens ficam guardados no catálogo até você abrir as portas para o grupo.</p></div></div>
+{view==="economy"&&<>          <section className="economy-section">
+            <div className="character-section-heading"><div><h3>Lojas do mundo</h3><p>Crie várias lojas por região. Os itens ficam guardados no catálogo até você abrir as portas para o grupo.</p></div></div>
             <form className="economy-store-create" onSubmit={createStore}>
               <label>Nome da loja<input value={storeName} onChange={(event) => setStoreName(event.target.value)} maxLength={80} placeholder="Ex.: Ferreiro de Valedouro" required /></label>
               <label>Região<input value={storeRegion} onChange={(event) => setStoreRegion(event.target.value)} maxLength={100} placeholder="Cidade, estrada ou reino" required /></label>
               <button className="primary-button" type="submit" disabled={busy}>Salvar loja fechada</button>
             </form>
-            <div className="economy-store-list">{data.stores.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhuma loja criada</strong><p>Cadastre uma região e monte o estoque abaixo.</p></div> : data.stores.map((store) => <article className={store.enabled ? "economy-store-card open" : "economy-store-card"} key={store.id}><div><span className="eyebrow">{store.region}</span><strong>{store.name}</strong><span>{data.shopItems.filter((item) => item.storeId === store.id).length} itens no estoque salvo</span></div><span className={store.enabled ? "economy-availability available" : "economy-availability"}>{store.enabled ? "Aberta aos jogadores" : "Fechada"}</span><button className={store.enabled ? "secondary-button compact-button" : "primary-button"} type="button" disabled={busy} onClick={() => toggleStore(store)}>{store.enabled ? "Fechar loja" : "Liberar loja"}</button></article>)}</div>
+            <div className="economy-store-list">{data.stores.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhuma loja criada</strong><p>Cadastre uma região e monte o estoque abaixo.</p></div> : data.stores.map((store) => <article className={store.enabled ? "economy-store-card open" : "economy-store-card"} key={store.id}>{sign(store)}<div><span className="eyebrow">{store.region}</span><strong>{store.name}</strong><span>{data.shopItems.filter((item) => item.storeId === store.id).length} itens no estoque salvo</span></div><span className={store.enabled ? "economy-availability available" : "economy-availability"}>{store.enabled ? "Aberta aos jogadores" : "Fechada"}</span><button className={store.enabled ? "secondary-button compact-button" : "primary-button"} type="button" disabled={busy} onClick={() => toggleStore(store)}>{store.enabled ? "Fechar loja" : "Liberar loja"}</button></article>)}</div>
             <div className="character-section-heading"><div><h3>Catálogo de itens</h3><p>Selecione a loja de destino. O estoque só aparece para o grupo quando a loja estiver aberta.</p></div></div>
-            <label className="economy-store-selector">Editar estoque<select value={selectedStoreId} onChange={(event) => setSelectedStoreId(event.target.value)}><option value="">Estoque geral / legado</option>{data.stores.map((store) => <option key={store.id} value={store.id}>{store.name} · {store.region}</option>)}</select></label>
+            <label className="economy-store-selector">Editar estoque<select value={selectedStoreId} onChange={(event) => setSelectedStoreId(event.target.value)}><option value="">Mercado geral · sem loja</option>{data.stores.map((store) => <option key={store.id} value={store.id}>{store.name} · {store.region}</option>)}</select></label>
             <form className="economy-shop-create" onSubmit={createShopItem}>
               <label>Nome<input value={shopName} onChange={(event) => setShopName(event.target.value)} maxLength={100} placeholder="Nome do item" required /></label>
               <label>Categoria<select value={shopCategory} onChange={(event) => setShopCategory(event.target.value)}>{categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
               <label>Preço (PO)<input type="number" min="0.01" max="1000000" step="0.01" value={shopPriceGp} onChange={(event) => setShopPriceGp(event.target.value)} required /></label>
+              {fields}
               <label>Peso unitário (kg)<input type="number" min="0" max="10000" step="0.01" value={shopWeightKg} onChange={(event) => setShopWeightKg(event.target.value)} /></label>
               <label className="economy-description-field">Descrição<textarea rows={2} value={shopDescription} onChange={(event) => setShopDescription(event.target.value)} maxLength={1000} placeholder="Descrição do item" /></label>
               <CampaignImageField campaignId={campaignId} imageId={shopImageId} onChange={setShopImageId} label="Imagem do item" />
               <button className="primary-button" type="submit" disabled={busy}>Adicionar à loja</button>
             </form>
             <div className="economy-shop-list">
-              {data.shopItems.length === 0 ? <div className="empty-state compact-empty"><strong>Loja vazia</strong><p>Cadastre os primeiros itens para disponibilizá-los aos jogadores.</p></div> :
-                data.shopItems.map((item) => (
+              {offers.length === 0 ? <div className="empty-state compact-empty"><strong>Loja vazia</strong><p>Cadastre os primeiros itens para disponibilizá-los aos jogadores.</p></div> :
+                offers.map((item) => (
                   <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : "Estoque geral · "}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO · {formatWeight(item.weightKg || 0)}</span>{item.description && <p>{item.description}</p>}</div>
+                    <div><strong>{item.name}</strong><small>{item.stock!=null ? "Estoque: "+item.stock+" · " : ""}{item.traits}</small><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : "Estoque geral · "}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO · {formatWeight(item.weightKg || 0)}</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-actions">
                       <span className={item.enabled ? "economy-availability available" : "economy-availability"}>{item.enabled ? "Disponível" : "Indisponível"}</span>
-                      <button className="secondary-button compact-button" type="button" onClick={() => toggleShopItem(item)} disabled={busy}>{item.enabled ? "Ocultar" : "Disponibilizar"}</button>
+                      <button className="secondary-button compact-button" type="button" onClick={() => toggleShopItem(item)} disabled={busy||item.stock===0}>{item.stock===0?"Esgotado":item.enabled ? "Ocultar" : "Disponibilizar"}</button>
                     </div>
                   </article>
                 ))}
             </div>
-          </section>
+          </section></>}
         </>
       ) : (
         <>
-          <section className="economy-section">
+{view==="character"&&<>          <section className="economy-section">
             <div className="character-section-heading"><div><h3>Sua carteira</h3><p>O saldo é administrado pelo Mestre e atualizado automaticamente.</p></div></div>
             <div className="economy-wallet">
               <span>Saldo disponível</span>
@@ -746,7 +772,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                     const wearable = ["equipment", "weapon", "armor"].includes(item.category);
                     return <article className={selectedInventoryItemId === item.id ? "economy-inventory-card selected" : "economy-inventory-card"} key={item.id} id={"source-inventory-" + item.id} draggable={wearable} onDragStart={(event) => { event.dataTransfer.setData("text/plain", item.id); event.dataTransfer.effectAllowed = "move"; }} onClick={() => setSelectedInventoryItemId(item.id)}>
                       {item.imageAssetId ? <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} /> : <span className="backpack-item-glyph">{item.category === "weapon" ? "⚔" : item.category === "armor" ? "⬡" : item.category === "consumable" ? "⚗" : "✦"}</span>}
-                      <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · ×{item.quantity}{item.equipmentSlot ? " · Equipado" : ""} · {formatWeight(item.weightKg || 0)} cada</span></div>
+                      <div><strong>{item.name}</strong><span>{categoryLabels[item.category] || "Outro"} · ×{item.quantity}{item.equipmentSlot ? " · Equipado" : ""} · {formatWeight(item.weightKg || 0)} cada</span><small>Venda: {formatCoins(item.saleCp)} · {item.traits}</small></div>
                       {item.category === "consumable" && <button type="button" className="economy-use-item-button" onClick={(event) => { event.stopPropagation(); useConsumable(item); }} disabled={busy || item.effectType === "none"}>Usar</button>}
                       {wearable && <select aria-label={"Equipar " + item.name} value={item.equipmentSlot ?? ""} onClick={(event) => event.stopPropagation()} onChange={(event) => equipItem(item, event.target.value || null)}><option value="">Mochila</option>{equipmentSlots.map(([slot, label]) => <option value={slot} key={slot}>{label}</option>)}</select>}
                     </article>;
@@ -755,16 +781,21 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                 <div className="equipment-paperdoll"><div className="backpack-heading"><span>♙</span><strong>Equipamentos</strong></div><div className="equipment-slots-grid">{equipmentSlots.map(([slot, label]) => { const item = data.inventory.find((entry) => entry.equipmentSlot === slot); return <button key={slot} type="button" className={item ? "equipment-slot filled" : "equipment-slot"} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }} onDrop={(event) => { event.preventDefault(); const dragged = data.inventory.find((entry) => entry.id === event.dataTransfer.getData("text/plain")); if (dragged) equipItem(dragged, slot); }} onClick={() => { if (selectedInventoryItemId) { const selected = data.inventory.find((entry) => entry.id === selectedInventoryItemId); if (selected && ["equipment", "weapon", "armor"].includes(selected.category)) equipItem(selected, slot); } }}><span>{slot === "head" ? "◉" : slot === "body" ? "⬡" : slot === "main_hand" ? "⚔" : slot === "off_hand" ? "⛨" : slot === "feet" ? "⌁" : slot === "hands" ? "♧" : "✧"}</span><strong>{label}</strong><small>{item?.name ?? "Arraste aqui"}</small></button>; })}</div><p className="equipment-hint">Escolha um item da mochila e toque em um espaço para equipar.</p></div>
               </div>}
             {selectedInventoryItemId && data.inventory.find((item) => item.id === selectedInventoryItemId) && <aside className="backpack-item-details"><strong>{data.inventory.find((item) => item.id === selectedInventoryItemId)?.name}</strong><p>{data.inventory.find((item) => item.id === selectedInventoryItemId)?.description || "Nenhuma descrição registrada para este item."}</p><button className="secondary-button compact-button" type="button" onClick={() => setSelectedInventoryItemId("")}>Fechar detalhes</button></aside>}
-          </section>
+          </section></>}
 
-          <section className="economy-section">
+{view==="economy"&&<>          <section className="economy-section">
             <div className="character-section-heading"><div><h3>Loja da campanha</h3><p>As compras são confirmadas pelo servidor. O valor é debitado da sua carteira.</p></div></div>
-            {data.shopItems.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhum item à venda</strong><p>O Mestre ainda não disponibilizou itens na loja.</p></div> :
+            <label>Loja aberta<select value={selectedStoreId} onChange={e=>setSelectedStoreId(e.target.value)}>
+              {data.shopItems.some(i=>!i.storeId)&&<option value="">Mercado geral</option>}
+              {data.stores.map(store=><option key={store.id} value={store.id}>{store.region} · {store.name}</option>)}
+            </select></label>
+            {data.stores.filter(store=>store.id===selectedStoreId).map(store=><div key={store.id}>{sign(store)}</div>)}
+            {offers.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhum item à venda</strong><p>O Mestre ainda não disponibilizou itens na loja.</p></div> :
               <div className="economy-shop-grid">
-                {data.shopItems.map((item) => (
+                {offers.map((item) => (
                   <article className="economy-shop-card" key={item.id} id={"source-shop-" + item.id}>
                     {item.imageAssetId && <img className="economy-item-image" src={campaignImageUrl(campaignId, item.imageAssetId) ?? undefined} alt={item.name} />}
-                    <div><strong>{item.name}</strong><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : ""}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO · {formatWeight(item.weightKg || 0)}</span>{item.description && <p>{item.description}</p>}</div>
+                    <div><strong>{item.name}</strong><small>{item.stock!=null ? "Estoque: "+item.stock+" · " : ""}{item.traits}</small><span>{item.storeName ? item.storeName + " · " + item.storeRegion + " · " : ""}{categoryLabels[item.category] || "Outro"} · {(item.priceCp / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PO · {formatWeight(item.weightKg || 0)}</span>{item.description && <p>{item.description}</p>}</div>
                     <div className="economy-shop-buy">
                       <label>Quantidade<input type="number" min="1" max="99" value={purchaseQuantities[item.id] || "1"} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
                       <button className="primary-button" type="button" onClick={() => purchase(item)} disabled={busy}>Comprar</button>
@@ -772,11 +803,11 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
                   </article>
                 ))}
               </div>}
-          </section>
+          </section></>}
         </>
       )}
 
-      <section className="economy-section">
+      {view==="character"&&<section className="economy-section">
         <div className="character-section-heading"><div><h3>Histórico de transações</h3><p>Registro das alterações de saldo, compras e itens enviados ou removidos.</p></div></div>
         {data.transactions.length === 0 ? <div className="empty-state compact-empty"><strong>Nenhuma transação registrada</strong><p>As próximas movimentações aparecerão aqui.</p></div> :
           <div className="economy-history">
@@ -789,7 +820,7 @@ export function CampaignEconomy({ campaignId, campaignName, isMaster }: Props) {
               </article>
             ))}
           </div>}
-      </section>
+      </section>}
     </section>
   );
 }

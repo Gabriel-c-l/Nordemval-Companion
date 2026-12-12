@@ -1,3 +1,4 @@
+import { World } from "./World";
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
@@ -323,6 +324,8 @@ export default function App() {
   const [selectedCampaignByPlayer, setSelectedCampaignByPlayer] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<Activity>("idle");
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [focusId,setFocusId]=useState("");
+  const [sheetPage,setSheetPage]=useState("sheet");
   const [activeSection, setActiveSection] = useState("home");
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [campaignNotes, setCampaignNotes] = useState<CampaignNote[]>([]);
@@ -771,7 +774,10 @@ export default function App() {
     socket.emit("activity:update", nextActivity);
   }
 
-  function navigateSection(section: string) {
+  function navigateSection(section: string, id = "") {
+    setFocusId(id);
+    setSheetPage(section==="inventory"?"pack":"sheet");
+    if(section==="inventory") section="character";
     setActiveSection(section);
     window.scrollTo({ top: 0, behavior: "instant" });
     const nextActivity: Activity = section === "character" ? "editing-character" : section === "economy" ? "managing-inventory" : section === "investigation" ? "investigating" : section === "home" ? "idle" : "reading";
@@ -960,7 +966,7 @@ export default function App() {
 
           <p className="help-text auth-note">As contas e campanhas ficam salvas somente no computador que hospeda este servidor. Não é necessário e-mail.</p>
         </section>
-        {operationMessage && <p className="operation-message">{operationMessage}</p>}
+      {operationMessage && <p className="operation-message">{operationMessage}</p>}
       </main>
     );
   }
@@ -969,15 +975,16 @@ export default function App() {
   const isMaster = account.role === "master";
   const destinations = [
     ["Mesa", "vtt", "Mapa e tokens", "Abrir a mesa virtual"],
-    ["Mesa", "character", isMaster ? "Fichas" : "Minha ficha", "Atributos e recursos"],
-    ["Mesa", "economy", "Inventário e lojas", "Equipamentos, moedas e trocas"],
+    ["Mesa", "character", "Ficha e inventário", "Vida, recursos, carga e equipamentos"],
+    ["Aventura","world","Regiões",isMaster?"Organizar lugares, segredos e vínculos":"Locais revelados pelo Mestre"],
+    ...(isMaster?[["Aventura","catalog","Acervo de itens","Criar itens e definir atributos"]]:[]),
+    ["Mesa", "economy", "Lojas", "Comércio por região e vendedor"],
     ["Aventura", "quests", "Missões", "Objetivos e recompensas"],
     ["Aventura", "investigation", "Investigação", "Relacionar pistas no mural"],
-    ["Aventura", "npcs", "Personagens", "Contatos e observações"],
+    ["Aventura", "npcs", "NPCs", "Contatos, missões e observações"],
     ["Registros", "library", "Biblioteca", "Arquivos e ilustrações"],
-    ["Registros", "journal", "Diário", "Memórias dos personagens"],
-    ["Registros", "notes", "Anotações", "Notas da companhia"],
-    ...(isMaster ? [["Registros", "planning", "Planejamento", "Arcos e sessões privadas"]] : []),
+    ["Registros", "notes", "Caderno", "Diário, notas da sessão e pistas"],
+    ...(isMaster ? [["Registros", "planning", "Ideias e sessões", "Planejamento privado do Mestre"]] : []),
   ];
   const campaignTitle = campaigns.find(c => c.id === selectedCampaignId)?.name;
   const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
@@ -987,7 +994,7 @@ export default function App() {
       <header className="topbar">
         <div>
           <p className="eyebrow">{campaignTitle || "Companhia"}</p>
-          <h1>{destinations.find(d => d[1] === activeSection)?.[2] || "Nordemval"}</h1>
+          <h1>{destinations.find(d => d[1] === (activeSection==="journal"?"notes":activeSection))?.[2] || "Nordemval"}</h1>
           <p className="account-subtitle">{account.name}{account.characterName ? " · " + account.characterName : ""} · {isMaster ? "Mestre" : "Jogador"}</p>
         </div>
         <div className="header-actions">
@@ -1007,12 +1014,12 @@ export default function App() {
           {["Mesa", "Aventura", "Registros"].map(group => <div key={group}>
             <small>{group}</small>
             {destinations.filter(d => d[0] === group).map(([,id,label]) =>
-              <button type="button" key={id} aria-current={activeSection === id ? "page" : undefined} onClick={() => navigateSection(id)}>{label}</button>)}
+              <button type="button" key={id} aria-current={(activeSection === id || (activeSection==="journal"&&id==="notes")) ? "page" : undefined} onClick={() => navigateSection(id)}>{label}</button>)}
           </div>)}
         </nav>
         <div className="atlas-switch">
           <button type="button" onClick={() => {setSelectedCampaignId(null); navigateSection("home");}}>← Campanhas</button>
-          <select aria-label="Navegar na campanha" value={activeSection} onChange={e => navigateSection(e.target.value)}>
+          <select aria-label="Navegar na campanha" value={activeSection==="journal"?"notes":activeSection} onChange={e => navigateSection(e.target.value)}>
             <option value="home">Visão geral</option>
             {destinations.map(([,id,label]) => <option key={id} value={id}>{label}</option>)}
           </select>
@@ -1021,16 +1028,33 @@ export default function App() {
 
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
 
+        {selectedCampaignId && activeSection==="world" && <World key={selectedCampaignId} campaignId={selectedCampaignId} isMaster={isMaster} go={navigateSection}/>}
+      {selectedCampaignId && ["journal","notes"].includes(activeSection) && <div className="ledger-line sheet-tabs">
+        <button className={activeSection==="notes"?"primary-button":"secondary-button"} onClick={()=>navigateSection("notes")}>Notas da sessão</button>
+        <button className={activeSection==="journal"?"primary-button":"secondary-button"} onClick={()=>navigateSection("journal")}>Diário</button>
+        <button className="secondary-button" onClick={()=>navigateSection("investigation")}>Anotar sobre uma pista →</button>
+      </div>}
+      {selectedCampaignId && activeSection==="character" && <div className="ledger-line sheet-tabs">
+        <button className={sheetPage==="sheet"?"primary-button":"secondary-button"} onClick={()=>{setSheetPage("sheet");updateActivity("editing-character")}}>{isMaster?"Fichas dos jogadores":"Ficha"}</button>
+        <button className={sheetPage==="pack"?"primary-button":"secondary-button"} onClick={()=>{setSheetPage("pack");updateActivity("managing-inventory")}}>Inventário e moedas</button>
+      </div>}
       {activeSection === "home" && <div data-screen="home">
         <section className="atlas-horizon">
           <p className="eyebrow">{selectedCampaignId ? "Campanha atual" : "Nordemval"}</p>
           <h2>{campaignTitle || "Suas campanhas"}</h2>
           {selectedCampaignId && <button type="button" className="primary-button" onClick={() => navigateSection("vtt")}>Abrir mesa virtual →</button>}
         </section>
-        {selectedCampaignId && <div className="atlas-index">
-          {destinations.slice(1).map(([,id,label,hint],i) => <button type="button" key={id} onClick={() => navigateSection(id)}>
-            <span>{String(i+1).padStart(2,"0")}</span><strong>{label}</strong><small>{hint}</small>
-          </button>)}
+        {selectedCampaignId && <div className="session-guide">
+          {(isMaster?[
+            ["Preparar a sessão", "world", "Organizar regiões", "Vincule mapas, NPCs, lojas e itens. Escolha o que a companhia já conhece."],
+            ["Conduzir a mesa", "character", "Ver fichas e inventários", "Confira vida, carga, deslocamento e moedas. No mapa, use Jogo para atualizar tokens."],
+            ["Revelar uma pista", "library", "Compartilhar arquivos", "Escolha entre guardar para você, mostrar ao grupo ou enviar a jogadores específicos."],
+          ]:[
+            ["Meu personagem","character","Ficha e inventário","Consulte vida e recursos, equipe seus itens e confira o peso da mochila."],
+            ["Descobertas","investigation","Organizar pistas","Crie uma investigação pessoal ou use o quadro compartilhado com a companhia."],
+            ["Durante a sessão","notes","Abrir caderno","Escreva para o Mestre ou use o diário para registrar suas memórias."],
+          ]).map(([title,id,action,hint])=><button key={id} onClick={()=>navigateSection(id)}>
+            <span className="eyebrow">{title}</span><strong>{action} →</strong><small>{hint}</small></button>)}
         </div>}
       {!selectedCampaignId && <div className="dashboard-grid">
         <section className="panel">
@@ -1204,7 +1228,7 @@ export default function App() {
       )}
       </div>}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "character" && (
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "character" && sheetPage==="sheet" && (
         isMaster ? (
           <section className="panel character-panel" data-screen="character">
             <div className="panel-heading">
@@ -1428,7 +1452,7 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "vtt" && (
         <Suspense fallback={<section className="panel"><p>Carregando mesa virtual…</p></section>}>
-          <VttWorkspace campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} currentUserId={account?.id ?? ""} />
+          <VttWorkspace initialMap={focusId} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} currentUserId={account?.id ?? ""} />
         </Suspense>
       )}
 
@@ -1438,9 +1462,9 @@ export default function App() {
         </Suspense>
       )}
 
-      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "economy" && (
+      {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && (activeSection === "economy" || activeSection==="catalog" || (activeSection==="character" && sheetPage==="pack")) && (
         <Suspense fallback={<section className="panel"><p>Carregando economia…</p></section>}>
-          <CampaignEconomy campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+          <CampaignEconomy key={activeSection} focusId={focusId} view={activeSection} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
         </Suspense>
       )}
 
@@ -1458,7 +1482,7 @@ export default function App() {
 
       {selectedCampaignId && campaigns.some((campaign) => campaign.id === selectedCampaignId) && activeSection === "npcs" && (
         <Suspense fallback={<section className="panel"><p>Carregando personagens…</p></section>}>
-          <KnownCharacters campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
+          <KnownCharacters focusId={focusId} campaignId={selectedCampaignId} campaignName={campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name ?? "Campanha"} isMaster={isMaster} />
         </Suspense>
       )}
 

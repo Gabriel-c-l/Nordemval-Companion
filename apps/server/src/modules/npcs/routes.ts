@@ -32,6 +32,11 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
     notifyNpcAccount,
   } = dependencies;
 
+  function assignQuests(campaignId:string,npcId:string,ids:unknown){
+    if(!Array.isArray(ids))return;
+    const assign=database.prepare("UPDATE campaign_quests SET npc_id=? WHERE campaign_id=? AND id=? AND npc_id IS NULL");
+    for(const id of ids.slice(0,100)) if(typeof id==="string")assign.run(npcId,campaignId,id);
+  }
   function emitNpcUpdate(campaignId: string, ownerId: string): void {
     const recipients = new Set([
       ownerId,
@@ -53,9 +58,9 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
       return;
     }
     const rows = database.prepare(
-      "SELECT id, name, description, image_asset_id, access_level, created_at, updated_at FROM campaign_npcs " +
+      "SELECT id, name, region, occupation, description, image_asset_id, access_level, created_at, updated_at FROM campaign_npcs " +
       "WHERE campaign_id = ? ORDER BY name COLLATE NOCASE",
-    ).all(campaign.id) as Array<{ id: string; name: string; description: string; image_asset_id: string | null; access_level: "all" | "selected"; created_at: string; updated_at: string }>;
+    ).all(campaign.id) as Array<{ id: string; name: string; occupation:string; region:string; description: string; image_asset_id: string | null; access_level: "all" | "selected"; created_at: string; updated_at: string }>;
     const visibleRows = account.role === "master" ? rows : rows.filter((npc) => playerCanAccessNpc(campaign.id, npc.id, account.id));
     const noteRows = account.role === "master"
       ? database.prepare(
@@ -75,7 +80,7 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
     }
     response.json({
       npcs: visibleRows.map((npc) => ({
-        id: npc.id, name: npc.name, description: npc.description, imageAssetId: npc.image_asset_id,
+        id: npc.id, name: npc.name, region:npc.region, occupation:npc.occupation, description: npc.description, imageAssetId: npc.image_asset_id,
         imageUrl: campaignImageUrl(campaign.id, npc.image_asset_id), createdAt: npc.created_at, updatedAt: npc.updated_at,
         accessLevel: npc.access_level,
         accessPlayerIds: account.role === "master"
@@ -100,12 +105,15 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
     }
     const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
     const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 5000) : "";
-    const accessLevel = request.body?.accessLevel === "selected" ? "selected" : request.body?.accessLevel === "all" || request.body?.accessLevel === undefined ? "all" : null;
-    const playerIds = Array.isArray(request.body?.playerIds) && request.body.playerIds.every((id: unknown) => typeof id === "string")
+    const region = String(request.body?.region ?? "").trim().slice(0,100);
+    const occupation = String(request.body?.occupation ?? "").trim().slice(0,100);
+    const hidden = request.body?.accessLevel === "private";
+    const accessLevel = hidden || request.body?.accessLevel === "selected" ? "selected" : request.body?.accessLevel === "all" || request.body?.accessLevel === undefined ? "all" : null;
+    const playerIds = !hidden && Array.isArray(request.body?.playerIds) && request.body.playerIds.every((id: unknown) => typeof id === "string")
       ? [...new Set(request.body.playerIds as string[])] : [];
     const rawImageAssetId = request.body?.imageAssetId;
     const imageAssetId = typeof rawImageAssetId === "string" && rawImageAssetId ? rawImageAssetId : null;
-    if (!name || !accessLevel || (accessLevel === "selected" && playerIds.length === 0) ||
+    if (!name || !accessLevel || (!hidden && accessLevel === "selected" && playerIds.length === 0) ||
         (accessLevel === "selected" && !questPlayerIdsAreValid(campaign.id, playerIds)) ||
         (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
       response.status(400).json({ error: "Informe o nome do personagem e uma imagem válida." });
@@ -116,13 +124,14 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
     database.exec("BEGIN IMMEDIATE");
     try {
       database.prepare(
-        "INSERT INTO campaign_npcs (id, campaign_id, name, description, image_asset_id, access_level, created_by_user_id, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(id, campaign.id, name, description, imageAssetId, accessLevel, account.id, now, now);
+        "INSERT INTO campaign_npcs (region, occupation, id, campaign_id, name, description, image_asset_id, access_level, created_by_user_id, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(region,occupation,id, campaign.id, name, description, imageAssetId, accessLevel, account.id, now, now);
       if (accessLevel === "selected") {
         const insertAccess = database.prepare("INSERT INTO campaign_npc_access (npc_id, player_user_id) VALUES (?, ?)");
         for (const playerId of playerIds) insertAccess.run(id, playerId);
       }
+      assignQuests(campaign.id,id,request.body.questIds);
       database.exec("COMMIT");
     } catch (error) {
       database.exec("ROLLBACK");
@@ -145,12 +154,15 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
     }
     const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
     const description = typeof request.body?.description === "string" ? request.body.description.trim().slice(0, 5000) : "";
-    const accessLevel = request.body?.accessLevel === "selected" ? "selected" : request.body?.accessLevel === "all" || request.body?.accessLevel === undefined ? "all" : null;
-    const playerIds = Array.isArray(request.body?.playerIds) && request.body.playerIds.every((id: unknown) => typeof id === "string")
+    const region = String(request.body?.region ?? "").trim().slice(0,100);
+    const occupation = String(request.body?.occupation ?? "").trim().slice(0,100);
+    const hidden = request.body?.accessLevel === "private";
+    const accessLevel = hidden || request.body?.accessLevel === "selected" ? "selected" : request.body?.accessLevel === "all" || request.body?.accessLevel === undefined ? "all" : null;
+    const playerIds = !hidden && Array.isArray(request.body?.playerIds) && request.body.playerIds.every((id: unknown) => typeof id === "string")
       ? [...new Set(request.body.playerIds as string[])] : [];
     const rawImageAssetId = request.body?.imageAssetId;
     const imageAssetId = typeof rawImageAssetId === "string" && rawImageAssetId ? rawImageAssetId : null;
-    if (!name || !accessLevel || (accessLevel === "selected" && playerIds.length === 0) ||
+    if (!name || !accessLevel || (!hidden && accessLevel === "selected" && playerIds.length === 0) ||
         (accessLevel === "selected" && !questPlayerIdsAreValid(campaign.id, playerIds)) ||
         (rawImageAssetId != null && typeof rawImageAssetId !== "string") || (imageAssetId && !campaignImageExists(campaign.id, imageAssetId))) {
       response.status(400).json({ error: "Informe o nome do personagem e uma imagem válida." });
@@ -161,9 +173,10 @@ export function registerNpcRoutes(app: Application, dependencies: NpcDependencie
     let result;
     try {
       result = database.prepare(
-        "UPDATE campaign_npcs SET name = ?, description = ?, image_asset_id = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
-      ).run(name, description, imageAssetId, accessLevel, new Date().toISOString(), npcId, campaign.id);
+        "UPDATE campaign_npcs SET region=?, occupation=?, name = ?, description = ?, image_asset_id = ?, access_level = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
+      ).run(region,occupation,name, description, imageAssetId, accessLevel, new Date().toISOString(), npcId, campaign.id);
       if (result.changes) {
+        assignQuests(campaign.id,npcId,request.body.questIds);
         database.prepare("DELETE FROM campaign_npc_access WHERE npc_id = ?").run(npcId);
         if (accessLevel === "selected") {
           const insertAccess = database.prepare("INSERT INTO campaign_npc_access (npc_id, player_user_id) VALUES (?, ?)");
