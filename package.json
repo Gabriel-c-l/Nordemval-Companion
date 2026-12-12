@@ -17,7 +17,8 @@
     "dev:web": "npm run dev --workspace @nordemval/web",
     "build": "npm run build --workspace @nordemval/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "node --test tests/security.integration.test.mjs"
+    "test": "node --test tests/security.integration.test.mjs",
+    "online": "npm run build && node --import tsx apps/server/src/index.ts --online"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

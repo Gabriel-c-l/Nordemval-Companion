@@ -2874,9 +2874,34 @@ for (const campaign of campaignsWithAutosave) {
   startCampaignAutosave(campaign.id, campaign.notes_autosave_minutes);
 }
 
+
+const online = process.argv.includes("--online");
 const port = Number(process.env.PORT ?? 3001);
-const host = process.env.HOST ?? "0.0.0.0";
+const host = online ? "127.0.0.1" : process.env.HOST ?? "0.0.0.0";
+let startTunnel: (() => void) | undefined;
+if (online) {
+  process.env.NODE_ENV = "production";
+  process.env.NORDEMVAL_SECURE_COOKIES = "true";
+  if (!authentication.getHasMasterAccount()) {
+    console.error("Crie a conta do mestre primeiro em modo local com npm.cmd run dev.");
+    process.exit(1);
+  }
+  const { invitedEmails, openTunnel } = await import("./online.js");
+  try {
+    const emails = await invitedEmails();
+    startTunnel = () => openTunnel(port, emails);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+  app.use(express.static(join(projectRoot, "apps/web/dist"), { dotfiles: "deny", redirect: false }));
+  httpServer.once("error", (error) => {
+    console.error(error.message, "Feche a outra sessão do Nordemval e tente novamente.");
+    process.exit(1);
+  });
+}
 httpServer.listen(port, host, () => {
-console.log("Nordemval local server listening on http://" + host + ":" + port);
-console.log("Local data directory: " + dataDirectory);
+  console.log("Nordemval local server listening on http://" + host + ":" + port);
+  console.log("Local data directory: " + dataDirectory);
+  startTunnel?.();
 });
