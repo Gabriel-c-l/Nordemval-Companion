@@ -886,7 +886,7 @@ export default function App() {
 
   if (!account) {
     return (
-      <main className="dev-shell auth-shell auth-journey">
+      <main className="dev-shell auth-shell auth-journey northenval-auth">
         <header className="topbar">
           <div>
             <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
@@ -896,13 +896,7 @@ export default function App() {
           <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
         </header>
 
-        <section className="auth-hero">
-          <p className="eyebrow">UM GRIMÓRIO PARA CADA CRÔNICA</p>
-          <h2>Toda grande lenda começa com um segredo.</h2>
-          <p>Guarde os segredos do mundo, reúna sua companhia e acompanhe cada decisão que transforma a história.</p>
-          <div className="auth-emblem" aria-hidden="true"><svg viewBox="0 0 120 96" className="magical-book"><path className="book-glow" d="M60 12 65 31 83 24 74 42 94 47 75 54 83 73 64 64 58 84 53 63 32 70 43 52 24 44 45 39 38 19 55 30Z"/><path className="book-pages" d="M13 36Q36 29 59 43V84Q36 70 13 77Z"/><path className="book-pages" d="M107 36Q84 29 61 43V84Q84 70 107 77Z"/><path className="book-cover" d="M9 31Q35 25 60 40V89Q35 73 9 80Z"/><path className="book-cover" d="M111 31Q85 25 60 40V89Q85 73 111 80Z"/><path className="book-rune" d="M27 44Q40 41 51 49M27 53Q40 50 51 58M93 44Q80 41 69 49M93 53Q80 50 69 58M60 43V84"/><circle className="book-spark" cx="16" cy="17" r="2"/><circle className="book-spark" cx="101" cy="19" r="2.5"/><circle className="book-spark" cx="105" cy="92" r="1.8"/></svg></div>
-          <span>ABRA O GRIMÓRIO · DESPERTE O MUNDO · CONDUZA A LENDA</span>
-        </section>
+        <section className="auth-hero northenval-welcome"><img className="northenval-world-emblem" src={new URL("../../../imgs/08_Logos_titulos_e_emblemas/emblema_mundo.png", import.meta.url).href} alt="" /><img className="northenval-wordmark" src={new URL("../../../imgs/08_Logos_titulos_e_emblemas/northenval.png", import.meta.url).href} alt="Northenval" /><h2>Quem é você?</h2><p>Entre na sua conta para continuar a jornada.</p></section>
         <section className="auth-panel">
           <div className="panel-heading">
             <div>
@@ -972,7 +966,7 @@ export default function App() {
       <header className="topbar">
         <div>
           <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
-          <h1>Nordemval Companion</h1>
+          <h1>Northenval</h1>
           <p className="account-subtitle">{account.name}{account.characterName ? " · " + account.characterName : ""} · {isMaster ? "Mestre" : "Jogador"}</p>
         </div>
         <div className="header-actions">
@@ -1011,20 +1005,7 @@ export default function App() {
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
 
       <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}>
-      {selectedCampaignId ? <section className="house-room-hub">
-        <div className="house-room-hub-heading"><span>✧ VOCÊ ESTÁ EM CASA ✧</span><h2>Onde vamos explorar?</h2><p>Escolha uma porta. Cada sala guarda uma parte desta campanha.</p></div>
-        <div className="house-room-grid">
-          <button type="button" className="house-room-card room-library" onClick={() => navigateSection("library")}><span className="room-object">▤</span><strong>A Grande Biblioteca</strong><small>Livros, mapas e registros</small></button>
-          <button type="button" className="house-room-card room-investigation" onClick={() => navigateSection("investigation")}><span className="room-object">⌕</span><strong>Gabinete dos Mistérios</strong><small>Pistas e ligações</small></button>
-          <button type="button" className="house-room-card room-character" onClick={() => navigateSection("character")}><span className="room-object">♙</span><strong>Espelho do Herói</strong><small>Identidade e atributos</small></button>
-          <button type="button" className="house-room-card room-economy" onClick={() => navigateSection("economy")}><span className="room-object">◈</span><strong>Sala do Espelho</strong><small>Mochila, equipamentos e lojas</small></button>
-          <button type="button" className="house-room-card room-quests" onClick={() => navigateSection("quests")}><span className="room-object">⚑</span><strong>Salão dos Editais</strong><small>Missões e objetivos</small></button>
-          <button type="button" className="house-room-card room-npcs" onClick={() => navigateSection("npcs")}><span className="room-object">♧</span><strong>Galeria de Retratos</strong><small>Quem povoa este mundo</small></button>
-          <button type="button" className="house-room-card room-journal" onClick={() => navigateSection("journal")}><span className="room-object">✎</span><strong>Escritório do Diário</strong><small>Memórias da jornada</small></button>
-          {isMaster && <button type="button" className="house-room-card room-planning" onClick={() => navigateSection("planning")}><span className="room-object">✧</span><strong>Observatório</strong><small>Arcos e preparação privada</small></button>}
-          <button type="button" className="house-room-card room-notes" onClick={() => navigateSection("notes")}><span className="room-object">☷</span><strong>Sala de Anotações</strong><small>Notas da companhia</small></button>
-        </div>
-      </section> : <section className="campaign-arrival">
+      {selectedCampaignId ? <section className="northenval-atlas"><div className="northenval-atlas-heading"><h2>Mapa do mundo</h2><p>Explore o continente e consulte os registros da campanha.</p></div><img className="northenval-map" src={new URL("../../../imgs/01_Mapas_e_cenarios/mapa_continente.png", import.meta.url).href} alt="Mapa do continente de Northenval" /><div className="northenval-atlas-actions"><button className="secondary-button" type="button" onClick={() => navigateSection("library")}>Biblioteca</button><button className="secondary-button" type="button" onClick={() => navigateSection("npcs")}>Personagens conhecidos</button></div></section> : <section className="campaign-arrival">
         <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>O destino de Nordemval ainda está sendo escrito.</h2><p>Prepare os caminhos, reúna sua companhia e descubra o que aguarda além do próximo horizonte.</p><small>O MESTRE TECE OS FIOS · A COMPANHIA ESCREVE A LENDA</small></div>
         <div className="campaign-portal" aria-hidden="true"><i /><i /><i /><span>✦</span><b>✧</b><em>◈</em></div>
       </section>}
