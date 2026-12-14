@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
+import "./northenval.css";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 const CampaignEconomy = lazy(() => import("./CampaignEconomy").then((module) => ({ default: module.CampaignEconomy })));
@@ -889,7 +890,7 @@ export default function App() {
         <header className="topbar">
           <div>
             <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
-            <h1>Nordemval Companion</h1>
+            <h1>Northenval</h1>
           </div>
           <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Ativar sons"}</button>
           <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
@@ -967,7 +968,7 @@ export default function App() {
   const selectedCampaignNotes = campaignNotes.filter((note) => note.campaignId === selectedCampaignId);
 
   return (
-    <main className="dev-shell app-shell" data-section={activeSection}>
+    <main className="dev-shell app-shell northenval-shell" data-role={isMaster ? "master" : "player"} data-section={activeSection}>
       <header className="topbar">
         <div>
           <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
@@ -984,18 +985,19 @@ export default function App() {
       </header>
 
       <nav className="campaign-navigation" aria-label="Menu da campanha">
-        <button className={activeSection === "home" ? "active" : ""} onClick={() => navigateSection("home")} type="button"><span>⌂</span>Hall de entrada</button>
+        <div className="northenval-menu-heading">MENU</div>
+        <button className={activeSection === "home" ? "active" : ""} onClick={() => navigateSection("home")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/home.png", import.meta.url).href} alt="" />Início</button>
         {selectedCampaignId && <>
           <span className="navigation-divider" />
-          <button className={activeSection === "character" ? "active" : ""} onClick={() => navigateSection("character")} type="button"><span>♙</span>Espelho do herói</button>
-          <button className={activeSection === "library" ? "active" : ""} onClick={() => navigateSection("library")} type="button"><span>▤</span>Biblioteca</button>
-          <button className={activeSection === "economy" ? "active" : ""} onClick={() => navigateSection("economy")} type="button"><span>◈</span>Sala do espelho</button>
-          <button className={activeSection === "investigation" ? "active" : ""} onClick={() => navigateSection("investigation")} type="button"><span>⌕</span>Gabinete de pistas</button>
-          <button className={activeSection === "quests" ? "active" : ""} onClick={() => navigateSection("quests")} type="button"><span>⚑</span>Salão de missões</button>
-          <button className={activeSection === "npcs" ? "active" : ""} onClick={() => navigateSection("npcs")} type="button"><span>♧</span>Galeria de retratos</button>
-          <button className={activeSection === "journal" ? "active" : ""} onClick={() => navigateSection("journal")} type="button"><span>✎</span>Escritório do diário</button>
-          {isMaster && <button className={activeSection === "planning" ? "active" : ""} onClick={() => navigateSection("planning")} type="button"><span>✧</span>Observatório</button>}
-          <button className={activeSection === "notes" ? "active" : ""} onClick={() => navigateSection("notes")} type="button"><span>☷</span>Escritório do Mestre</button>
+          <button className={activeSection === "character" ? "active" : ""} onClick={() => navigateSection("character")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/ficha.png", import.meta.url).href} alt="" />Ficha</button>
+          <button className={activeSection === "library" ? "active" : ""} onClick={() => navigateSection("library")} type="button"><span aria-hidden="true">▤</span>Biblioteca</button>
+          <button className={activeSection === "economy" ? "active" : ""} onClick={() => navigateSection("economy")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/inventario.png", import.meta.url).href} alt="" />Inventário</button>
+          <button className={activeSection === "investigation" ? "active" : ""} onClick={() => navigateSection("investigation")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/investigacao.png", import.meta.url).href} alt="" />Investigação</button>
+          <button className={activeSection === "quests" ? "active" : ""} onClick={() => navigateSection("quests")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/missoes.png", import.meta.url).href} alt="" />Missões</button>
+          <button className={activeSection === "npcs" ? "active" : ""} onClick={() => navigateSection("npcs")} type="button"><span aria-hidden="true">♧</span>Personagens</button>
+          <button className={activeSection === "journal" ? "active" : ""} onClick={() => navigateSection("journal")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/anotacoes.png", import.meta.url).href} alt="" />Diário</button>
+          {isMaster && <button className={activeSection === "planning" ? "active" : ""} onClick={() => navigateSection("planning")} type="button"><span aria-hidden="true">✧</span>Planejamento</button>}
+          <button className={activeSection === "notes" ? "active" : ""} onClick={() => navigateSection("notes")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/anotacoes.png", import.meta.url).href} alt="" />Anotações</button>
         </>}
       </nav>
 
