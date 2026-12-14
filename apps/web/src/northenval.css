@@ -1,0 +1,40 @@
+/* Northenval: first pass of the shared master/player shell. */
+.northenval-shell {
+  --nv-gold: #c9a66b;
+  --nv-ink: #0b1425;
+  --nv-panel: #14233a;
+  color: #e9dfcc;
+  background: radial-gradient(ellipse at 70% 0%, #21354e 0%, #0b1425 65%);
+  max-width: none;
+  width: 100%;
+  min-height: 100vh;
+  padding: 24px 28px 24px 244px;
+  box-sizing: border-box;
+}
+.northenval-shell .topbar { background: transparent; border-bottom: 1px solid #a88b5455; border-radius: 0; box-shadow: none; }
+.northenval-shell h1, .northenval-shell h2, .northenval-shell h3 { font-family: Felipa, Georgia, serif; color: #e4c48b; }
+.northenval-shell .campaign-navigation {
+  position: fixed; inset: 0 auto 0 0; z-index: 20; width: 216px;
+  display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap;
+  gap: 5px; padding: 24px 12px; box-sizing: border-box; overflow-y: auto;
+  background: linear-gradient(90deg,#0b1425,#17263d);
+  border: 0; border-right: 2px solid #a88b54; border-radius: 0;
+}
+.northenval-menu-heading { text-align: center; font: 26px Felipa, Georgia, serif; color: #e4c48b; padding: 12px 0 20px; letter-spacing: .12em; }
+.northenval-shell .campaign-navigation button { display:flex; align-items:center; justify-content:flex-start; gap:12px; min-height:48px; padding:7px 10px; color:#e4c48b; background:transparent; border:1px solid transparent; border-radius:3px; text-align:left; font-family:Fenix,Georgia,serif; font-size:17px; }
+.northenval-shell .campaign-navigation button.active,.northenval-shell .campaign-navigation button:hover { background:#263a54; border-color:#a88b54; color:#fff0cf; }
+.northenval-nav-icon { width:34px; height:34px; object-fit:contain; flex:none; }
+.northenval-shell .panel { background:#14233a; color:#e9dfcc; border:1px solid #a88b5477; border-radius:5px; box-shadow:none; }
+.northenval-shell .panel :is(input,textarea,select) { background:#0b1425; color:#f0e4ce; border-color:#a88b5477; color-scheme:dark; }
+.northenval-shell .panel :is(input,textarea)::placeholder { color:#a9b4c5; }
+.northenval-shell .primary-button { background:#28415e; color:#ffe3ae; border:1px solid #c9a66b; border-radius:4px; }
+.northenval-shell .secondary-button { background:#14233a; color:#e4c48b; border:1px solid #a88b54; border-radius:4px; }
+.northenval-shell .active-campaign-ribbon { background:#14233a; border-color:#a88b54; color:#e4c48b; }
+.northenval-shell :focus-visible { outline:2px solid #f3d394; outline-offset:3px; }
+@media(max-width:760px) {
+ .northenval-shell { padding:12px; }
+ .northenval-shell .campaign-navigation { position:sticky; inset:0 auto auto; width:100%; flex-direction:row; overflow-x:auto; border:1px solid #a88b54; padding:6px; }
+ .northenval-menu-heading { display:none; }
+ .northenval-shell .campaign-navigation button { flex:none; font-size:14px; }
+ .northenval-nav-icon { width:24px;height:24px; }
+}
