@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { campaignSocket } from "./realtime";
-import "./northenval.css";
 import { CampaignImageField, campaignImageUrl } from "./CampaignImageField";
 
 const CampaignEconomy = lazy(() => import("./CampaignEconomy").then((module) => ({ default: module.CampaignEconomy })));
@@ -310,7 +309,6 @@ export default function App() {
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState("home");
   const [soundEnabled, setSoundEnabled] = useState(false);
-  const [doorTransition, setDoorTransition] = useState(false);
   const [campaignNotes, setCampaignNotes] = useState<CampaignNote[]>([]);
   const [noteDraft, setNoteDraft] = useState("");
   const [notesReady, setNotesReady] = useState(false);
@@ -355,12 +353,6 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  useEffect(() => {
-    if (!account) { setDoorTransition(false); return; }
-    setDoorTransition(true);
-    const timer = window.setTimeout(() => setDoorTransition(false), 1550);
-    return () => window.clearTimeout(timer);
-  }, [account?.id]);
 
   useEffect(() => {
     if (!account) {
@@ -889,14 +881,14 @@ export default function App() {
       <main className="dev-shell auth-shell auth-journey northenval-auth">
         <header className="topbar">
           <div>
-            <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
+            <p className="eyebrow">SERVIDOR LOCAL</p>
             <h1>Northenval</h1>
           </div>
           <button className="sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => setSoundEnabled((enabled) => !enabled)}>{soundEnabled ? "♫ Som ativo" : "♪ Ativar sons"}</button>
           <span className="connection-pill">{hasMaster ? "Servidor configurado" : "Configuração inicial"}</span>
         </header>
 
-        <section className="auth-hero northenval-welcome"><img className="northenval-world-emblem" src={new URL("../../../imgs/08_Logos_titulos_e_emblemas/emblema_mundo.png", import.meta.url).href} alt="" /><img className="northenval-wordmark" src={new URL("../../../imgs/08_Logos_titulos_e_emblemas/northenval.png", import.meta.url).href} alt="Northenval" /><h2>Quem é você?</h2><p>Entre na sua conta para continuar a jornada.</p></section>
+        <section className="auth-hero northenval-welcome"><h2>Quem é você?</h2><p>Entre na sua conta para continuar a jornada.</p></section>
         <section className="auth-panel">
           <div className="panel-heading">
             <div>
@@ -948,14 +940,6 @@ export default function App() {
     );
   }
 
-  if (doorTransition) {
-    return <main className="house-entry-scene" aria-label="Entrando na casa de campanha">
-      <div className="house-entry-starlight" />
-      <div className="house-entry-caption"><span>UM NOVO CAPÍTULO COMEÇA</span><strong>Bem-vindo à Casa de Nordemval</strong><small>As portas se abrem para a sua próxima história…</small></div>
-      <div className="house-door-frame"><div className="house-doorway"><div className="house-door-inner-glow" /><div className="house-door left"><span>✦</span><i /></div><div className="house-door right"><span>✧</span><i /></div></div></div>
-      <button className="house-entry-skip" type="button" onClick={() => setDoorTransition(false)}>Entrar agora <span>→</span></button>
-    </main>;
-  }
 
   const onlinePlayers = participants.filter((participant) => participant.role === "player");
   const isMaster = account.role === "master";
@@ -965,7 +949,7 @@ export default function App() {
     <main className="dev-shell app-shell northenval-shell" data-role={isMaster ? "master" : "player"} data-section={activeSection}>
       <header className="topbar">
         <div>
-          <p className="eyebrow">GRIMÓRIO DA COMPANHIA · SERVIDOR LOCAL</p>
+          <p className="eyebrow">SERVIDOR LOCAL</p>
           <h1>Northenval</h1>
           <p className="account-subtitle">{account.name}{account.characterName ? " · " + account.characterName : ""} · {isMaster ? "Mestre" : "Jogador"}</p>
         </div>
@@ -980,18 +964,18 @@ export default function App() {
 
       <nav className="campaign-navigation" aria-label="Menu da campanha">
         <div className="northenval-menu-heading">MENU</div>
-        <button className={activeSection === "home" ? "active" : ""} onClick={() => navigateSection("home")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/home.png", import.meta.url).href} alt="" />Início</button>
+        <button className={activeSection === "home" ? "active" : ""} onClick={() => navigateSection("home")} type="button">Início</button>
         {selectedCampaignId && <>
           <span className="navigation-divider" />
-          <button className={activeSection === "character" ? "active" : ""} onClick={() => navigateSection("character")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/ficha.png", import.meta.url).href} alt="" />Ficha</button>
+          <button className={activeSection === "character" ? "active" : ""} onClick={() => navigateSection("character")} type="button">Ficha</button>
           <button className={activeSection === "library" ? "active" : ""} onClick={() => navigateSection("library")} type="button"><span aria-hidden="true">▤</span>Biblioteca</button>
-          <button className={activeSection === "economy" ? "active" : ""} onClick={() => navigateSection("economy")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/inventario.png", import.meta.url).href} alt="" />Inventário</button>
-          <button className={activeSection === "investigation" ? "active" : ""} onClick={() => navigateSection("investigation")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/investigacao.png", import.meta.url).href} alt="" />Investigação</button>
-          <button className={activeSection === "quests" ? "active" : ""} onClick={() => navigateSection("quests")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/missoes.png", import.meta.url).href} alt="" />Missões</button>
+          <button className={activeSection === "economy" ? "active" : ""} onClick={() => navigateSection("economy")} type="button">Inventário</button>
+          <button className={activeSection === "investigation" ? "active" : ""} onClick={() => navigateSection("investigation")} type="button">Investigação</button>
+          <button className={activeSection === "quests" ? "active" : ""} onClick={() => navigateSection("quests")} type="button">Missões</button>
           <button className={activeSection === "npcs" ? "active" : ""} onClick={() => navigateSection("npcs")} type="button"><span aria-hidden="true">♧</span>Personagens</button>
-          <button className={activeSection === "journal" ? "active" : ""} onClick={() => navigateSection("journal")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/anotacoes.png", import.meta.url).href} alt="" />Diário</button>
+          <button className={activeSection === "journal" ? "active" : ""} onClick={() => navigateSection("journal")} type="button">Diário</button>
           {isMaster && <button className={activeSection === "planning" ? "active" : ""} onClick={() => navigateSection("planning")} type="button"><span aria-hidden="true">✧</span>Planejamento</button>}
-          <button className={activeSection === "notes" ? "active" : ""} onClick={() => navigateSection("notes")} type="button"><img className="northenval-nav-icon" src={new URL("../../../imgs/04_Icones_menu/anotacoes.png", import.meta.url).href} alt="" />Anotações</button>
+          <button className={activeSection === "notes" ? "active" : ""} onClick={() => navigateSection("notes")} type="button">Anotações</button>
         </>}
       </nav>
 
@@ -1005,9 +989,9 @@ export default function App() {
       {operationMessage && <p className="operation-message">{operationMessage}</p>}
 
       <div data-screen="home" style={{ display: activeSection === "home" ? undefined : "none" }}>
-      {selectedCampaignId ? <section className="northenval-atlas"><div className="northenval-atlas-heading"><h2>Mapa do mundo</h2><p>Explore o continente e consulte os registros da campanha.</p></div><img className="northenval-map" src={new URL("../../../imgs/01_Mapas_e_cenarios/mapa_continente.png", import.meta.url).href} alt="Mapa do continente de Northenval" /><div className="northenval-atlas-actions"><button className="secondary-button" type="button" onClick={() => navigateSection("library")}>Biblioteca</button><button className="secondary-button" type="button" onClick={() => navigateSection("npcs")}>Personagens conhecidos</button></div></section> : <section className="campaign-arrival">
+      {selectedCampaignId ? <section className="northenval-atlas"><div className="northenval-atlas-heading"><h2>Mapa do mundo</h2><p>Explore o continente e consulte os registros da campanha.</p></div><div className="northenval-atlas-actions"><button className="secondary-button" type="button" onClick={() => navigateSection("library")}>Biblioteca</button><button className="secondary-button" type="button" onClick={() => navigateSection("npcs")}>Personagens conhecidos</button></div></section> : <section className="campaign-arrival">
         <div className="campaign-arrival-copy"><span>✧ CADERNO DE CRÔNICAS · NORDEMVAL ✧</span><h2>O destino de Nordemval ainda está sendo escrito.</h2><p>Prepare os caminhos, reúna sua companhia e descubra o que aguarda além do próximo horizonte.</p><small>O MESTRE TECE OS FIOS · A COMPANHIA ESCREVE A LENDA</small></div>
-        <div className="campaign-portal" aria-hidden="true"><i /><i /><i /><span>✦</span><b>✧</b><em>◈</em></div>
+        
       </section>}
       <div className="dashboard-grid">
         <section className="panel">
